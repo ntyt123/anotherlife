@@ -1,3 +1,8 @@
+// 只清理数字来源引用，不处理普通方括号、英文 source 或未闭合标记。
+export function stripStorySources(value) {
+  return String(value == null ? '' : value).replace(/\[[ \t]*source[ \t]*[:：][ \t]*\d+(?:[ \t]*[,，][ \t]*\d+)*[ \t]*\]/gi, '');
+}
+
 export const ROUTE_NAMES = ['稳健路线', '激进路线', '创新路线', '视角切换', '双线叙事', '镜头转换', '时间跳转', 'NSFW-A'];
 
 export function stripNoteTags(text) {
@@ -93,7 +98,7 @@ export function splitStory(raw) {
   let story = body.join('\n').replace(/\n{3,}/g, '\n\n').trim();
   const trailing = splitTrailingOptions(story);
   if (trailing) { story = trailing.body; options.push(...trailing.options); }
-  return { think: notes.join('\n\n'), body: story, options: [...new Set(options)] };
+  return { think: notes.join('\n\n'), body: stripStorySources(story), options: [...new Set(options)] };
 }
 
 // 模型偶尔把「（后续文字将…延伸至 N 字）」这类写作说明当正文交上来。

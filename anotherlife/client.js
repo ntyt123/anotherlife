@@ -3316,6 +3316,11 @@ const WARN_FALLBACK = {
           return parts;
         }
 
+        // 只清理数字来源引用，不处理普通方括号、英文 source 或未闭合标记。
+        function stripStorySources(value) {
+          return String(value == null ? '' : value).replace(/\[[ \t]*source[ \t]*[:：][ \t]*\d+(?:[ \t]*[,，][ \t]*\d+)*[ \t]*\]/gi, '');
+        }
+
         function renderBody(text, av, names, onName, phoneContext) {
           let smsIndex = 0;
           const src = String(text == null ? '' : text);
@@ -10669,7 +10674,7 @@ const applyBirth = (text) => setProtagMany({ 生日: text });
                       )
                     )
                   : null,
-                h('div', { className: 'sim-body-text' }, editing ? null : renderBody(t.body, av, bodyNames, openByName, {events:t.phoneEvents || [],protagonist:state.protagonist?.姓名})),
+                h('div', { className: 'sim-body-text' }, editing ? null : renderBody(t.role === 'assistant' ? stripStorySources(t.body) : t.body, av, bodyNames, openByName, {events:t.phoneEvents || [],protagonist:state.protagonist?.姓名})),
                 // 这一轮出过的问题：不折叠、直接列在正文下面。
                 // 进度条上的黄灯一刷新就没了，玩家事后回来看不出哪轮出过事。
                 t.issues && t.issues.length
