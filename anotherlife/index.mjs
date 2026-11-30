@@ -1,3 +1,5 @@
+import {createHistoryStorage} from './lib/history-storage.mjs';
+import {captureTurnBase, turnReply} from './lib/state-transfer.mjs';
 import { storyLengthInstruction, storyLengthUserLine, storyLengthSubmitTool, neutralizeLegacyWordPlaceholder } from './lib/story-length.mjs';
 import { resolveSmsPeer, smsThreadId, smsThreadName, smsDisplayMessages } from './lib/phone-identity.mjs';
 import { PHONE_EVENTS_SCHEMA, STORY_PHONE_RULES, planStoryPhone, applyStoryPhoneDiff, rollbackStoryPhoneDiff, deletedStoryPhoneIds, previewStoryPhone, storyPhoneBodyHash } from './lib/story-phone.mjs';
@@ -164,6 +166,8 @@ export function apply(ctx) {
   const serial = createSerialQueue();
   const logSerial = createSerialQueue();
   const replies = createReplyStore();
+  const historyStorage = createHistoryStorage({read: file => readJsonFile(fs, [file, relOf(file)]), write: writeJson, directory: STORE_DIR});
+  ctx.effect(() => () => historyStorage.clear());
   const stagedExtras = new WeakMap();
   const revisions = new Map();
   const requestContext = new AsyncLocalStorage();
@@ -734,7 +738,7 @@ async function avatarFromFile(name) {
 
   /** 先试绝对路径，再试相对路径；两种都失败才算失败 */
   async function readJson(file) {
-    return readJsonFile(fs, [file, relOf(file)]);
+    return historyStorage.hydrate(await readJsonFile(fs, [file, relOf(file)]));
   }
 
   /**
@@ -1182,7 +1186,7 @@ async function activeWritingSkill() {
       const prev = await readJson(target);
       if (prev) {
         try {
-          await writeJson(backupPath(s.gameId), prev);
+          await writeJson(backupPath(s.gameId), await historyStorage.prepare(prev, s.gameId));
         } catch (e) {
           /* 备份失败不阻塞正常保存 */
         }
@@ -1190,7 +1194,8 @@ async function activeWritingSkill() {
     }
     const extras = stagedExtras.get(s);
     try {
-      await transactions.commit(s.gameId, out, extras, () => writeJson(target, out));
+      const stored = await historyStorage.prepare(out, s.gameId);
+      await transactions.commit(s.gameId, out, extras, () => writeJson(target, stored));
       revisions.set(String(s.gameId), s._revision);
     } finally { stagedExtras.delete(s); }
     delete s.recoveryInfo;
@@ -8841,7 +8846,7 @@ if (微博新条.length) {
   reg('releaseReply', async ({ gameId, id }) => replies.release(id, gameId));
 
   reg('ping', async ({ gameId }) => ({
-    protocol: 15,
+    protocol: 16,
     ok: true,
     rev: REV,
     plugin: name,
@@ -10180,8 +10185,9 @@ reg('parseRealPerson', async ({ gameId, name, fields }) => {
 
 
   // ── 生成与结算 ──
-  reg('generateStory', async ({ gameId, input, simulationActions }) => {
+  reg('generateStory', async ({ gameId, input, simulationActions, syncBasis }) => {
     const s = await loadState(gameId);
+    const transferBase = captureTurnBase(s, syncBasis);
     const userText = String(input || '').trim();
     if (!userText) throw new Error('请输入你的行动');
     const rn = beginRun(gameId);
@@ -10191,7 +10197,7 @@ reg('parseRealPerson', async ({ gameId, name, fields }) => {
       endRun(gameId);
     }
     await saveState(s);
-    return withKeyStatus(s);
+    return turnReply(await withKeyStatus(s), transferBase);
   });
 
 /** 停止正在跑的生成（正文或神谕）：软停，已生成的部分保留 */

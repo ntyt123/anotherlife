@@ -30,7 +30,7 @@ test('添加微信好友后无须编造微信号也有发消息按钮', async ()
   f.setPhonePerson(person); f.setPhoneView('person'); f = current(); assert.ok(walk(f.phoneBody()).some((n) => n.type === 'button' && words(n) === '发消息')); host.cleanup();
 });
 test('联系人同平台乱序回包以最新请求为准，跨世界线回包不显示', async () => {
-  const waiting = []; const host = await createHarness(); const client = loadClient(async (name) => name.endsWith('/ping') ? { protocol: 15 } : new Promise((resolve) => waiting.push(resolve)));
+  const waiting = []; const host = await createHarness(); const client = loadClient(async (name) => name.endsWith('/ping') ? { protocol: 16 } : new Promise((resolve) => waiting.push(resolve)));
   client.render().functions.initLoaded(stateOf(host)); let f = client.render().functions;
   const a = f.phoneLoadContacts('sms'), b = f.phoneLoadContacts('sms'); await tick(); assert.equal(waiting.length, 2);
   waiting[1]({ ok: true, contacts: [{ 姓名: '新' }] }); await b; waiting[0]({ ok: true, contacts: [{ 姓名: '旧' }] }); await a;
@@ -45,7 +45,7 @@ test('短信发送失败保留输入，联系人存在时走实际短信接口',
 });
 test('离开聊天后旧线程回包不会覆盖新聊天', async () => {
   const waiting = []; const host = await createHarness(); const client = loadClient(async (name, args) => {
-    if (name.endsWith('/ping')) return { protocol: 15 };
+    if (name.endsWith('/ping')) return { protocol: 16 };
     if (name.endsWith('/phone-thread')) return new Promise((resolve) => waiting.push([args.threadId, resolve]));
     return { ok: true, threads: [] };
   });

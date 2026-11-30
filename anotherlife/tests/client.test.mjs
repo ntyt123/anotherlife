@@ -22,7 +22,7 @@ test('实际前端 call 无损接收超过接口上限的真实宿主状态', as
   const client = loadClient((name, args) => host.handles.get(name)(args)); const response = await client.api.call('getState', {}, 'test'); assert.equal(response.transcript[0].body, state.transcript[0].body); host.cleanup();
 });
 test('App 主模型思考强度处理函数可在同级控件调用', async () => {
-  const requests = []; const client = loadClient(async (name, args) => { requests.push([name, args]); if (name.endsWith('/ping')) return { protocol: 15 }; return { gameId: 'test', config: { reasoning: args.reasoning || {} }, transcript: [] }; });
+  const requests = []; const client = loadClient(async (name, args) => { requests.push([name, args]); if (name.endsWith('/ping')) return { protocol: 16 }; return { gameId: 'test', config: { reasoning: args.reasoning || {} }, transcript: [] }; });
   const host = await createHarness(); const state = host.api.defaultState(); state.gameId = 'test'; state.phase = 'play';
   client.render().functions.initLoaded(state);
   const { functions } = client.render(); await functions.pickBodyReason('high'); assert.ok(requests.some(([name, args]) => name.endsWith('save-reasoning') && args.reasoning.body === 'high')); host.cleanup();

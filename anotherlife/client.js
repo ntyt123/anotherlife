@@ -1958,37 +1958,108 @@ function createCPPanel(React) {
         // Tavern 的 handle 名不允许大写字母：内部写 getState，实际调用 get-state。
         // 必须和宿主侧 index.mjs 的 toApi 完全一致。
         const toApi = (n) => String(n).replace(/[A-Z]/g, (m) => '-' + m.toLowerCase());
+        // STATE_TRANSFER_BEGIN
+// 传输只省略未改变的历史，客户端依然持有完整历史，回退和导出不丢资料。
+function stateBasis(state) {
+  const list = state?.transcript || [];
+  return {revision: Number(state?._revision) || 0, count: list.length, lastVersion: String(list.at(-1)?.textVersion || '')};
+}
+function sameStateBasis(a, b) {
+  return !!a && !!b && a.revision === b.revision && a.count === b.count && a.lastVersion === b.lastVersion;
+}
+function captureTurnBase(state, expected) {
+  const basis = stateBasis(state);
+  if (!sameStateBasis(basis, expected)) return null;
+  return {basis, entries: (state.transcript || []).map(t => JSON.stringify(t))};
+}
+function turnReply(state, base) {
+  if (!base) return state;
+  const {transcript = [], ...current} = state;
+  const changes = [];
+  for (let index = 0; index < transcript.length; index++) {
+    if (index >= base.entries.length || JSON.stringify(transcript[index]) !== base.entries[index]) changes.push({index, entry: transcript[index]});
+  }
+  return {__simulatorDelta: 1, gameId: state.gameId, base: base.basis, current, transcript: {length: transcript.length, changes}};
+}
+function mergeTurnReply(previous, value) {
+  if (!value || value.__simulatorDelta !== 1) return value;
+  if (!previous || String(previous.gameId) !== String(value.gameId) || !sameStateBasis(stateBasis(previous), value.base)) throw new Error('存档同步基线已变化，请重新读取');
+  const patch = value.transcript;
+  if (!patch || !Number.isSafeInteger(patch.length) || patch.length < 0 || !Array.isArray(patch.changes)) throw new Error('存档增量格式错误');
+  const list = previous.transcript.slice(0, patch.length), seen = new Set();
+  for (const item of patch.changes) {
+    if (!Number.isSafeInteger(item.index) || item.index < 0 || item.index >= patch.length || seen.has(item.index) || !item.entry || typeof item.entry !== 'object') throw new Error('存档增量条目无效');
+    seen.add(item.index); list[item.index] = item.entry;
+  }
+  for (let i = 0; i < patch.length; i++) if (!list[i]) throw new Error('存档增量不完整');
+  if (!value.current || String(value.current.gameId) !== String(value.gameId) || Number(value.current._revision) <= value.base.revision) throw new Error('存档增量版本无效');
+  return {...value.current, transcript: list};
+}
+async function withTransferDeadline(promise, timeoutMs, message) {
+  let timer;
+  try {
+    return await Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(message)), timeoutMs); })]);
+  } finally { clearTimeout(timer); }
+}
+async function receiveStateReply(response, {read, release, timeoutMs = 20000, saved = false}) {
+  const receipt = response && response.__simulatorReply;
+  if (!receipt) return response;
+  const message = saved ? '本轮已保存，界面同步超时；请刷新读取存档，不要重复生成。' : '存档读取超时，请重新读取。';
+  if (!receipt.id || !Number.isSafeInteger(receipt.parts) || receipt.parts < 1 || !Number.isSafeInteger(receipt.length) || receipt.length < 0) throw new Error('存档传输格式错误');
+  const pieces = new Array(receipt.parts);
+  let cursor = 0, stopped = false;
+  try {
+    await Promise.all(Array.from({length: Math.min(4, receipt.parts)}, async () => {
+      while (!stopped) {
+        const index = cursor++;
+        if (index >= receipt.parts) return;
+        const part = await withTransferDeadline(Promise.resolve().then(() => read(receipt.id, index)), timeoutMs, message);
+        if (!part || part.index !== index || part.parts !== receipt.parts || typeof part.data !== 'string') throw new Error(saved ? '本轮已保存，但存档分片不完整；请刷新读取，不要重复生成。' : '存档分片不完整，请重试。');
+        pieces[index] = part.data;
+      }
+    }));
+    const json = pieces.join('');
+    if (json.length !== receipt.length) throw new Error('存档传输不完整，请重新读取。');
+    return JSON.parse(json);
+  } finally {
+    stopped = true;
+    // 缓存释放不影响业务完成；即使清理请求永不返回，界面也不再等待。
+    withTransferDeadline(Promise.resolve().then(() => release(receipt.id)), Math.min(timeoutMs, 2000), '释放缓存超时').catch(() => {});
+  }
+}
+        // STATE_TRANSFER_END
         let hostCompatibility = null;
+        const synchronizedStates = new Map();
         const call = async (name, args, gameId) => {
           const payload = Object.assign({ gameId: gameId || currentGameId }, args || {});
           if (name !== 'ping') {
             if (!hostCompatibility) hostCompatibility = Promise.resolve(ui.callHost(NS + 'ping', { gameId: payload.gameId })).then((host) => {
-              if (!host || host.protocol !== 15) throw new Error('模拟器已更新，请重启 DSH');
+              if (!host || host.protocol !== 16) throw new Error('模拟器已更新，请重启 DSH');
             }).catch((error) => { hostCompatibility = null; throw error; });
             await hostCompatibility;
           }
+          if (name === 'generateStory' && synchronizedStates.has(String(payload.gameId))) payload.syncBasis = stateBasis(synchronizedStates.get(String(payload.gameId)));
           const response = await ui.callHost(NS + toApi(name), payload);
-          const receipt = response && response.__simulatorReply;
-          if (!receipt) return response;
-          if (!receipt.id || !Number.isSafeInteger(receipt.parts) || receipt.parts < 1 || !Number.isSafeInteger(receipt.length)) throw new Error('存档传输格式错误');
-          const pieces = new Array(receipt.parts);
-          let cursor = 0;
-          try {
-            await Promise.all(Array.from({ length: Math.min(4, receipt.parts) }, async () => {
-              for (;;) {
-                const index = cursor++;
-                if (index >= receipt.parts) return;
-                const part = await ui.callHost(NS + 'reply-chunk', { gameId: payload.gameId, id: receipt.id, index });
-                if (!part || part.index !== index || part.parts !== receipt.parts || typeof part.data !== 'string') throw new Error('存档分片不完整，请重试');
-                pieces[index] = part.data;
-              }
-            }));
-            const json = pieces.join('');
-            if (json.length !== receipt.length) throw new Error('存档传输不完整，请重试');
-            return JSON.parse(json);
-          } finally {
-            try { await ui.callHost(NS + 'release-reply', { gameId: payload.gameId, id: receipt.id }); } catch (_) {}
+          let value = await receiveStateReply(response, {
+            read: (id, index) => ui.callHost(NS + 'reply-chunk', {gameId: payload.gameId, id, index}),
+            release: id => ui.callHost(NS + 'release-reply', {gameId: payload.gameId, id}),
+            saved: name === 'generateStory',
+          });
+          if (value && value.__simulatorDelta === 1) {
+            try { value = mergeTurnReply(synchronizedStates.get(String(payload.gameId)), value); }
+            catch (_) {
+              // 基线过期只重读，不重发生成，避免重复剧情或费用。
+              return call('getState', {}, payload.gameId);
+            }
           }
+          if (value && Array.isArray(value.transcript) && value.gameId) {
+            const key = String(value.gameId), old = synchronizedStates.get(key);
+            if (!old || (Number(value._revision) || 0) >= (Number(old._revision) || 0)) {
+              synchronizedStates.delete(key); synchronizedStates.set(key, {gameId: value.gameId, _revision: value._revision, transcript: value.transcript});
+              while (synchronizedStates.size > 2) synchronizedStates.delete(synchronizedStates.keys().next().value);
+            }
+          }
+          return value;
         };
 
         let currentGameId = null;

@@ -10,7 +10,7 @@ async function fixture(identity = '市立大学历史系研究生兼校报编辑
   state.gameId = 'test'; state.phase = 'play'; state.simulation = { enabled: false };
   state.npcs = [{ actorId: 'npc:layout', 姓名: '样本角色', 性别: '女', 年龄: 30, 身份: identity, 重要: false, ...extra }];
   state.relationships = [{ 姓名: '样本角色', 关系: '同事' }];
-  const calls = [], client = loadClient(async (name, args) => { calls.push([name, args]); if (name.endsWith('/ping')) return { protocol: 15 }; return state; });
+  const calls = [], client = loadClient(async (name, args) => { calls.push([name, args]); if (name.endsWith('/ping')) return { protocol: 16 }; return state; });
   client.render().functions.initLoaded(state); client.render().functions.openNpcByActorId('npc:layout');
   const render = () => { const functions = client.render().functions, tree = functions.npcModalView(); return { functions, tree, head: walk(tree).find(n => hasClass(n, 'sim-actor-modal-h')) }; };
   return { state, client, calls, render };
