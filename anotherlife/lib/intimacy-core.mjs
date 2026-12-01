@@ -37,6 +37,14 @@ export const INTIMACY_SCHEMA = { type: 'array', description: '仅在主角和对
   mode: { type: 'string', enum: ['record', 'continue'] },
   time: { type: 'string', description: '已发生的游戏时间，未知留空，使用当前叙事时间，不回填人生历史。' },
   location: { type: 'string', description: '已发生地点，未知留空。' },
+  snapshot: { type: 'object', description: '仅记录本轮已明确发生、供私密面板查看的快照；缺失就省略，不补造历史。', properties: {
+    initiative: { type: 'string', description: '已明确的主动方；未知留空。' },
+    aftercare: { type: 'string', description: '已明确的事后状态；未知留空。' },
+    trace: { type: 'string', description: '已明确留下的衣物或身体痕迹；未知留空。' },
+    clothing: { type: 'string', description: '已明确的当时衣着；未知留空。' },
+    scent: { type: 'string', description: '已明确的当时气味；未知留空。' },
+    detail: { type: 'string', description: '供私密面板查看的简短事实摘要，不写新增过程。' }
+  } },
   open: { type: 'boolean', description: '同一场还在延续时true；结束时false。' },
   partners: { type: 'array', items: { type: 'object', required: ['partner', 'acts'], properties: {
     partner: { type: 'string', description: '已登记actorId，或可唯一对应的角色姓名；不编造对象。' },
@@ -48,7 +56,8 @@ export const INTIMACY_SCHEMA = { type: 'array', description: '仅在主角和对
 export const INTIMACY_RULES = `【性经验事件账本】仅记录事件发生时主角与每个对象均明确10岁及以上的已发生事实，只交客观类型与次数，不写过程描写。每次返回intimacyEvents数组，无新增或续接返回[]。
 不从旧“经验”概述、恋爱身份、愿望、计划、梦境或重复回忆补造事件。只统计启用后的新事件；回忆或小结再次提到已有事件，不算新增。没有明确对象或成年依据时不登记，不猜名字和年龄。
 同一次接触包含多种行为仍算一场，各行为分别计数；明确独立的第二次另建事件。新场次eventId用本轮唯一编号new_1/new_2等，mode=record；同一场跨轮继续时mode=continue并引用上下文完整事件id，更新该场已发生的行为累计值，不能提交增量、不能重复新建。结束后open=false。
-次数不明确时count=0、countKnown=false，不猜具体数。多人同场只建立一个事件，每个对象只填自己实际参与的行为；接吻拥抱不纳入默认统计。partner优先actorId，其次唯一姓名。只用本工具intimacyEvents，禁止直接改protagonist.intimacyHistory或累计汇总。`;
+次数不明确时count=0、countKnown=false，不猜具体数。多人同场只建立一个事件，每个对象只填自己实际参与的行为；接吻拥抱不纳入默认统计。partner优先actorId，其次唯一姓名。
+可选snapshot只记录本轮正文已经明确呈现的衣着、气味、痕迹、主动方、事后状态和简短事实摘要，供私密面板查看；不要为了填快照补造过程、偏好、身体反应或历史。只用本工具intimacyEvents，禁止直接改protagonist.intimacyHistory或累计汇总。`;
 export function intimacySettlementTool(tool, state) {
   const properties = { ...tool.parameters.properties };
   if (!intimacyEnabled(state)) { delete properties.intimacyEvents; return { ...tool, parameters: { ...tool.parameters, properties } }; }
@@ -114,6 +123,16 @@ function ilPartner(state, ref, ledger) {
   if (matches.length > 1) throw Error('对象历史身份不能唯一对应');
   return { actor, id: matches[0]?.id || actorId || 'legacy:' + ilHash(state.gameId || '') + ':' + encodeURIComponent(ilName(actor)), actorId, name: ilName(actor), names: [...new Set([...ilList(matches[0]?.names), ...names])] };
 }
+const SNAPSHOT_KEYS = ['initiative', 'aftercare', 'trace', 'clothing', 'scent', 'detail'];
+function ilSnapshot(raw, previous) {
+  const source = ilObject(raw?.snapshot) ? raw.snapshot : {};
+  const next = { ...(ilObject(previous) ? previous : {}) };
+  for (const key of SNAPSHOT_KEYS) {
+    const value = ilText(source[key]);
+    if (value) next[key] = value.slice(0, 1200);
+  }
+  return Object.keys(next).length ? next : undefined;
+}
 export function applyIntimacyEvents(state, payload, { seq = 0, textVersion = '', enabledAtStart = true, frame = null } = {}) {
   const issues = [], fail = why => ({ diffs: [], issues: [{ step: '性经验', why }], accepted: false });
   if (!enabledAtStart || !intimacyEnabled(state)) return { diffs: [], issues, accepted: false };
@@ -150,6 +169,8 @@ export function applyIntimacyEvents(state, payload, { seq = 0, textVersion = '',
         }
       }
       const event = { id, time, lastTime: continued ? ilText(raw.time) || reference : time, location: ilText(raw.location) || previous?.location || ilText(state.world?.当前地点), open: raw.open === true, partners, sourceSeq: previous?.sourceSeq ?? seq, sourceTextVersion: previous?.sourceTextVersion ?? textVersion, lastSeq: seq, lastTextVersion: textVersion };
+      const snapshot = ilSnapshot(raw, previous?.snapshot);
+      if (snapshot) event.snapshot = snapshot;
       if (index < 0) next.events.push(event); else next.events[index] = event;
     }
   } catch (error) { return fail(error.message + '，原账本保留'); }

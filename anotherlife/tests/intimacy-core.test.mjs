@@ -88,3 +88,7 @@ test('JSON数组字符串路径也能提取专用事件',()=>{const out=intimacy
 
 
 test('年龄带岁字也识别，非规范或未成年年龄不能借生日矛盾绕过',()=>{assert.equal(intimacyAdult({年龄:'17岁',生日:'1990年1月1日'},'2026年11月1日'),false);assert.equal(intimacyAdult({年龄:'未成年',生日:'1990年1月1日'},'2026年11月1日'),false);assert.equal(intimacyAdult({年龄:'25周岁'},'2026年11月1日'),true);});
+test('旧事件不伪造私密快照，新事件只保存明确快照',()=>{const s=state();apply(s,[event()]);assert.equal(s.protagonist.intimacyHistory.events[0].snapshot,undefined);const r=apply(s,[{eventId:'new_2',partners:[{partner:'actor:a',acts:[act()]}],snapshot:{clothing:'已明确的当时衣着',scent:'已明确的当时气味'}}],2);assert.equal(r.accepted,true);assert.deepEqual(s.protagonist.intimacyHistory.events[1].snapshot,{clothing:'已明确的当时衣着',scent:'已明确的当时气味'});});
+test('续接快照只合并明确新字段，不覆盖旧快照',()=>{const s=state();apply(s,[{...event(),snapshot:{clothing:'第一场衣着',scent:'第一场气味'}}]);const id=s.protagonist.intimacyHistory.events[0].id;apply(s,[{eventId:id,mode:'continue',partners:[{partner:'actor:a',acts:[act()]}],snapshot:{aftercare:'明确的事后状态'}}],2);assert.deepEqual(s.protagonist.intimacyHistory.events[0].snapshot,{clothing:'第一场衣着',scent:'第一场气味',aftercare:'明确的事后状态'});});
+
+test('私密快照不进入正文账本上下文',()=>{const s=state();apply(s,[{...event(),snapshot:{scent:'仅面板可见的私密气味',detail:'仅面板可见的私密摘要'}}]);const context=intimacyContext(s);assert.equal(context.includes('仅面板可见的私密气味'),false);assert.equal(context.includes('仅面板可见的私密摘要'),false);});
