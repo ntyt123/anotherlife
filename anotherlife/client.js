@@ -263,12 +263,6 @@ function createIntimacyPanel(React, { intimacyEnabled, intimacySummary, foldProp
   const text = v => typeof v === 'string' ? v.trim() : v == null ? '' : String(v);
   const list = v => Array.isArray(v) ? v : [];
   const acts = partner => list(partner?.acts).map(a => text(a?.type) + (a?.countKnown ? ' ' + a.count + '次' : ' · 次数未明确'));
-  const actorOf = (state, partner) => list(state?.npcs).find(n => (partner?.actorId && n?.actorId === partner.actorId) || (!partner?.actorId && text(n?.姓名) === text(partner?.name)));
-  const wearRows = actor => Object.entries(actor?.穿着 || {}).map(([slot,v]) => {
-    if (!v || typeof v !== 'object' || !text(v.物品)) return null;
-    const detail = [text(v.状态), text(v.气味)].filter(Boolean).join(' · ');
-    return h('div', {key:slot}, text(slot) + '：' + text(v.物品) + (detail ? '（' + detail + '）' : ''));
-  }).filter(Boolean);
   const eventMeta = (event,key,label) => { const value = text(event?.[key] || event?.snapshot?.[key]); return value ? h('div',{className:'sim-intimacy-line',key:key},h('b',null,label),h('span',null,value)) : null; };
   return function IntimacyPanel({ state, gameId }) {
     if (state?.phase !== 'play' || !intimacyEnabled(state)) return null;
@@ -288,13 +282,12 @@ function createIntimacyPanel(React, { intimacyEnabled, intimacySummary, foldProp
           h('div',{className:'sim-intimacy-stat'},h('b',null,String(places.size)),h('span',null,'记录地点'))),
         heat.length ? h('div',{className:'sim-intimacy-heat'},h('div',{className:'sim-intimacy-bar-title'},'行为统计 · 仅汇总已确认记录'),heat.map(([name,count]) => h('div',{className:'sim-intimacy-bar',key:name},h('span',null,name),h('div',{className:'sim-intimacy-bar-track'},h('div',{className:'sim-intimacy-bar-fill',style:{width:Math.max(4,count/maxHeat*100)+'%'}})),h('b',null,String(count))))) : null,
         data.partners.length ? data.partners.map((partner,index) => {
-          const records = list(partner.records).slice().sort((a,b) => Number(b?.lastSeq || b?.sourceSeq || 0) - Number(a?.lastSeq || a?.sourceSeq || 0)), actor = actorOf(state,partner), wear = wearRows(actor);
+          const records = list(partner.records).slice().sort((a,b) => Number(b?.lastSeq || b?.sourceSeq || 0) - Number(a?.lastSeq || a?.sourceSeq || 0));
           return h('details',{className:'sim-intimacy-card',key:partner.id,...foldProps(scope,'intimacy:partner:'+partner.id,index===0)},
             h('summary',null,h('span',{className:'sim-intimacy-name',title:partner.name},partner.name || '未命名对象'),h('span',{className:'sim-intimacy-count'},'共'+partner.sessions+'次')),
             h('div',{className:'sim-intimacy-profile'},
               h('div',{className:'sim-intimacy-mini'},h('strong',null,'关系记录'),h('div',null,'首次：'+(partner.first || '未记录')),h('div',null,'最近：'+(partner.last || '未记录'))),
               h('div',{className:'sim-intimacy-mini'},h('strong',null,'已确认行为'),h('div',{className:'sim-intimacy-chips'},Object.entries(partner.acts || {}).map(([type,count]) => h('span',{className:'sim-intimacy-chip',key:type},type+' '+count+'次'))))),
-            wear.length ? h('div',{className:'sim-intimacy-current'},h('div',{className:'sim-intimacy-current-title'},'当前衣着与气味 · 非历史快照'),wear) : null,
             records.map(event => {
               const when = text(event.time) && text(event.lastTime) && event.time !== event.lastTime ? text(event.time) + ' 至 ' + text(event.lastTime) : text(event.time || event.lastTime) || '时间未记录';
               const own = list(event.partners).find(p => p.id === partner.id);
