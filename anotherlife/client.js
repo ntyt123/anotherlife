@@ -1225,6 +1225,8 @@ function createCPPanel(React) {
       '.sim-note-h{font-weight:600;font-size:var(--sim-fs-4);margin-bottom:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
       '.sim-note-x{font-size:var(--sim-fs-2);color:var(--sim-t2);line-height:1.6;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}',
       '.sim-note-m{margin-top:6px;font-size:var(--sim-fs-1);color:var(--sim-t3)}',
+      '.sim-note-order{display:flex;gap:8px;margin-top:8px}',
+      '.sim-note-order button{min-width:36px;min-height:32px}',
       '.sim-note-edit{width:min(780px,94vw);max-height:88vh;display:flex;flex-direction:column}',
       '.sim-note-title{width:100%;background:transparent;border:none;outline:none;color:var(--sim-t);font-size:var(--sim-fs-5);font-weight:600;font-family:inherit;padding:2px 0}',
       '.sim-note-b{display:flex;flex-direction:column;min-height:0;flex:1}',
@@ -4012,6 +4014,8 @@ const WARN_FALLBACK = {
           const [savedAt, setSavedAt] = React.useState(0);
           const saveTimer = React.useRef(null);
           const openRef = React.useRef(null);
+          const persistedRef = React.useRef(null);
+          const moveBusy = React.useRef(false);
           // 编辑器的「第几次打开」。拿它当 key，每次打开都强制重建 DOM ——
           // 否则删掉再新建时 React 会复用同一个 textarea，焦点/输入法状态会残留，点了没光标。
           const [openSeq, setOpenSeq] = React.useState(0);
@@ -4047,11 +4051,14 @@ const WARN_FALLBACK = {
               saveTimer.current = null;
             }
             if (!o) return Promise.resolve(null);
+            const previous = persistedRef.current;
+            if (previous && previous.id === o.id && previous.title === o.title && previous.body === o.body) return Promise.resolve(null);
             const t = String(o.title || '').trim();
             const bd = String(o.body || '').trim();
             if (!t && !bd) return Promise.resolve(null);
             return Promise.resolve(props.save({ id: o.id, title: o.title, body: o.body }))
               .then((r) => {
+                persistedRef.current = {...o, id: String((r && r.id) || o.id)};
                 // 新建的拿到 id，之后就是更新同一篇
                 if (r && r.id) setOpen((p) => (p ? Object.assign({}, p, { id: String(r.id) }) : p));
                 setSavedAt(Date.now());
@@ -4069,8 +4076,11 @@ const WARN_FALLBACK = {
           };
 
           const openNote = (it) => {
+            if (busy || moveBusy.current) return;
+            persistedRef.current = null;
+            setSavedAt(0);
             setOpenSeq((n) => n + 1);
-            setPreview(false);
+            setPreview(!!it);
             setErr('');
             if (!it) {
               setOpen({ id: '', title: '', body: '' });
@@ -4084,6 +4094,7 @@ const WARN_FALLBACK = {
                   title: String((r && r.title) || it.title || ''),
                   body: String((r && r.body) || ''),
                 });
+                persistedRef.current = {id: String((r && r.id) || it.id), title: String((r && r.title) || it.title || ''), body: String((r && r.body) || '')};
                 setBusy(false);
               })
               .catch((e) => {
@@ -4119,6 +4130,14 @@ const WARN_FALLBACK = {
               });
           };
 
+          const moveNote = (it, direction) => {
+            if (busy || moveBusy.current) return;
+            moveBusy.current = true;
+            setBusy(true);
+            setErr('');
+            return Promise.resolve().then(() => props.move(it.id, direction)).then(() => load()).catch((e) => { setErr(em(e)); setBusy(false); }).finally(() => { moveBusy.current = false; });
+          };
+
           const fmtTime = (t) => {
             if (!t) return '';
             const d = new Date(t);
@@ -4148,13 +4167,17 @@ const WARN_FALLBACK = {
                   ? h(
                       'div',
                       { className: 'sim-note-list' },
-                      items.map((it) =>
+                      items.map((it, index) =>
                         h(
                           'div',
                           { className: 'sim-note-card', key: it.id, onClick: () => openNote(it) },
                           h('div', { className: 'sim-note-h' }, it.title || '（无标题）'),
                           it.excerpt ? h('div', { className: 'sim-note-x' }, it.excerpt) : null,
                           h('div', { className: 'sim-note-m' }, it.len + ' 字 · ' + fmtTime(it.updatedAt)),
+                           h('div', { className: 'sim-note-order', onClick: (e) => e.stopPropagation() },
+                             h('button', {className: 'sim-btn mini', title: '上移', 'aria-label': '上移笔记', disabled: busy || index === 0, onClick: (e) => { e.stopPropagation(); return moveNote(it, 'up'); }}, '↑'),
+                             h('button', {className: 'sim-btn mini', title: '下移', 'aria-label': '下移笔记', disabled: busy || index === items.length - 1, onClick: (e) => { e.stopPropagation(); return moveNote(it, 'down'); }}, '↓')
+                           ),
                           h('button', {
                             className: 'sim-note-del',
                             title: '删掉',
@@ -4182,6 +4205,7 @@ const WARN_FALLBACK = {
                           h('input', {
                             className: 'sim-note-title',
                             value: open.title,
+                             readOnly: preview,
                             placeholder: '标题',
                             onChange: (e) => touch({ title: e.target.value }),
                           })
@@ -4214,7 +4238,7 @@ const WARN_FALLBACK = {
                             disabled: busy,
                             onClick: closeNote,
                           },
-                          '保存'
+                          preview ? '关闭' : '保存'
                         )
                       )
                     )
@@ -15076,6 +15100,7 @@ sysMeta ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, sysMeta) 
             list: () => call('notesList', {}, gameId),
             get: (id) => call('notesGet', { id }, gameId),
             save: (it) => call('notesSave', it, gameId),
+            move: (id, direction) => call('notesMove', { id, direction }, gameId),
             remove: (id) => call('notesRemove', { id }, gameId),
           });
           else if (tab === 'npcs') view = npcEditor;

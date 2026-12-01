@@ -12120,15 +12120,19 @@ reg('rebuildSummaries', async ({ gameId }) => {
   async function readNotes(gameId) {
       const j = await readJson(notesFile(gameId));
       const items = j && Array.isArray(j.items) ? j.items : [];
-      return items.filter((x) => x && x.id);
+      return items.filter((x) => x && x.id).sort((x, y) => {
+        const xo = Number.isFinite(x.order) ? x.order : Infinity;
+        const yo = Number.isFinite(y.order) ? y.order : Infinity;
+        return xo === yo ? (Number(y.updatedAt) || 0) - (Number(x.updatedAt) || 0) : xo - yo;
+      });
   }
   async function writeNotes(gameId, items) {
       await writeJson(notesFile(gameId), { items, at: Date.now() });
   }
   reg('notesList', async ({ gameId }) => {
       const items = await readNotes(gameId);
-      // 最近改过的排前面
-      const sorted = items.slice().sort((x, y) => (Number(y.updatedAt) || 0) - (Number(x.updatedAt) || 0));
+      // 手动顺序优先；旧笔记默认按最近修改排列。
+      const sorted = items;
       return {
         items: sorted.map((x) => ({
           id: String(x.id),
@@ -12139,6 +12143,17 @@ reg('rebuildSummaries', async ({ gameId }) => {
         })),
         max: NOTES_MAX_ITEMS,
       };
+  });
+  reg('notesMove', async ({ gameId, id, direction }) => {
+      if (direction !== 'up' && direction !== 'down') throw new Error('笔记移动方向无效');
+      const items = await readNotes(gameId);
+      const index = items.findIndex((x) => String(x.id) === String(id));
+      if (index < 0) throw new Error('这篇笔记已经不在了');
+      const target = index + (direction === 'up' ? -1 : 1);
+      if (target < 0 || target >= items.length) return { ok: true, moved: false };
+      [items[index], items[target]] = [items[target], items[index]];
+      await writeNotes(gameId, items.map((item, order) => ({...item, order})));
+      return { ok: true, moved: true };
   });
   reg('notesGet', async ({ gameId, id }) => {
       const items = await readNotes(gameId);
@@ -12166,8 +12181,8 @@ reg('rebuildSummaries', async ({ gameId }) => {
         throw new Error('笔记太多了（最多 ' + NOTES_MAX_ITEMS + ' 篇）');
       }
       const nid = 'n' + now.toString(36) + Math.random().toString(36).slice(2, 6);
-      items.push({ id: nid, title: t, body: bd, at: now, updatedAt: now });
-      await writeNotes(gameId, items);
+      items.unshift({ id: nid, title: t, body: bd, at: now, updatedAt: now });
+      await writeNotes(gameId, items.map((item, order) => ({...item, order})));
       return { ok: true, id: nid, updatedAt: now };
   });
   reg('notesRemove', async ({ gameId, id }) => {
