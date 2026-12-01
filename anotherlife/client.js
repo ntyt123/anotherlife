@@ -250,6 +250,7 @@ function createIntimacyPanel(React, { intimacyEnabled, intimacySummary, foldProp
     '.sim-intimacy-stat b{display:block;font-size:20px;color:#8b4c3c}.sim-intimacy-stat span{font-size:12px;opacity:.68}',
     '.sim-intimacy-heat{padding:12px;border-radius:10px;background:rgba(139,76,60,.07);margin-bottom:14px}',
     '.sim-intimacy-bar{display:grid;grid-template-columns:minmax(5em,12em) 1fr 3em;gap:8px;align-items:center;margin:6px 0;font-size:12px}',
+    '.sim-intimacy-matrix{width:100%;border-spacing:4px;font-size:12px}.sim-intimacy-matrix th{font-weight:600;opacity:.7;text-align:left;padding:5px 7px;white-space:nowrap}.sim-intimacy-matrix td{min-width:48px;height:30px;padding:5px 7px;border-radius:6px;text-align:center;transition:transform .12s}.sim-intimacy-matrix td:hover{transform:scale(1.04)}.sim-intimacy-matrix-name{max-width:12em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left!important;background:transparent!important}',
     '.sim-intimacy-bar-track{height:7px;border-radius:8px;background:rgba(139,76,60,.12);overflow:hidden}.sim-intimacy-bar-fill{height:100%;border-radius:8px;background:linear-gradient(90deg,#a66a58,#7b3048)}',
     '.sim-intimacy-card{border:1px solid rgba(154,91,74,.25);border-radius:12px;overflow:hidden;margin:0 0 12px;background:rgba(255,255,255,.18)}.sim-intimacy-card>summary{padding:14px 16px}',
     '.sim-intimacy-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:16px;font-weight:800}.sim-intimacy-count{margin-left:auto;color:#8b4c3c;white-space:nowrap;font-size:12px}',
@@ -273,6 +274,7 @@ function createIntimacyPanel(React, { intimacyEnabled, intimacySummary, foldProp
     const actTotals = {};
     data.partners.forEach(p => Object.entries(p.acts || {}).forEach(([k,v]) => { actTotals[k] = (actTotals[k] || 0) + Number(v || 0); }));
     const heat = Object.entries(actTotals).sort((a,b) => b[1] - a[1]).slice(0,8), maxHeat = heat[0]?.[1] || 1;
+    const matrixActs = Object.keys(actTotals).sort((a,b) => (actTotals[b] || 0) - (actTotals[a] || 0)), matrixMax = Math.max(1, ...data.partners.flatMap(p => Object.values(p.acts || {}).map(Number)));
     return h('details',{className:'sim-intimacy-panel','aria-label':'成人亲密档案',key:'intimacy:'+scope,...foldProps(scope,'intimacy',true)},
       h('summary',{className:'sim-intimacy-head'},'私密亲密档案'),h('style',null,css),h('div',{className:'sim-intimacy-content'},
         h('div',{className:'sim-intimacy-stats'},
@@ -280,7 +282,25 @@ function createIntimacyPanel(React, { intimacyEnabled, intimacySummary, foldProp
           h('div',{className:'sim-intimacy-stat'},h('b',null,String(data.partnerCount)),h('span',null,'亲密对象')),
           h('div',{className:'sim-intimacy-stat'},h('b',null,String(totalActs)),h('span',null,'明确行为次数')),
           h('div',{className:'sim-intimacy-stat'},h('b',null,String(places.size)),h('span',null,'记录地点'))),
-        heat.length ? h('div',{className:'sim-intimacy-heat'},h('div',{className:'sim-intimacy-bar-title'},'行为统计 · 仅汇总已确认记录'),heat.map(([name,count]) => h('div',{className:'sim-intimacy-bar',key:name},h('span',null,name),h('div',{className:'sim-intimacy-bar-track'},h('div',{className:'sim-intimacy-bar-fill',style:{width:Math.max(4,count/maxHeat*100)+'%'}})),h('b',null,String(count))))) : null,
+        matrixActs.length ? h('div',{className:'sim-intimacy-heat'},
+          h('div',{className:'sim-intimacy-bar-title'},'行为热力图 · 对象 × 行为 · 颜色越深次数越多'),
+          h('div',{style:{overflowX:'auto'}},
+            h('table',{className:'sim-intimacy-matrix'},
+              h('thead',null,
+                h('tr',null,h('th',null,'对象'),matrixActs.map(type => h('th',{key:type},type)))
+              ),
+              h('tbody',null,data.partners.map(partner =>
+                h('tr',{key:partner.id},
+                  h('th',{className:'sim-intimacy-matrix-name',title:partner.name},partner.name || '未命名对象'),
+                  matrixActs.map(type => {
+                    const count=Number(partner.acts?.[type] || 0), ratio=count/matrixMax;
+                    return h('td',{key:type,title:partner.name+' · '+type+'：'+count+'次',style:{background:'rgba(123,48,72,'+(count ? .14 + ratio*.82 : .04)+')',color:ratio>.45?'#fff':'inherit'}},String(count));
+                  })
+                )
+              ))
+            )
+          )
+        ) : null,
         data.partners.length ? data.partners.map((partner,index) => {
           const records = list(partner.records).slice().sort((a,b) => Number(b?.lastSeq || b?.sourceSeq || 0) - Number(a?.lastSeq || a?.sourceSeq || 0));
           return h('details',{className:'sim-intimacy-card',key:partner.id,...foldProps(scope,'intimacy:partner:'+partner.id,index===0)},
