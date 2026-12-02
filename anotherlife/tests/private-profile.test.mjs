@@ -70,12 +70,21 @@ test('卡片短摘要最多三行，缺资料不造占位', () => {
   assert.equal(empty.cardLines.length, 0);
 });
 
-test('详情面板展示六项且附加原有私密物品自察入口', () => {
+test('详情不重复展示当前穿着，保留其余私密资料与原有入口', () => {
   const React = { createElement: (type, props, ...kids) => ({ type, props: props || {}, kids }) };
   const Panel = createPrivateProfilePanel(React);
   const tree = Panel({ actor: actor(), date: '2026年11月1日', extra: { type: 'div', props: {}, kids: ['原私密物品与自察'] } });
   const text = JSON.stringify(tree);
-  for (const expected of ['当前欲望', '性癖与兴奋点', '敏感部位', '当前贴身状态', '身体痕迹与余韵', '私密反差', '原私密物品与自察']) assert.ok(text.includes(expected), expected);
+  for (const expected of ['当前欲望', '性癖与兴奋点', '敏感部位', '身体痕迹与余韵', '私密反差', '原私密物品与自察']) assert.ok(text.includes(expected), expected);
+  assert.equal(text.includes('当前贴身状态'), false);
+  assert.equal(text.includes('罩杯边缘微湿'), false);
+});
+
+test('只有当前穿着资料时不产生空私密面板', () => {
+  const React = { createElement: (type, props, ...kids) => ({ type, props: props || {}, kids }) };
+  const Panel = createPrivateProfilePanel(React);
+  const onlyWear = { 年龄: 30, 穿着: actor().穿着 };
+  assert.equal(Panel({ actor: onlyWear, date: '2026年11月1日' }), null);
 });
 
 test('未成年详情整体不显示，成年人无资料时不产生空面板', () => {

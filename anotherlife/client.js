@@ -12191,12 +12191,11 @@ const PRIVATE_PROFILE_CSS = `.sim-private-panel{border:1px solid rgba(151,71,92,
 
 function createPrivateProfilePanel(React) {
   const h = React.createElement;
-  const row = (label, value) => ppText(value) ? h('div', { className: 'sim-private-row' }, h('b', null, label), h('span', null, ppText(value))) : null;
   const section = (title, children, key) => children == null || (Array.isArray(children) && !children.length) ? null : h('section', { className: 'sim-private-section', key }, h('div', { className: 'sim-private-section-title' }, title), children);
   return function PrivateProfilePanel({ actor, rel, date, action, extra, hasExtra = true }) {
     const profile = buildPrivateProfile(actor, rel, date);
     if (!profile.adult) return null;
-    const hasContent = profile.desire != null || profile.current || profile.kinks.length || profile.sensitive.length || profile.garments.length || profile.traces.length || profile.publicSide || profile.privateSide || (extra && hasExtra) || action;
+    const hasContent = profile.desire != null || profile.current || profile.kinks.length || profile.sensitive.length || profile.traces.length || profile.publicSide || profile.privateSide || (extra && hasExtra) || action;
     if (!hasContent) return null;
     return h('div', { className: 'sim-private-panel' }, h('style', null, PRIVATE_PROFILE_CSS),
       h('div', { className: 'sim-private-heading' }, '🔥 私密档案', action || null),
@@ -12207,11 +12206,6 @@ function createPrivateProfilePanel(React) {
         h('div', { className: 'sim-private-sensitive-head' }, h('span', null, item.part), item.level == null ? null : h('b', null, item.level)),
         item.level == null ? null : h('div', { className: 'sim-private-track', style: { marginTop: 6 } }, h('div', { className: 'sim-private-fill', style: { width: item.level + '%' } })),
         h('div', { className: 'sim-private-sensitive-note' }, item.reaction || item.known)))) : null, 'sensitive'),
-      section('当前贴身状态', profile.garments.length ? h('div', { className: 'sim-private-garments' }, profile.garments.map(item => h('article', { className: 'sim-private-garment', key: item.slot },
-        h('div', { className: 'sim-private-garment-title' }, item.slot + ' · ' + item.item),
-        row('穿着', item.wearTime), row('状态', item.condition), row('气味', item.scent),
-        item.strength == null ? null : row('浓度', item.strength + '/100'),
-        item.stains.map(stain => h('div', { className: 'sim-private-row', key: stain.kind }, h('b', null, stain.kind), h('span', null, [stain.text, stain.strength == null ? '' : stain.strength + '/100'].filter(Boolean).join(' · '))))))) : null, 'garments'),
       section('身体痕迹与余韵', profile.traces.length ? h('div', { className: 'sim-private-traces' }, profile.traces.map(item => h('div', { className: 'sim-private-trace', key: item.part }, h('b', null, item.part), h('span', null, item.text + (item.strength == null ? '' : ' · ' + item.strength + '/100'))))) : null, 'traces'),
       section('私密反差', profile.publicSide || profile.privateSide ? h('div', { className: 'sim-private-contrast' },
         profile.publicSide ? h('div', null, h('b', null, '外在'), profile.publicSide) : null,
