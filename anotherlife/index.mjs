@@ -5254,6 +5254,27 @@ function 修键名(o) {
   return out;
 }
 
+function jsonObjectCandidates(text) {
+  const source = String(text || ''), out = [];
+  let start = -1, depth = 0, inStr = false, esc = false;
+  for (let i = 0; i < source.length; i++) {
+    const ch = source[i];
+    if (inStr) {
+      if (esc) esc = false;
+      else if (ch === '\\') esc = true;
+      else if (ch === '"') inStr = false;
+      continue;
+    }
+    if (ch === '"') { inStr = true; continue; }
+    if (ch === '{') { if (depth === 0) start = i; depth++; continue; }
+    if (ch === '}' && depth > 0) {
+      depth--;
+      if (depth === 0 && start >= 0) { out.push(source.slice(start, i + 1)); start = -1; }
+    }
+  }
+  return out;
+}
+
 function pickToolCall(r) {
   const calls = (r && Array.isArray(r.toolCalls)) ? r.toolCalls : [];
   for (const c of calls) {
@@ -5274,6 +5295,12 @@ function pickToolCall(r) {
       }
     } catch (e) {
       /* 补不回来就交给文本兜底 */
+    }
+    // 某些流式适配会重复交付完整参数，或把多个完整对象串联在同一 args 中。
+    // 逐个尝试完整对象，最后一个有效对象代表最新交付，不把拼接整段硬当成一个JSON。
+    for (const body of jsonObjectCandidates(c.args).reverse()) {
+      const obj = parseJsonLoose(body);
+      if (obj) return 修键名(拆工具参数(obj));
     }
   }
   return null;
@@ -12520,7 +12547,9 @@ reg('rebuildSummaries', async ({ gameId }) => {
       await turnLog('[重算结算×] 工具 ' + toolN + ' 次，正文 ' + String(raw || '').length + ' 字；开头：' + head);
       const toolDebug = (Array.isArray(res2?.toolCalls) ? res2.toolCalls : []).slice(0, 3).map(call => {
         const args = String(call?.args || '');
-        return { name: String(call?.name || ''), argsLength: args.length, argsHead: args.slice(0, 240), argsTail: args.slice(-240) };
+        let parseError = '';
+        try { JSON.parse(args); } catch (error) { parseError = String(error?.message || error); }
+        return { name: String(call?.name || ''), argsLength: args.length, parseError, args: args.slice(0, 20000) };
       });
       if (toolDebug.length) await turnLog('[重算结算×] 工具参数：' + JSON.stringify(toolDebug));
       throw new Error(

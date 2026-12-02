@@ -12,11 +12,15 @@ async function fixture(mode) {
       yield { type: 'reasoning-delta', index: 0, text: JSON.stringify(update('不应覆盖工具的思考结果')) };
       yield { type: 'tool-call-delta', id: 'settle-1', name: 'submit_variables', index: 0, argumentsDelta: JSON.stringify(update('工具调用结果')) };
       yield { type: 'text-delta', index: 0, text: '<think>工具已经提交。' };
+    } else if (mode === 'concatenated') {
+      const full = JSON.stringify(update('重复参数中的有效结果'));
+      yield { type: 'tool-call-delta', id: 'settle-1', name: 'emit_state_update', index: 0, argumentsDelta: full };
+      yield { type: 'tool-call-delta', id: 'settle-1', name: 'emit_state_update', index: 0, argumentsDelta: full };
     } else {
       yield { type: 'reasoning-delta', index: 0, text: '<think>没有闭合，也没有变量JSON' };
       yield { type: 'text-delta', index: 0, text: '<think>仍然没有有效结果' };
     }
-    yield { type: 'finish', reason: { kind: mode === 'tool' ? 'tool-calls' : 'stop' } };
+    yield { type: 'finish', reason: { kind: ['tool', 'concatenated'].includes(mode) ? 'tool-calls' : 'stop' } };
   })() });
   const s = e.api.defaultState();
   s.gameId = 'test'; s.phase = 'play'; s.simulation = { enabled: false };
@@ -46,6 +50,14 @@ test('有效工具调用仍优先于思考通道JSON', async () => {
     await e.call('regenerateLatestVars', { gameId: 'test' });
     assert.equal(e.getState('test').protagonist.当前状态, '工具调用结果');
     assert.equal(e.requests.length, 1);
+  } finally { e.cleanup(); }
+});
+
+test('工具参数重复或串联完整JSON时逐个识别有效对象', async () => {
+  const e = await fixture('concatenated');
+  try {
+    await e.call('regenerateLatestVars', { gameId: 'test' });
+    assert.equal(e.getState('test').protagonist.当前状态, '重复参数中的有效结果');
   } finally { e.cleanup(); }
 });
 
