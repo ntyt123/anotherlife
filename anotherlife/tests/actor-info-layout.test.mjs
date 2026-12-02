@@ -39,7 +39,9 @@ test('首屏改浅色轻量标题，外貌性格折叠且关系数值不在基�
   assert.ok(!walk(basic).some(node => ['好感度', '信任度', '欲望'].includes(node.props?.label)));
   const text = JSON.stringify(f.tree());
   assert.ok(text.includes('.sim-modal.sim-actor-modal>.sim-actor-modal-h{background:#f3f6f8'));
+  assert.ok(text.includes('.sim-actor-modal .sim-modal-b>*{flex:0 0 auto}'));
   assert.ok(text.includes('.sim-actor-modal .sim-modal-b>.sim-panel>.sim-panel-h'));
+  assert.ok(f.folds().some(node => words(node).includes('私密档案')));
 });
 
 test('折叠选择按角色隔离，不会展开另一位角色的同一分区', async () => {
