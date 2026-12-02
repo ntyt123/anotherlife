@@ -43,16 +43,6 @@ export const INTIMACY_SCHEMA = { type: 'array', description: '仅在主角和对
     trace: { type: 'string', description: '按身体、衣物、床品或环境区分已明确的痕迹和位置。' },
     clothing: { type: 'string', description: '按人物记录已明确的当时衣着、脱落位置、凌乱、发热或潮湿状态。' },
     scent: { type: 'string', description: '按人物分别记录正文明确的皮肤、头发、衣料、贴身衣物、汗意或环境气味，避免空泛弱化。' },
-    garments: { type: 'array', description: '本场已明确的贴身衣物档案；只写内衣、内裤、袜子等贴身物，没有依据返回[]。', items: { type: 'object', properties: {
-      actor: { type: 'string', description: '衣物所属人物。' }, slot: { type: 'string', description: '内衣、内裤、袜子或其他贴身部位。' }, item: { type: 'string', description: '当时的衣物名称、颜色与材质。' },
-      wearTime: { type: 'string', description: '正文明确的当时已穿时长。' }, condition: { type: 'string', description: '体温、汗湿、褶皱、贴肤或脱落位置。' },
-      scent: { type: 'string', description: '这件衣物在当时的热、湿、贴肤气味。' }, stains: { type: 'string', description: '已明确的汗、体液或其他沾染。' },
-      handling: { type: 'string', description: '已明确的脱下、收走、藏起、嗅闻或保留动作。' }, keptBy: { type: 'string', description: '已明确由谁收存。' }
-    } } },
-    fluids: { type: 'array', description: '本场已明确的体液档案；没有依据返回[]。', items: { type: 'object', properties: {
-      actor: { type: 'string', description: '体液所属人物。' }, type: { type: 'string', description: '正文明确的体液类型。' },
-      location: { type: 'string', description: '身体、衣物或床品上的明确位置。' }, state: { type: 'string', description: '当时的可见、触感、气味或残留状态。' }
-    } } },
     detail: { type: 'string', description: '一至三句有感官质地的已确认私密事实摘要，不新增过程。' }
   } },
   open: { type: 'boolean', description: '同一场还在延续时true；结束时false。' },

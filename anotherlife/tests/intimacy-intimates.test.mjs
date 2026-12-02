@@ -22,10 +22,11 @@ const Panel = createIntimacyPanel(React, { intimacyEnabled, intimacySummary });
 const walk = (node, out = []) => { if (Array.isArray(node)) node.forEach(x => walk(x, out)); else if (node && typeof node === 'object') { out.push(node); walk(node.kids || [], out); } return out; };
 const words = node => ['string', 'number'].includes(typeof node) ? String(node) : Array.isArray(node) ? node.map(words).join('') : node && node.type !== 'style' ? words(node.kids || []) : '';
 
-test('结算结构与提示词明确支持贴身衣物和体液档案', () => {
+test('工具schema保持既有扁平结构，提示与校验仍支持衣物体液数组', () => {
   const properties = INTIMACY_SCHEMA.items.properties.snapshot.properties;
-  assert.equal(properties.garments.type, 'array');
-  assert.equal(properties.fluids.type, 'array');
+  assert.deepEqual(Object.keys(properties), ['initiative', 'aftercare', 'trace', 'clothing', 'scent', 'detail']);
+  assert.equal(Object.hasOwn(properties, 'garments'), false);
+  assert.equal(Object.hasOwn(properties, 'fluids'), false);
   assert.match(INTIMACY_RULES, /不要拿角色当前穿着冒充当时快照/);
   assert.match(INTIMACY_RULES, /脱下、收走、藏起、嗅闻或保留/);
 });

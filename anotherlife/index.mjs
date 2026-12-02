@@ -12518,6 +12518,11 @@ reg('rebuildSummaries', async ({ gameId }) => {
       const head = String(raw || '').trim().slice(0, 300);
       const toolN = (res2 && Array.isArray(res2.toolCalls)) ? res2.toolCalls.length : 0;
       await turnLog('[重算结算×] 工具 ' + toolN + ' 次，正文 ' + String(raw || '').length + ' 字；开头：' + head);
+      const toolDebug = (Array.isArray(res2?.toolCalls) ? res2.toolCalls : []).slice(0, 3).map(call => {
+        const args = String(call?.args || '');
+        return { name: String(call?.name || ''), argsLength: args.length, argsHead: args.slice(0, 240), argsTail: args.slice(-240) };
+      });
+      if (toolDebug.length) await turnLog('[重算结算×] 工具参数：' + JSON.stringify(toolDebug));
       throw new Error(
         '结算模型没给出有效的变量更新。' +
         (toolN ? '' : '（它这次一次工具都没调）') +
