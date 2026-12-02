@@ -43,6 +43,7 @@ import { normalizeWeiboCache, matchWeiboPost, mergeWeiboActions, findReplyAction
 import { createHash, randomUUID } from 'node:crypto';
 import { createSerialQueue, createReplyStore, readJsonFile, assertSafePath, isSafePath, assertSafeValue, waitForStreamStep, closeStreamIterator } from './lib/runtime-core.mjs';
 import {plainStoryFallback} from './lib/story-fallback.mjs';
+import {mergeActorGroup} from './lib/roster-tools.mjs';
 import { ROUTE_NAMES, stripNoteTags, optionLineText, isOptionLine, collectOptionLines, splitTrailingOptions, splitStory, stripStoryPlaceholder } from './lib/story-parser.mjs';
 /**
  * 人生模拟器 — 宿主侧（stage 2a：完整数据层）
@@ -8697,6 +8698,8 @@ if (微博新条.length) {
    * 这样停下来的半篇还能用，不会因为按了停止就把整轮丢掉。
    */
   const RUNNING = new Map();
+  // 每局只保留最近一次角色合并的内存撤销点；重启后不再冒险撤销旧状态。
+  const ACTOR_MERGE_UNDO = new Map();
   function beginRun(gid) {
     const r = { stop: false, controllers: new Set() };
     RUNNING.set(String(gid), r);
@@ -9011,6 +9014,27 @@ if (微博新条.length) {
     });
     await saveState(s);
     return withKeyStatus(s);
+  });
+
+  reg('mergeActors', async ({ gameId, actorIds, primaryId, resolutions }) => {
+    if (RUNNING.get(String(gameId))) throw new Error('请先停止当前生成，再合并角色');
+    const s = await loadState(gameId), before = JSON.parse(JSON.stringify(s));
+    const next = mergeActorGroup(s, actorIds, primaryId, resolutions || {});
+    await saveState(next);
+    const undoId = randomUUID();
+    ACTOR_MERGE_UNDO.set(String(gameId), { undoId, before, afterRevision: next._revision });
+    return { state: await withKeyStatus(next), undoId };
+  });
+
+  reg('undoActorMerge', async ({ gameId, undoId }) => {
+    if (RUNNING.get(String(gameId))) throw new Error('请先停止当前生成，再撤销合并');
+    const key = String(gameId), entry = ACTOR_MERGE_UNDO.get(key);
+    if (!entry || entry.undoId !== undoId) throw new Error('这次合并已不能撤销');
+    const current = await loadState(gameId);
+    if (current._revision !== entry.afterRevision) throw new Error('合并后已有新变化，未自动撤销；请先检查角色资料');
+    await saveState(entry.before);
+    ACTOR_MERGE_UNDO.delete(key);
+    return withKeyStatus(entry.before);
   });
 
   // 这个模型支持哪些思考强度档位。DSH 的 llm.resolveModelInfo 会给出 id+name 列表；
