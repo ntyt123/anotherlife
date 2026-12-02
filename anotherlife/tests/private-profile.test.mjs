@@ -1,0 +1,86 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { privateAdult, buildPrivateProfile, createPrivateProfilePanel } from '../lib/private-profile.mjs';
+
+const actor = () => ({
+  姓名: '成年对象', 年龄: 24, 生日: '2002-05-20', 表性格: '在外克制寡言', 里性格: '私下黏人，容易嘴硬',
+  欲望: 68, 身体状态: '肩头还泛着热，嗓音有些哑', 性癖: ['恋袜', '羞耻', '恋袜'],
+  敏感点: ['后颈', { 部位: '耳后', 反应: '被贴近时会缩肩' }], 敏感度: { 后颈: 72, 耳后: 46, 足心: 20 },
+  穿着: {
+    内衣: { 物品: '米白棉文胸', 状态: '罩杯内侧发潮', 气味: '棉布下压着温热汗意', 气味强度: 38, 穿着时长: '5小时', 沾染: { 汗: { 强度: 24, 描述: '罩杯边缘微湿' } } },
+    内裤: { 物品: '浅粉棉内裤', 状态: '裆布起褶', 气味: '贴肤的热气', 沾染: { 动情: { 强度: 46, 描述: '裆布有一小片深色' } } },
+    袜子: { 物品: '白棉短袜', 状态: '袜口松塌', 气味: '脚心热汗浸进棉里', 穿着时长: '1天' },
+    上衣: { 物品: '当前外衣不进入贴身档案' }
+  },
+  身体: { 颈侧: { 描述: '有一处吻痕', 强度: 60 }, 肩头: '留着指压红印' },
+  体内: { 描述: '尚未清理', 强度: 75 }
+});
+
+test('成年门槛按生日和年龄，未成年不显示私密档案', () => {
+  assert.equal(privateAdult({ 生日: '2008-05-20' }, '2026年5月19日'), false);
+  assert.equal(privateAdult({ 生日: '2008-05-20' }, '2026年5月20日'), true);
+  assert.equal(privateAdult({ 年龄: 18 }, '2026年1月1日'), true);
+  const profile = buildPrivateProfile({ ...actor(), 年龄: 17, 生日: '2009-01-01' }, {}, '2026年11月1日');
+  assert.equal(profile.adult, false);
+  assert.equal(profile.cardLines.length, 0);
+});
+
+test('复用现有欲望性癖敏感点和表里面格，不创建新字段', () => {
+  const source = actor(), before = JSON.stringify(source), profile = buildPrivateProfile(source, {}, '2026年11月1日');
+  assert.equal(profile.desire, 68);
+  assert.deepEqual(profile.kinks, ['恋袜', '羞耻']);
+  assert.equal(profile.sensitive.find(x => x.part === '耳后').reaction, '被贴近时会缩肩');
+  assert.equal(profile.sensitive.find(x => x.part === '后颈').known, '一碰就软');
+  assert.equal(profile.publicSide, '在外克制寡言');
+  assert.equal(profile.privateSide, '私下黏人，容易嘴硬');
+  assert.equal(JSON.stringify(source), before);
+});
+
+test('欲望可从关系旧字段读取，0不会丢失', () => {
+  const source = actor(); delete source.欲望;
+  assert.equal(buildPrivateProfile(source, { 欲望: '中' }, '2026年11月1日').desire, 66);
+  source.欲望 = 0;
+  assert.equal(buildPrivateProfile(source, {}, '2026年11月1日').desire, 0);
+});
+
+test('当前贴身状态复用三类衣物气味穿着和沾染，不混入普通外衣', () => {
+  const profile = buildPrivateProfile(actor(), {}, '2026年11月1日');
+  assert.equal(profile.garments.length, 3);
+  assert.equal(profile.garments.some(x => x.item.includes('当前外衣')), false);
+  assert.equal(profile.garments[1].stains[0].kind, '动情');
+  assert.equal(profile.garments[1].stains[0].text, '裆布有一小片深色');
+  assert.equal(profile.garments[2].wearTime, '1天');
+});
+
+test('身体痕迹兼容字符串和对象，并保留体内余韵', () => {
+  const profile = buildPrivateProfile(actor(), {}, '2026年11月1日');
+  assert.equal(profile.traces.find(x => x.part === '肩头').text, '留着指压红印');
+  assert.equal(profile.traces.find(x => x.part === '颈侧').strength, 60);
+  assert.equal(profile.traces.at(-1).part, '体内');
+  assert.equal(profile.current, '肩头还泛着热，嗓音有些哑');
+});
+
+test('卡片短摘要最多三行，缺资料不造占位', () => {
+  const profile = buildPrivateProfile(actor(), {}, '2026年11月1日');
+  assert.equal(profile.cardLines.length, 3);
+  assert.equal(profile.cardLines[0].label, '私密');
+  assert.equal(profile.cardLines[1].label, '内裤');
+  assert.equal(profile.cardLines[2].label, '余韵');
+  const empty = buildPrivateProfile({ 年龄: 30 }, {}, '2026年11月1日');
+  assert.equal(empty.cardLines.length, 0);
+});
+
+test('详情面板展示六项且附加原有私密物品自察入口', () => {
+  const React = { createElement: (type, props, ...kids) => ({ type, props: props || {}, kids }) };
+  const Panel = createPrivateProfilePanel(React);
+  const tree = Panel({ actor: actor(), date: '2026年11月1日', extra: { type: 'div', props: {}, kids: ['原私密物品与自察'] } });
+  const text = JSON.stringify(tree);
+  for (const expected of ['当前欲望', '性癖与兴奋点', '敏感部位', '当前贴身状态', '身体痕迹与余韵', '私密反差', '原私密物品与自察']) assert.ok(text.includes(expected), expected);
+});
+
+test('未成年详情整体不显示，成年人无资料时不产生空面板', () => {
+  const React = { createElement: (type, props, ...kids) => ({ type, props: props || {}, kids }) };
+  const Panel = createPrivateProfilePanel(React);
+  assert.equal(Panel({ actor: { ...actor(), 年龄: 17, 生日: '2009-01-01' }, date: '2026年11月1日' }), null);
+  assert.equal(Panel({ actor: { 年龄: 30 }, date: '2026年11月1日' }), null);
+});

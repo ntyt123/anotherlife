@@ -65,7 +65,9 @@ test('角色详情的私密标题栏有刷新按钮', async () => {
   const c = loadClient(async () => ({ok: true}));
   c.render().functions.initLoaded(state);
   c.render().functions.openNpcByActorId('npc:one');
-  const btn = walk(c.render().functions.npcModalView()).find((n) => typeof n.props?.title === 'string' && n.props.title.includes('补录私密设定'));
+  const modal = c.render().functions.npcModalView(), component = walk(modal).find(n => typeof n.type === 'function' && n.props?.actor);
+  assert.ok(component, '应挂载私密档案组件');
+  const btn = walk(component.type(component.props)).find((n) => typeof n.props?.title === 'string' && n.props.title.includes('补录私密设定'));
   assert.ok(btn, '私密标题应有刷新按钮');
   assert.equal(typeof btn.props.onClick, 'function');
 });

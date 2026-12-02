@@ -34,7 +34,9 @@ test('角色面板同时显示新的私念条目和旧的身体自察条目', as
   const c = loadClient();
   c.render().functions.initLoaded(state);
   c.render().functions.openNpcByActorId('npc:one');
-  const text = words(c.render().functions.npcModalView());
+  const modal = c.render().functions.npcModalView(), component = walk(modal).find(n => typeof n.type === 'function' && n.props?.actor);
+  assert.ok(component, '应挂载私密档案组件');
+  const text = words(component.type(component.props));
   assert.match(text, /刚洗完澡/);
   assert.match(text, /小腹/);
 });
