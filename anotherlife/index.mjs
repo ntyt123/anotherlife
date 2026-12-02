@@ -173,7 +173,7 @@ export function apply(ctx) {
   const revisions = new Map();
   const requestContext = new AsyncLocalStorage();
   const transactions = createAuxiliaryTransactions({ readJson, writeJson, statePath, readExtras: readBundleExtras, writeExtras: writeBundleExtras, warn: (message) => turnLog(message) });
-  const readonlyHandles = new Set(['ping', 'getState', 'turnProgress', 'stopGenerate', 'replyChunk', 'releaseReply', 'mainModel', 'modelChoices', 'modelsOf', 'readLogs', 'stateInfo', 'reasoningOptions', 'cardName', 'previewStoryPhone']);
+  const readonlyHandles = new Set(['ping', 'getState', 'turnProgress', 'stopGenerate', 'replyChunk', 'releaseReply', 'mainModel', 'modelChoices', 'modelsOf', 'readLogs', 'stateInfo', 'performanceStats', 'reasoningOptions', 'cardName', 'previewStoryPhone']);
   const sharedHandles = new Set(['writingStyleDelete', 'saveWritingPrefs', 'saveJailbreak', 'savePerson', 'saveWritingSkill', 'applyPreset', 'saveOracleAgent', 'setKey', 'setSkin', 'saveConfig', 'saveReasoning', 'saveTokens', 'listPresets', 'savePreset', 'deletePreset', 'setRepoDir', 'gitStatus', 'checkUpdate', 'pullUpdate', 'commitPush', 'cloneRepo', 'galleryList', 'galleryGet', 'galleryAdd', 'galleryRename', 'galleryRemove']);
   ctx.effect(() => () => replies.clear());
 
@@ -998,7 +998,7 @@ async function activeWritingSkill() {
 }
 
 
-  async function loadState(gameId) {
+  async function loadStateRecord(gameId) {
     // 气味词库要先加载：下面 ensureWear / migrateScentText 都可能用到 scentTextOf，
     // 而它读的是这两个全局变量。懒加载，进程内只读一次文件。
     // 之前一直没有调用点 —— scent-lines.json 那 408KB、六档五千句从来没被用过，
@@ -1147,10 +1147,16 @@ async function activeWritingSkill() {
   /** 每多少轮留一份上一版备份（不必每轮复制：写入本身是原子的，不会写坏） */
   const BACKUP_EVERY = 10;
 
+  async function loadState(gameId) {
+    const started = Date.now();
+    try { return await loadStateRecord(gameId); }
+    finally { recordPerformance(gameId, '读取存档', Date.now() - started); }
+  }
+
   /**
    * 写这一局的状态。
    */
-  async function saveState(s) {
+  async function saveStateRecord(s) {
     if (s.simulation?.enabled) {
       const identities = planActorIdentities(s);
       const changes = identities.diffs;
@@ -1201,6 +1207,12 @@ async function activeWritingSkill() {
     } finally { stagedExtras.delete(s); }
     delete s.recoveryInfo;
     return s;
+  }
+
+  async function saveState(s) {
+    const started = Date.now();
+    try { return await saveStateRecord(s); }
+    finally { recordPerformance(s?.gameId, '写回存档', Date.now() - started); }
   }
 
   async function readPresets() {
@@ -5551,6 +5563,12 @@ function pickToolCall(r) {
     }
   }
 
+  async function callSlot(s, slot, messages, opts) {
+    const started = Date.now();
+    try { return await callSlotRecord(s, slot, messages, opts); }
+    finally { if (slot === 'settle') recordPerformance(s?.gameId, '变量结算', Date.now() - started); }
+  }
+
   /** 走用户自填的 OpenAI 兼容端点；密钥从凭据服务实时取 */
 /**
  * 各处的输出 token 上限。
@@ -5745,7 +5763,7 @@ const STYLE_NOTES_DEFAULT = [
     return reasoningFor(s, slot);
   }
 
-  async function callSlot(s, slot, messages, opts) {
+  async function callSlotRecord(s, slot, messages, opts) {
     opts = modelRequestOptions(s, slot, opts || {});
     let cfg = (s.config && s.config[slot]) || {};
     if (!cfg.model && !cfg.baseURL && ['phone', 'assistant'].includes(slot)) {
@@ -8698,6 +8716,14 @@ if (微博新条.length) {
    * 这样停下来的半篇还能用，不会因为按了停止就把整轮丢掉。
    */
   const RUNNING = new Map();
+  const PERFORMANCE_RECENT = new Map();
+  const PERFORMANCE_STAGES = { generateStory: '正文生成', regenerateLatestVars: '变量重算', saveFields: '保存字段', mergeActors: '角色合并', undoActorMerge: '撤销合并' };
+  function recordPerformance(gameId, stage, duration, outcome = 'ok') {
+    const key = String(gameId || ''); if (!key || !stage) return;
+    const rows = PERFORMANCE_RECENT.get(key) || [];
+    rows.unshift({ stage, ms: Math.max(0, Math.round(Number(duration) || 0)), outcome, at: Date.now() });
+    PERFORMANCE_RECENT.set(key, rows.slice(0, 20));
+  }
   // 每局只保留最近一次角色合并的内存撤销点；重启后不再冒险撤销旧状态。
   const ACTOR_MERGE_UNDO = new Map();
   function beginRun(gid) {
@@ -8815,7 +8841,11 @@ if (微博新条.length) {
         }
         const execute = () => requestContext.run({ gameId: String(args.gameId || '') }, () => fn(args));
         const run = () => readonlyHandles.has(handleName) ? execute() : serial('game:' + String(args.gameId || ''), execute);
-        const result = sharedHandles.has(handleName) ? await serial('shared', run) : await run();
+        const perfStarted = Date.now();
+        let result, perfOutcome = 'ok';
+        try { result = sharedHandles.has(handleName) ? await serial('shared', run) : await run(); }
+        catch (error) { perfOutcome = 'error'; throw error; }
+        finally { if (PERFORMANCE_STAGES[handleName]) recordPerformance(args.gameId, PERFORMANCE_STAGES[handleName], Date.now() - perfStarted, perfOutcome); }
         if (['getHotsearch', 'refreshHotsearch', 'moreWeibo', 'getMyWeibo'].includes(handleName)) normalizeWeiboCache(result);
         return replies.pack(result, args.gameId);
       });
@@ -9015,6 +9045,8 @@ if (微博新条.length) {
     await saveState(s);
     return withKeyStatus(s);
   });
+
+  reg('performanceStats', async ({ gameId }) => ({ items: (PERFORMANCE_RECENT.get(String(gameId)) || []).map(row => ({ ...row })) }));
 
   reg('mergeActors', async ({ gameId, actorIds, primaryId, resolutions }) => {
     if (RUNNING.get(String(gameId))) throw new Error('请先停止当前生成，再合并角色');

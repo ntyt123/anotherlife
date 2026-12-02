@@ -28,6 +28,7 @@ function fixture() {
 test('跨NPC插入与数组下标变化仍按actorId还原换衣历史', () => {
   const state = fixture(), before = JSON.stringify(state), result = buildWearHistory(state, state.npcs[1]);
   assert.equal(result.events.length, 3);
+  assert.ok(Number.isFinite(result.durationMs) && result.durationMs >= 0);
   assert.deepEqual(result.events.map(event => event.kind), ['换衣', '变化', '穿上']);
   assert.equal(result.events[0].before.物品, '旧衬衣');
   assert.equal(result.events[0].after.物品, '新连衣裙');
@@ -84,6 +85,8 @@ test('时间线最近五条与更早折叠、旧新详情和稀有度完整呈�
   const node = { open: true }; closed.props.onToggle({ currentTarget: node, target: node });
   const tree = render(), text = JSON.stringify(tree);
   assert.equal(tree.props.open, true);
+  const stat = Panel.stats('test');
+  assert.ok(stat && stat.ms >= 0 && stat.count === 7);
   assert.ok(text.includes('sim-wear-timeline'));
   assert.ok(text.includes('sim-wear-compare'));
   assert.ok(text.includes('更早'), text.slice(0, 1600));

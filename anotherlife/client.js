@@ -5922,7 +5922,10 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
           const [rosterMerge, setRosterMerge] = React.useState(null);
           const [mergeBusy, setMergeBusy] = React.useState(false);
           const [mergeUndo, setMergeUndo] = React.useState(null);
-          React.useEffect(() => { setRosterOptions({ query: '', important: 'all', sex: 'all', identity: '', ageMin: '', ageMax: '', includeUnknownAge: false, missing: 'all', archive: 'all', sort: 'recent' }); setRosterLimit(40); setRosterMerge(null); setMergeUndo(null); }, [gameId]);
+          const npcCardCacheRef = React.useRef(new WeakMap());
+          const [perfRows, setPerfRows] = React.useState([]);
+          const [perfBusy, setPerfBusy] = React.useState(false);
+          React.useEffect(() => { setRosterOptions({ query: '', important: 'all', sex: 'all', identity: '', ageMin: '', ageMax: '', includeUnknownAge: false, missing: 'all', archive: 'all', sort: 'recent' }); setRosterLimit(40); setRosterMerge(null); setMergeUndo(null); npcCardCacheRef.current = new WeakMap(); setPerfRows([]); }, [gameId]);
           React.useEffect(() => { setSkillFloat(null); }, [gameId, tab, npcOpen]);
 
           // 正文里的人名做成可点的：Map<名字, npcs 索引>。
@@ -12770,6 +12773,7 @@ function whSlot(value) {
 }
 
 function buildWearHistory(state, target, { limit = 60 } = {}) {
+  const started = Date.now();
   const turns = (state?.transcript || []).filter(turn => turn?.role === 'assistant');
   const snapshot = { npcs: whCopy(state?.npcs || []), world: whCopy(state?.world || {}) };
   const events = [];
@@ -12796,7 +12800,7 @@ function buildWearHistory(state, target, { limit = 60 } = {}) {
     snapshot.world = beforeSnapshot.world;
     if (truncated) break;
   }
-  return { events, truncated };
+  return { events, truncated, durationMs: Math.max(0, Date.now() - started) };
 }
 
 function whRarity(value) {
@@ -12826,13 +12830,15 @@ function createWearHistoryPanel(React, { foldProps }) {
       h('div', { className: 'sim-wear-change' }, h('span', { className: 'sim-wear-old' }, whText(event.before.物品) || '未穿'), h('span', { className: 'sim-wear-arrow' }, '→'), h('span', { className: 'sim-wear-new' }, whText(event.after.物品) || '未穿')),
       h('div', { className: 'sim-wear-fields' }, event.changes.map(field => h('span', { className: 'sim-wear-field', key: field }, field)))),
     h('div', { className: 'sim-wear-compare' }, snapshot('之前', event.before, 'before'), snapshot('之后', event.after, 'after')));
-  return function WearHistoryPanel({ state, actor, gameId }) {
+  const timings = new Map();
+  function WearHistoryPanel({ state, actor, gameId }) {
     const id = whText(actor?.actorId || actor?.姓名), revision = Number(state?._revision) || 0;
     const folds = foldProps(gameId, 'actor:' + id + ':wear-history', false);
     const [cache, setCache] = React.useState(null);
     const load = () => {
       if (cache && cache.revision === revision) return;
       const result = buildWearHistory(state, actor);
+      timings.set(String(gameId || ''), { stage: '穿着历史', ms: result.durationMs, outcome: 'ok', at: Date.now(), count: result.events.length });
       setCache({ revision, events: result.events, truncated: result.truncated });
     };
     React.useEffect(() => { if (folds.open) load(); }, [folds.open, revision, id]);
@@ -12844,7 +12850,9 @@ function createWearHistoryPanel(React, { foldProps }) {
         events.length ? events.slice(0, 5).map((event, index) => eventNode(event, 'recent:' + index)) : h('div', { className: 'sim-wear-note' }, '还没有可对比的穿着变化。'),
         events.length > 5 ? h('details', { className: 'sim-wear-older' }, h('summary', null, '更早 ' + (events.length - 5) + ' 条'), events.slice(5).map((event, index) => eventNode(event, 'older:' + index))) : null,
         cache.truncated ? h('div', { className: 'sim-wear-note' }, '仅显示最近60条变化。') : null) : null);
-  };
+  }
+  WearHistoryPanel.stats = gameId => timings.get(String(gameId || '')) || null;
+  return WearHistoryPanel;
 }
 
 const WearHistoryPanel = createWearHistoryPanel(React, { foldProps: viewFoldProps });
@@ -13340,7 +13348,15 @@ function pregBar(obj, compact) {
                 const t = String(x).trim();
                 if (desc.indexOf(t) < 0) desc.push(t);
               });
-            const privateLines = buildPrivateProfile(npc, rel, state?.world?.叙事时间 || state?.world?.当前日期时间 || '').cardLines;
+            let privateLines = [];
+            const privateDate = state?.world?.叙事时间 || state?.world?.当前日期时间 || '';
+            if (npc && typeof npc === 'object') {
+              let bucket = npcCardCacheRef.current.get(npc);
+              if (!bucket) { bucket = new Map(); npcCardCacheRef.current.set(npc, bucket); }
+              const key = JSON.stringify([rel || {}, privateDate]);
+              if (bucket.has(key)) privateLines = bucket.get(key);
+              else { privateLines = buildPrivateProfile(npc, rel, privateDate).cardLines; bucket.set(key, privateLines); }
+            } else privateLines = buildPrivateProfile(npc, rel, privateDate).cardLines;
             return { nm, male, aff, tru, des, st, desc, privateLines };
           }
 
@@ -13525,7 +13541,7 @@ function toggleFans(npc) {
               return { ...x, last, archived: !x.n?.重要 && round - last > STALE };
             });
             const filtered = filterRosterEntries(decorated, { ...rosterOptions, sceneDate: dps.world?.叙事时间 || dps.world?.当前日期时间 || '' }, dps);
-            return { active: filtered.filter(x => !x.archived), archived: filtered.filter(x => x.archived), round, STALE, duplicates: phase === 'play' ? duplicateActorGroups(dps) : [] };
+            return { active: filtered.filter(x => !x.archived), archived: filtered.filter(x => x.archived), round, STALE, duplicates: phase === 'play' && rosterMergeOpen ? duplicateActorGroups(dps) : [] };
           })();
           const npcCards = roster.active.slice(0, rosterLimit).map((x) => npcCard(x.n, x.r, x.i, x.kind));
           const npcArchived = roster.archived.slice(0, rosterLimit).map((x) => npcCard(x.n, x.r, x.i, x.kind));
@@ -13603,7 +13619,7 @@ function toggleFans(npc) {
                     h('select', { value: rosterOptions.archive, title: '归档状态', onChange: e => rosterOpt({ archive: e.target.value }) }, h('option', { value: 'all' }, '当前与档案'), h('option', { value: 'current' }, '仅当前'), h('option', { value: 'archived' }, '仅档案')))),
                 h('div', { className: 'sim-roster-meta' },
                   h('span', null, '符合 ' + (roster.active.length + roster.archived.length) + ' 人'),
-                  phase === 'play' ? h('button', { className: 'sim-ibtn', onClick: () => { setRosterMergeOpen(!rosterMergeOpen); setRosterMerge(null); } }, '合并候选 ' + roster.duplicates.length) : null,
+                  phase === 'play' ? h('button', { className: 'sim-ibtn', onClick: () => { setRosterMergeOpen(!rosterMergeOpen); setRosterMerge(null); } }, '合并候选' + (rosterMergeOpen ? ' ' + roster.duplicates.length : '')) : null,
                   mergeUndo ? h('button', { className: 'sim-ibtn', disabled: mergeBusy, onClick: undoActorMerge }, '撤销合并') : null),
                 rosterMergeOpen && !rosterMerge ? h('div', { className: 'sim-roster-merge' },
                   roster.duplicates.length ? roster.duplicates.map(group => h('div', { className: 'sim-roster-merge-group', key: group.actorIds.join('|') },
@@ -14830,10 +14846,29 @@ function thinkDrifted(t) {
               h('div', { className: 'sim-group-b' }, ...kids)
             );
 
+          const loadPerformance = async () => {
+            if (perfBusy) return;
+            setPerfBusy(true); setErr('');
+            try {
+              const result = await call('performanceStats', {}, gameId), wear = WearHistoryPanel.stats?.(gameId);
+              const rows = [...(wear ? [wear] : []), ...(result?.items || [])];
+              setPerfRows(rows.slice(0, 20));
+            } catch (error) { setErr(String(error?.message || error)); }
+            finally { setPerfBusy(false); }
+          };
+          const performanceView = h('details', { className: 'sim-group sim-performance', open: isOpen('performance'), onToggle: event => { setOpen('performance', event.currentTarget.open); if (event.currentTarget.open) loadPerformance(); } },
+            h('summary', null, '性能', h('span', { className: 'sum' }, perfRows.length ? perfRows.length + '条' : '最近20条')),
+            h('div', { className: 'sim-group-b' },
+              h('style', null, '.sim-performance-list{display:flex;flex-direction:column;gap:5px}.sim-performance-row{display:grid;grid-template-columns:minmax(90px,1fr) 80px 60px 90px;gap:8px;align-items:center;padding:7px 9px;border-radius:7px;background:rgba(102,137,165,.05);font-size:var(--sim-fs-2)}.sim-performance-ms{text-align:right;font-variant-numeric:tabular-nums;font-weight:700}.sim-performance-time{text-align:right;opacity:.55}.sim-performance-error{color:var(--sim-bad,#a44)}@media(max-width:520px){.sim-performance-row{grid-template-columns:minmax(80px,1fr) 65px 55px}.sim-performance-time{display:none}}'),
+              h('div', { className: 'sim-acts', style: { marginBottom: 8 } }, h('button', { className: 'sim-ibtn', disabled: perfBusy, onClick: loadPerformance }, perfBusy ? '读取中…' : '刷新')),
+              perfRows.length ? h('div', { className: 'sim-performance-list' }, perfRows.map((row, index) => h('div', { className: 'sim-performance-row' + (row.outcome === 'error' ? ' sim-performance-error' : ''), key: row.stage + ':' + row.at + ':' + index },
+                h('span', null, row.stage), h('span', { className: 'sim-performance-ms' }, row.ms + ' ms'), h('span', null, row.outcome === 'error' ? '失败' : '完成'), h('span', { className: 'sim-performance-time' }, new Date(row.at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }))))) : h('div', { className: 'sim-hint' }, '本次运行还没有性能记录。')));
+
           const settingsView = h(
             'div',
             null,
             h('div', { className: 'sim-hint', style: { marginBottom: 10 } }, '模型与注入规则跨故事共用，新开一局会带上；每局独立的只有剧情本身。'),
+            performanceView,
 
             /* ── 外观与正文 ── */
             /* ── 人称 ── */

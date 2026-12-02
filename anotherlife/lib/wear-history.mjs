@@ -56,6 +56,7 @@ function whSlot(value) {
 }
 
 export function buildWearHistory(state, target, { limit = 60 } = {}) {
+  const started = Date.now();
   const turns = (state?.transcript || []).filter(turn => turn?.role === 'assistant');
   const snapshot = { npcs: whCopy(state?.npcs || []), world: whCopy(state?.world || {}) };
   const events = [];
@@ -82,7 +83,7 @@ export function buildWearHistory(state, target, { limit = 60 } = {}) {
     snapshot.world = beforeSnapshot.world;
     if (truncated) break;
   }
-  return { events, truncated };
+  return { events, truncated, durationMs: Math.max(0, Date.now() - started) };
 }
 
 function whRarity(value) {
@@ -112,13 +113,15 @@ export function createWearHistoryPanel(React, { foldProps }) {
       h('div', { className: 'sim-wear-change' }, h('span', { className: 'sim-wear-old' }, whText(event.before.物品) || '未穿'), h('span', { className: 'sim-wear-arrow' }, '→'), h('span', { className: 'sim-wear-new' }, whText(event.after.物品) || '未穿')),
       h('div', { className: 'sim-wear-fields' }, event.changes.map(field => h('span', { className: 'sim-wear-field', key: field }, field)))),
     h('div', { className: 'sim-wear-compare' }, snapshot('之前', event.before, 'before'), snapshot('之后', event.after, 'after')));
-  return function WearHistoryPanel({ state, actor, gameId }) {
+  const timings = new Map();
+  function WearHistoryPanel({ state, actor, gameId }) {
     const id = whText(actor?.actorId || actor?.姓名), revision = Number(state?._revision) || 0;
     const folds = foldProps(gameId, 'actor:' + id + ':wear-history', false);
     const [cache, setCache] = React.useState(null);
     const load = () => {
       if (cache && cache.revision === revision) return;
       const result = buildWearHistory(state, actor);
+      timings.set(String(gameId || ''), { stage: '穿着历史', ms: result.durationMs, outcome: 'ok', at: Date.now(), count: result.events.length });
       setCache({ revision, events: result.events, truncated: result.truncated });
     };
     React.useEffect(() => { if (folds.open) load(); }, [folds.open, revision, id]);
@@ -130,5 +133,7 @@ export function createWearHistoryPanel(React, { foldProps }) {
         events.length ? events.slice(0, 5).map((event, index) => eventNode(event, 'recent:' + index)) : h('div', { className: 'sim-wear-note' }, '还没有可对比的穿着变化。'),
         events.length > 5 ? h('details', { className: 'sim-wear-older' }, h('summary', null, '更早 ' + (events.length - 5) + ' 条'), events.slice(5).map((event, index) => eventNode(event, 'older:' + index))) : null,
         cache.truncated ? h('div', { className: 'sim-wear-note' }, '仅显示最近60条变化。') : null) : null);
-  };
+  }
+  WearHistoryPanel.stats = gameId => timings.get(String(gameId || '')) || null;
+  return WearHistoryPanel;
 }
