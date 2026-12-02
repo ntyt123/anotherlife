@@ -5,8 +5,8 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const target = path.join(root, 'client.js');
 const normalize = text => text.replace(/\r\n/g, '\n');
 const begin = '// WEAR_PRESENTATION_BEGIN', end = '// WEAR_PRESENTATION_END';
-const moduleText = normalize(fs.readFileSync(path.join(root, 'lib/wear-presentation.mjs'), 'utf8')).replace(/^export /gm, '');
-const block = begin + '\n' + moduleText + '\nconst { SlotGrid: WearSlotGrid, IntimatePanel: IntimateWearPanel } = createWearPresentation(React);\n      ';
+const moduleText = normalize(fs.readFileSync(path.join(root, 'lib/wear-presentation.mjs'), 'utf8')).replace("import { buildWearHistory } from './wear-history.mjs';\n", '').replace(/^export /gm, '');
+const block = begin + '\n' + moduleText + '\nconst { SlotGrid: WearSlotGrid, IntimatePanel: IntimateWearPanel } = createWearPresentation(React, { buildHistory: buildWearHistory });\n      ';
 let source = fs.readFileSync(target, 'utf8');
 let a = source.indexOf(begin), b = source.indexOf(end, a);
 if (a < 0) {

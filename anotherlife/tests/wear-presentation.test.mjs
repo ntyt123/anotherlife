@@ -65,6 +65,36 @@ test('页签选择按游戏与角色记忆，不串到另一角色', () => {
   assert.ok(words(tree).includes('袜子 · 白棉袜'));
 });
 
+test('与上次相比延迟计算并缓存，今昔字段使用当前真实值', () => {
+  const { React, begin } = reactHarness(); let calls = 0;
+  const buildHistory = () => { calls++; return { events: [{ slot: '内裤', kind: '变化', before: { 物品: '浅粉内裤', 状态: '起褶', 气味: '旧气味全文', 气味强度: 45, 穿着时长: '半日', 沾染: { 汗: { 强度: 30, 描述: '旧汗描述' } } }, after: { 物品: '不应采用的历史后值' } }] }; };
+  const { IntimatePanel } = createWearPresentation(React, { buildHistory }), person = actor(), state = { _revision: 3 };
+  begin(); let tree = IntimatePanel({ actor: person, adult: true, profile: bodyProfile, state, gameId: 'g' });
+  assert.equal(calls, 0);
+  walk(tree).find(node => node.props?.['aria-expanded'] !== undefined && words(node) === '与上次相比').props.onClick();
+  begin(); tree = IntimatePanel({ actor: person, adult: true, profile: bodyProfile, state, gameId: 'g' });
+  const text = words(tree);
+  for (const value of ['同一件', '起褶 → 略有潮湿', '半日 → 18小时', '45 → 78', '30 → 62', '旧气味全文', '已有内裤气味全文']) assert.ok(text.includes(value), value);
+  assert.ok(!text.includes('不应采用的历史后值'));
+  assert.equal(calls, 1);
+  walk(tree).find(node => node.props?.['aria-expanded'] !== undefined && words(node) === '与上次相比').props.onClick();
+  begin(); tree = IntimatePanel({ actor: person, adult: true, profile: bodyProfile, state, gameId: 'g' });
+  walk(tree).find(node => node.props?.['aria-expanded'] !== undefined && words(node) === '与上次相比').props.onClick();
+  begin(); tree = IntimatePanel({ actor: person, adult: true, profile: bodyProfile, state, gameId: 'g' });
+  assert.equal(calls, 1);
+  walk(tree).find(node => node.props?.role === 'tab' && words(node) === '袜子').props.onClick();
+  begin(); tree = IntimatePanel({ actor: person, adult: true, profile: bodyProfile, state, gameId: 'g' });
+  assert.ok(!walk(tree).some(node => String(node.props?.className || '').split(' ').includes('sim-intimate-compare')));
+});
+
+test('没有历史时对照展开只显示空态', () => {
+  const { React, begin } = reactHarness(), { IntimatePanel } = createWearPresentation(React, { buildHistory: () => ({ events: [] }) }), person = actor();
+  begin(); let tree = IntimatePanel({ actor: person, adult: true, profile: bodyProfile, state: { _revision: 1 }, gameId: 'g' });
+  walk(tree).find(node => node.props?.['aria-expanded'] !== undefined && words(node) === '与上次相比').props.onClick();
+  begin(); tree = IntimatePanel({ actor: person, adult: true, profile: bodyProfile, state: { _revision: 1 }, gameId: 'g' });
+  assert.ok(words(tree).includes('还没有可对比的穿着记录。'));
+});
+
 test('真实角色详情挂载八槽组件并继续调用原chip', async () => {
   const host = await createHarness(), state = host.api.defaultState(); host.cleanup();
   state.gameId = 'test'; state.phase = 'play'; state.simulation = { enabled: false }; state.npcs = [{ ...actor(), 年龄: 30, 性别: '女' }];
@@ -78,4 +108,5 @@ test('真实角色详情挂载八槽组件并继续调用原chip', async () => {
   const intimate = nodes.find(node => node.props?.adult === true && node.props?.actor?.actorId === 'a');
   assert.ok(intimate); assert.equal(intimate.props.gameId, 'test');
   assert.ok(intimate.props.profile && Array.isArray(intimate.props.profile.traces));
+  assert.equal(intimate.props.state.gameId, 'test');
 });

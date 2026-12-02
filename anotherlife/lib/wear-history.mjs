@@ -51,7 +51,7 @@ function whFind(list, target) {
 function whSlot(value) {
   const source = whObject(value) ? value : {};
   const out = {};
-  for (const key of ['物品', '稀有度', '状态', '气味', '穿着时长', '简介', '沾染']) if (source[key] !== undefined) out[key] = whCopy(source[key]);
+  for (const key of ['物品', '稀有度', '状态', '气味', '气味强度', '穿着时长', '简介', '沾染']) if (source[key] !== undefined) out[key] = whCopy(source[key]);
   return out;
 }
 
