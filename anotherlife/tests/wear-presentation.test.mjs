@@ -1,0 +1,73 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createWearPresentation } from '../lib/wear-presentation.mjs';
+import { createHarness } from './harness.mjs';
+import { loadClient } from './client-harness.mjs';
+
+function reactHarness() {
+  const slots = []; let cursor = 0;
+  const React = { createElement: (type, props, ...kids) => ({ type, props: props || {}, kids }), useState(initial) { const i = cursor++; if (!(i in slots)) slots[i] = typeof initial === 'function' ? initial() : initial; return [slots[i], value => { slots[i] = typeof value === 'function' ? value(slots[i]) : value; }]; } };
+  return { React, begin: () => { cursor = 0; }, reset: () => { slots.length = 0; cursor = 0; } };
+}
+const walk = (node, out = []) => { if (Array.isArray(node)) node.forEach(x => walk(x, out)); else if (node && typeof node === 'object') { out.push(node); walk(node.kids || [], out); } return out; };
+const words = node => typeof node === 'string' || typeof node === 'number' ? String(node) : Array.isArray(node) ? node.map(words).join('') : node && typeof node === 'object' ? words(node.kids || []) : '';
+const actor = () => ({ actorId: 'a', 姓名: '甲', 穿着: {
+  上衣: { 物品: '浅灰色圆领针织毛衣', 稀有度: 'R' },
+  内裤: { 物品: '浅粉内裤', 气味: '已有内裤气味全文', 气味强度: 78, 穿着时长: '18小时', 状态: '略有潮湿', 沾染: { 汗: { 强度: 62, 描述: '已有沾染描述' } } },
+  袜子: { 物品: '白棉袜', 气味: '已有袜子气味', 气味强度: 45, 穿着时长: '半日' }
+} });
+
+test('两列槽位保留部位名、空槽与原衣物回调', () => {
+  const { React, begin } = reactHarness(), { SlotGrid } = createWearPresentation(React), person = actor();
+  begin(); const tree = SlotGrid({ slots: ['头部', '上衣', '内衣', '内裤', '下衣', '袜子', '鞋子', '饰品'], wear: person.穿着, renderChip: (slot, k) => ({ type: 'span', props: { className: 'sim-chip r-R' }, kids: [slot.物品 + ':' + k] }) });
+  const rows = walk(tree).filter(node => String(node.props?.className || '').split(' ').includes('sim-wear-slot'));
+  assert.equal(rows.length, 8);
+  assert.ok(words(tree).includes('浅灰色圆领针织毛衣:上衣'));
+  assert.ok(words(tree).includes('未穿'));
+  const css = tree.kids[0].type().kids[0];
+  assert.ok(css.includes('grid-template-columns:1fr 1fr'));
+  assert.ok(css.includes('@media(max-width:640px)'));
+  assert.ok(css.includes('border-left-color:#5fa77a'));
+});
+
+test('成年贴身页签展示已有气味时长状态强度和沾染，不改写数据', () => {
+  const { React, begin } = reactHarness(), { IntimatePanel } = createWearPresentation(React), person = actor(), before = JSON.stringify(person);
+  begin(); let tree = IntimatePanel({ actor: person, adult: true, gameId: 'g' });
+  let text = words(tree);
+  for (const value of ['内裤 · 浅粉内裤', '已穿 18小时', '状态：略有潮湿', '已有内裤气味全文', '78/100', '已有沾染描述', '62/100']) assert.ok(text.includes(value), value);
+  const tab = walk(tree).find(node => node.props?.role === 'tab' && words(node) === '袜子'); tab.props.onClick();
+  begin(); tree = IntimatePanel({ actor: person, adult: true, gameId: 'g' }); text = words(tree);
+  assert.ok(text.includes('袜子 · 白棉袜')); assert.ok(text.includes('已有袜子气味'));
+  assert.equal(JSON.stringify(person), before);
+});
+
+test('未成年不生成贴身区，成年无资料也不造空卡', () => {
+  const { React, begin } = reactHarness(), { IntimatePanel } = createWearPresentation(React), person = actor();
+  begin(); assert.equal(IntimatePanel({ actor: person, adult: false, gameId: 'g' }), null);
+  begin(); assert.equal(IntimatePanel({ actor: { actorId: 'b', 穿着: { 上衣: { 物品: '外套' } } }, adult: true, gameId: 'g' }), null);
+});
+
+test('页签选择按游戏与角色记忆，不串到另一角色', () => {
+  const { React, begin, reset } = reactHarness(), { IntimatePanel } = createWearPresentation(React), person = actor();
+  begin(); let tree = IntimatePanel({ actor: person, adult: true, gameId: 'g' });
+  walk(tree).find(node => node.props?.role === 'tab' && words(node) === '袜子').props.onClick();
+  const other = { ...actor(), actorId: 'other', 姓名: '乙' };
+  reset(); begin(); tree = IntimatePanel({ actor: other, adult: true, gameId: 'g' });
+  assert.ok(words(tree).includes('内裤 · 浅粉内裤'));
+  reset(); begin(); tree = IntimatePanel({ actor: person, adult: true, gameId: 'g' });
+  assert.ok(words(tree).includes('袜子 · 白棉袜'));
+});
+
+test('真实角色详情挂载八槽组件并继续调用原chip', async () => {
+  const host = await createHarness(), state = host.api.defaultState(); host.cleanup();
+  state.gameId = 'test'; state.phase = 'play'; state.simulation = { enabled: false }; state.npcs = [{ ...actor(), 年龄: 30, 性别: '女' }];
+  const client = loadClient(async name => name.endsWith('/ping') ? { protocol: 16 } : state);
+  client.render().functions.initLoaded(state); client.render().functions.openNpcByActorId('a');
+  const nodes = walk(client.render().functions.npcModalView());
+  const grid = nodes.find(node => Array.isArray(node.props?.slots) && node.props?.wear && node.props?.renderChip);
+  assert.ok(grid); assert.equal(grid.props.slots.length, 8);
+  const rendered = grid.type(grid.props), text = words(rendered);
+  assert.ok(text.includes('浅灰色圆领针织毛衣')); assert.ok(text.includes('未穿'));
+  const intimate = nodes.find(node => node.props?.adult === true && node.props?.actor?.actorId === 'a');
+  assert.ok(intimate); assert.equal(intimate.props.gameId, 'test');
+});
