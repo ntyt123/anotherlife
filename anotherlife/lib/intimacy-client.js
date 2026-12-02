@@ -24,12 +24,29 @@ export function createIntimacyPanel(React, { intimacyEnabled, intimacySummary, f
     '.sim-intimacy-current{margin:0 14px 12px;padding:10px;border-left:3px solid #9a5b4a;background:rgba(154,91,74,.08);font-size:12px;line-height:1.75}.sim-intimacy-current-title{font-weight:700;color:#8b4c3c}',
     '.sim-intimacy-event{margin:0 12px 10px;border-top:1px solid rgba(154,91,74,.18)}.sim-intimacy-event>summary{padding:10px 4px;font-size:12px}.sim-intimacy-event-title{flex:1;min-width:0}.sim-intimacy-event-place{opacity:.68;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:45%}',
     '.sim-intimacy-event-body{padding:0 4px 12px;font-size:13px;line-height:1.8}.sim-intimacy-line{display:flex;gap:8px;margin:3px 0}.sim-intimacy-line b{min-width:5em;color:#8b4c3c}.sim-intimacy-empty{opacity:.62;margin:6px 0;text-indent:0}',
+    '.sim-intimacy-intimates{margin:12px 0 4px;padding:12px;border:1px solid rgba(123,48,72,.2);border-radius:12px;background:linear-gradient(135deg,rgba(123,48,72,.09),rgba(255,255,255,.14))}.sim-intimacy-intimates-title{font-weight:800;color:#7b3048;margin-bottom:9px}.sim-intimacy-intimates-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.sim-intimacy-intimate{padding:10px 12px;border-radius:9px;background:rgba(255,255,255,.42);border:1px solid rgba(154,91,74,.16)}.sim-intimacy-intimate-head{font-weight:700;color:#713e36;margin-bottom:5px}.sim-intimacy-intimate-kind{font-size:11px;border:1px solid rgba(123,48,72,.24);border-radius:999px;padding:1px 7px;margin-left:7px;font-weight:500}.sim-intimacy-intimate-line{margin:4px 0;line-height:1.7}.sim-intimacy-intimate-line b{font-weight:600;color:#8b4c3c;margin-right:7px}@media(max-width:640px){.sim-intimacy-intimates-grid{grid-template-columns:1fr}}',
     '@media(max-width:640px){.sim-intimacy-content{padding:10px}.sim-intimacy-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.sim-intimacy-profile{grid-template-columns:1fr}.sim-intimacy-bar{grid-template-columns:6em 1fr 2em}.sim-intimacy-event-place{max-width:42%}}'
   ].join('');
   const text = v => typeof v === 'string' ? v.trim() : v == null ? '' : String(v);
   const list = v => Array.isArray(v) ? v : [];
   const acts = partner => list(partner?.acts).map(a => text(a?.type) + (a?.countKnown ? ' ' + a.count + '次' : ' · 次数未明确'));
   const eventMeta = (event,key,label) => { const value = text(event?.[key] || event?.snapshot?.[key]); return value ? h('div',{className:'sim-intimacy-line',key:key},h('b',null,label),h('span',null,value)) : null; };
+  const intimateLine = (label,value) => text(value) ? h('div',{className:'sim-intimacy-intimate-line'},h('b',null,label),text(value)) : null;
+  const intimateArchive = event => {
+    const garments = list(event?.snapshot?.garments), fluids = list(event?.snapshot?.fluids);
+    if (!garments.length && !fluids.length) return null;
+    return h('section',{className:'sim-intimacy-intimates','aria-label':'贴身衣物与体液档案'},
+      h('div',{className:'sim-intimacy-intimates-title'},'贴身衣物与体液'),
+      h('div',{className:'sim-intimacy-intimates-grid'},
+        garments.map((item,index) => h('article',{className:'sim-intimacy-intimate',key:'garment:'+index},
+          h('div',{className:'sim-intimacy-intimate-head'},[text(item.actor),text(item.item) || text(item.slot)].filter(Boolean).join(' · '),text(item.slot) ? h('span',{className:'sim-intimacy-intimate-kind'},text(item.slot)) : null),
+          intimateLine('穿着',item.wearTime), intimateLine('状态',item.condition), intimateLine('气味',item.scent),
+          intimateLine('沾染',item.stains), intimateLine('处置',item.handling), intimateLine('收存',item.keptBy))),
+        fluids.map((item,index) => h('article',{className:'sim-intimacy-intimate',key:'fluid:'+index},
+          h('div',{className:'sim-intimacy-intimate-head'},[text(item.actor),text(item.type)].filter(Boolean).join(' · '),h('span',{className:'sim-intimacy-intimate-kind'},'体液')),
+          intimateLine('位置',item.location), intimateLine('状态',item.state)))
+      ));
+  };
   return function IntimacyPanel({ state, gameId }) {
     if (state?.phase !== 'play' || !intimacyEnabled(state)) return null;
     const data = intimacySummary(state), scope = state.gameId || gameId || '';
@@ -83,6 +100,7 @@ export function createIntimacyPanel(React, { intimacyEnabled, intimacySummary, f
                   eventMeta(event, 'initiative', '主动方'), eventMeta(event, 'aftercare', '事后状态'),
                   eventMeta(event, 'trace', '痕迹'), eventMeta(event, 'clothing', '当时衣着'),
                   eventMeta(event, 'scent', '气味'), eventMeta(event, 'detail', '私密记录'),
+                  intimateArchive(event),
                   (!event.initiative && !event.aftercare && !event.trace && !event.clothing && !event.scent && !event.detail && !event.snapshot)
                     ? h('div', {className:'sim-intimacy-empty'}, '旧存档未保存这些快照，不补写历史。') : null
                 )

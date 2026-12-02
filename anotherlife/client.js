@@ -76,6 +76,16 @@ const INTIMACY_SCHEMA = { type: 'array', description: '仅在主角和对象明�
     trace: { type: 'string', description: '按身体、衣物、床品或环境区分已明确的痕迹和位置。' },
     clothing: { type: 'string', description: '按人物记录已明确的当时衣着、脱落位置、凌乱、发热或潮湿状态。' },
     scent: { type: 'string', description: '按人物分别记录正文明确的皮肤、头发、衣料、贴身衣物、汗意或环境气味，避免空泛弱化。' },
+    garments: { type: 'array', description: '本场已明确的贴身衣物档案；只写内衣、内裤、袜子等贴身物，没有依据返回[]。', items: { type: 'object', properties: {
+      actor: { type: 'string', description: '衣物所属人物。' }, slot: { type: 'string', description: '内衣、内裤、袜子或其他贴身部位。' }, item: { type: 'string', description: '当时的衣物名称、颜色与材质。' },
+      wearTime: { type: 'string', description: '正文明确的当时已穿时长。' }, condition: { type: 'string', description: '体温、汗湿、褶皱、贴肤或脱落位置。' },
+      scent: { type: 'string', description: '这件衣物在当时的热、湿、贴肤气味。' }, stains: { type: 'string', description: '已明确的汗、体液或其他沾染。' },
+      handling: { type: 'string', description: '已明确的脱下、收走、藏起、嗅闻或保留动作。' }, keptBy: { type: 'string', description: '已明确由谁收存。' }
+    } } },
+    fluids: { type: 'array', description: '本场已明确的体液档案；没有依据返回[]。', items: { type: 'object', properties: {
+      actor: { type: 'string', description: '体液所属人物。' }, type: { type: 'string', description: '正文明确的体液类型。' },
+      location: { type: 'string', description: '身体、衣物或床品上的明确位置。' }, state: { type: 'string', description: '当时的可见、触感、气味或残留状态。' }
+    } } },
     detail: { type: 'string', description: '一至三句有感官质地的已确认私密事实摘要，不新增过程。' }
   } },
   open: { type: 'boolean', description: '同一场还在延续时true；结束时false。' },
@@ -86,7 +96,7 @@ const INTIMACY_SCHEMA = { type: 'array', description: '仅在主角和对象明�
     } } }
   } } }
 } } };
-const INTIMACY_RULES = "【性经验事件账本】仅记录事件发生时主角与每个对象均明确成年、且正文已经确认发生的事实，只交客观类型与次数，不把账本内容注入正文。每次返回intimacyEvents数组，无新增或续接返回[]。\n不从旧“经验”概述、恋爱身份、愿望、计划、梦境或重复回忆补造事件。只统计启用后的新事件；回忆或小结再次提到已有事件，不算新增。没有明确对象或成年依据时不登记，不猜名字和年龄。\n同一次接触包含多种行为仍算一场，各行为分别计数；明确独立的第二次另建事件。新场次eventId用本轮唯一编号new_1/new_2等，mode=record；同一场跨轮继续时mode=continue并引用上下文完整事件id，更新该场已发生的行为累计值，不能提交增量、不能重复新建。结束后open=false。\n次数不明确时count=0、countKnown=false，不猜具体数。多人同场只建立一个事件，每个对象只填自己实际参与的行为；接吻拥抱不纳入默认统计。partner优先actorId，其次唯一姓名。\n\n【私密快照写法】snapshot只写本轮正文已经明确呈现的当时事实，不写当前状态，不把含蓄内容扩写成正文没有的细节。快照不是冷冰冰的免责声明：对明确成年角色，凡正文已经给出依据，就用具体、贴身、有感官质地的短句记录，让衣着、气味、体温、呼吸、汗意、湿润、布料触感和事后反应保留浓烈、直白、能勾起性欲的情色感与性吸引力；不要写成客观清淡的观察笔记，但只能渲染正文已有依据的事实，不能凭空增加行为或生理反应。\n- clothing：按人物分别写，写当时穿了什么、脱到哪里、布料贴在哪里、是否凌乱、发热、潮湿或沾染；不要笼统写“衣物散乱”。\n- scent：按人物分别写来源和层次，例如皮肤、头发、衣料、贴身衣物、汗意或房间残留；有依据时写浓、热、湿、贴肤的质地，以及贴近、嗅闻、接触时被明显勾起的情欲和身体反应，写出让人想埋近、嗅闻、继续触碰的性吸引力。禁止“两个混合气味”“气味不均匀地散着”“淡淡的”“若有若无”等空泛抹平强度的句式；没有依据的来源留空。\n- trace：区分身体痕迹、衣物痕迹和床品/环境痕迹，写清位置和可见状态，不夸大、不添加医学判断。\n- aftercare：写事后仍在场的姿势、呼吸、声音、触碰、整理衣物或回避动作，不写泛泛的“双方休息”。\n- initiative：只写正文明确表现出的主动方或轮换，不根据性别、关系或行为类型推断。\n- detail：一至三句带明显情色意味的私密事实摘要，优先保留最能勾起性欲的已确认细节，避免重复行为计数；不要写“未提及”“没有记录”等占位。\n缺少某项就省略该字段，不用“无/暂无/未知”填空。可选snapshot只供私密面板查看，禁止直接改protagonist.intimacyHistory或累计汇总。";
+const INTIMACY_RULES = "【性经验事件账本】仅记录事件发生时主角与每个对象均明确成年、且正文已经确认发生的事实，只交客观类型与次数，不把账本内容注入正文。每次返回intimacyEvents数组，无新增或续接返回[]。\n不从旧“经验”概述、恋爱身份、愿望、计划、梦境或重复回忆补造事件。只统计启用后的新事件；回忆或小结再次提到已有事件，不算新增。没有明确对象或成年依据时不登记，不猜名字和年龄。\n同一次接触包含多种行为仍算一场，各行为分别计数；明确独立的第二次另建事件。新场次eventId用本轮唯一编号new_1/new_2等，mode=record；同一场跨轮继续时mode=continue并引用上下文完整事件id，更新该场已发生的行为累计值，不能提交增量、不能重复新建。结束后open=false。\n次数不明确时count=0、countKnown=false，不猜具体数。多人同场只建立一个事件，每个对象只填自己实际参与的行为；接吻拥抱不纳入默认统计。partner优先actorId，其次唯一姓名。\n\n【私密快照写法】snapshot只写本轮正文已经明确呈现的当时事实，不写当前状态，不把含蓄内容扩写成正文没有的细节。快照不是冷冰冰的免责声明：对明确成年角色，凡正文已经给出依据，就用具体、贴身、有感官质地的短句记录，让衣着、气味、体温、呼吸、汗意、湿润、布料触感和事后反应保留浓烈、直白、能勾起性欲的情色感与性吸引力；不要写成客观清淡的观察笔记，但只能渲染正文已有依据的事实，不能凭空增加行为或生理反应。\n- clothing：按人物分别写，写当时穿了什么、脱到哪里、布料贴在哪里、是否凌乱、发热、潮湿或沾染；不要笼统写“衣物散乱”。\n- scent：按人物分别写来源和层次，例如皮肤、头发、衣料、贴身衣物、汗意或房间残留；有依据时写浓、热、湿、贴肤的质地，以及贴近、嗅闻、接触时被明显勾起的情欲和身体反应，写出让人想埋近、嗅闻、继续触碰的性吸引力。禁止“两个混合气味”“气味不均匀地散着”“淡淡的”“若有若无”等空泛抹平强度的句式；没有依据的来源留空。\n- trace：区分身体痕迹、衣物痕迹和床品/环境痕迹，写清位置和可见状态，不夸大、不添加医学判断。\n- aftercare：写事后仍在场的姿势、呼吸、声音、触碰、整理衣物或回避动作，不写泛泛的“双方休息”。\n- initiative：只写正文明确表现出的主动方或轮换，不根据性别、关系或行为类型推断。\n- detail：一至三句带明显情色意味的私密事实摘要，优先保留最能勾起性欲的已确认细节，避免重复行为计数；不要写“未提及”“没有记录”等占位。\n缺少某项就省略该字段，不用“无/暂无/未知”填空。可选snapshot只供私密面板查看，禁止直接改protagonist.intimacyHistory或累计汇总。\n- garments：只记录本场当时的贴身衣物，逐项填写actor、slot、item及正文有依据的wearTime、condition、scent、stains、handling、keptBy；重点写内衣、内裤、袜子的汗湿、褶皱、体温、沾染、贴肤气味，以及被脱下、收走、藏起、嗅闻或保留的事实。不要拿角色当前穿着冒充当时快照，也不要为了填满三件而编造。\n- fluids：只记录正文明确的体液，逐项填写actor、type、location、state；写清留在身体、衣物还是床品上的位置，以及当时的可见、触感、气味或残留状态。不要用体液类型反推行为，没有明确依据就不写。\n续接同一场时，省略garments/fluids表示保留旧记录；若提交则给该场最新完整数组，不写增量。";
 function intimacySettlementTool(tool, state) {
   const properties = { ...tool.parameters.properties };
   if (!intimacyEnabled(state)) { delete properties.intimacyEvents; return { ...tool, parameters: { ...tool.parameters, properties } }; }
@@ -153,12 +163,32 @@ function ilPartner(state, ref, ledger) {
   return { actor, id: matches[0]?.id || actorId || 'legacy:' + ilHash(state.gameId || '') + ':' + encodeURIComponent(ilName(actor)), actorId, name: ilName(actor), names: [...new Set([...ilList(matches[0]?.names), ...names])] };
 }
 const SNAPSHOT_KEYS = ['initiative', 'aftercare', 'trace', 'clothing', 'scent', 'detail'];
+const SNAPSHOT_LISTS = {
+  garments: ['actor', 'slot', 'item', 'wearTime', 'condition', 'scent', 'stains', 'handling', 'keptBy'],
+  fluids: ['actor', 'type', 'location', 'state']
+};
+function ilSnapshotItems(value, keys) {
+  if (!Array.isArray(value)) return [];
+  return value.slice(0, 12).flatMap(item => {
+    if (!ilObject(item)) return [];
+    const clean = {};
+    for (const key of keys) {
+      const text = ilText(item[key]);
+      if (text) clean[key] = text.slice(0, ['condition', 'scent', 'stains', 'handling', 'state'].includes(key) ? 600 : 120);
+    }
+    return Object.keys(clean).length ? [clean] : [];
+  });
+}
 function ilSnapshot(raw, previous) {
   const source = ilObject(raw?.snapshot) ? raw.snapshot : {};
   const next = { ...(ilObject(previous) ? previous : {}) };
   for (const key of SNAPSHOT_KEYS) {
     const value = ilText(source[key]);
     if (value) next[key] = value.slice(0, 1200);
+  }
+  for (const [key, fields] of Object.entries(SNAPSHOT_LISTS)) {
+    const value = ilSnapshotItems(source[key], fields);
+    if (value.length) next[key] = value;
   }
   return Object.keys(next).length ? next : undefined;
 }
@@ -255,12 +285,29 @@ function createIntimacyPanel(React, { intimacyEnabled, intimacySummary, foldProp
     '.sim-intimacy-current{margin:0 14px 12px;padding:10px;border-left:3px solid #9a5b4a;background:rgba(154,91,74,.08);font-size:12px;line-height:1.75}.sim-intimacy-current-title{font-weight:700;color:#8b4c3c}',
     '.sim-intimacy-event{margin:0 12px 10px;border-top:1px solid rgba(154,91,74,.18)}.sim-intimacy-event>summary{padding:10px 4px;font-size:12px}.sim-intimacy-event-title{flex:1;min-width:0}.sim-intimacy-event-place{opacity:.68;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:45%}',
     '.sim-intimacy-event-body{padding:0 4px 12px;font-size:13px;line-height:1.8}.sim-intimacy-line{display:flex;gap:8px;margin:3px 0}.sim-intimacy-line b{min-width:5em;color:#8b4c3c}.sim-intimacy-empty{opacity:.62;margin:6px 0;text-indent:0}',
+    '.sim-intimacy-intimates{margin:12px 0 4px;padding:12px;border:1px solid rgba(123,48,72,.2);border-radius:12px;background:linear-gradient(135deg,rgba(123,48,72,.09),rgba(255,255,255,.14))}.sim-intimacy-intimates-title{font-weight:800;color:#7b3048;margin-bottom:9px}.sim-intimacy-intimates-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.sim-intimacy-intimate{padding:10px 12px;border-radius:9px;background:rgba(255,255,255,.42);border:1px solid rgba(154,91,74,.16)}.sim-intimacy-intimate-head{font-weight:700;color:#713e36;margin-bottom:5px}.sim-intimacy-intimate-kind{font-size:11px;border:1px solid rgba(123,48,72,.24);border-radius:999px;padding:1px 7px;margin-left:7px;font-weight:500}.sim-intimacy-intimate-line{margin:4px 0;line-height:1.7}.sim-intimacy-intimate-line b{font-weight:600;color:#8b4c3c;margin-right:7px}@media(max-width:640px){.sim-intimacy-intimates-grid{grid-template-columns:1fr}}',
     '@media(max-width:640px){.sim-intimacy-content{padding:10px}.sim-intimacy-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.sim-intimacy-profile{grid-template-columns:1fr}.sim-intimacy-bar{grid-template-columns:6em 1fr 2em}.sim-intimacy-event-place{max-width:42%}}'
   ].join('');
   const text = v => typeof v === 'string' ? v.trim() : v == null ? '' : String(v);
   const list = v => Array.isArray(v) ? v : [];
   const acts = partner => list(partner?.acts).map(a => text(a?.type) + (a?.countKnown ? ' ' + a.count + '次' : ' · 次数未明确'));
   const eventMeta = (event,key,label) => { const value = text(event?.[key] || event?.snapshot?.[key]); return value ? h('div',{className:'sim-intimacy-line',key:key},h('b',null,label),h('span',null,value)) : null; };
+  const intimateLine = (label,value) => text(value) ? h('div',{className:'sim-intimacy-intimate-line'},h('b',null,label),text(value)) : null;
+  const intimateArchive = event => {
+    const garments = list(event?.snapshot?.garments), fluids = list(event?.snapshot?.fluids);
+    if (!garments.length && !fluids.length) return null;
+    return h('section',{className:'sim-intimacy-intimates','aria-label':'贴身衣物与体液档案'},
+      h('div',{className:'sim-intimacy-intimates-title'},'贴身衣物与体液'),
+      h('div',{className:'sim-intimacy-intimates-grid'},
+        garments.map((item,index) => h('article',{className:'sim-intimacy-intimate',key:'garment:'+index},
+          h('div',{className:'sim-intimacy-intimate-head'},[text(item.actor),text(item.item) || text(item.slot)].filter(Boolean).join(' · '),text(item.slot) ? h('span',{className:'sim-intimacy-intimate-kind'},text(item.slot)) : null),
+          intimateLine('穿着',item.wearTime), intimateLine('状态',item.condition), intimateLine('气味',item.scent),
+          intimateLine('沾染',item.stains), intimateLine('处置',item.handling), intimateLine('收存',item.keptBy))),
+        fluids.map((item,index) => h('article',{className:'sim-intimacy-intimate',key:'fluid:'+index},
+          h('div',{className:'sim-intimacy-intimate-head'},[text(item.actor),text(item.type)].filter(Boolean).join(' · '),h('span',{className:'sim-intimacy-intimate-kind'},'体液')),
+          intimateLine('位置',item.location), intimateLine('状态',item.state)))
+      ));
+  };
   return function IntimacyPanel({ state, gameId }) {
     if (state?.phase !== 'play' || !intimacyEnabled(state)) return null;
     const data = intimacySummary(state), scope = state.gameId || gameId || '';
@@ -314,6 +361,7 @@ function createIntimacyPanel(React, { intimacyEnabled, intimacySummary, foldProp
                   eventMeta(event, 'initiative', '主动方'), eventMeta(event, 'aftercare', '事后状态'),
                   eventMeta(event, 'trace', '痕迹'), eventMeta(event, 'clothing', '当时衣着'),
                   eventMeta(event, 'scent', '气味'), eventMeta(event, 'detail', '私密记录'),
+                  intimateArchive(event),
                   (!event.initiative && !event.aftercare && !event.trace && !event.clothing && !event.scent && !event.detail && !event.snapshot)
                     ? h('div', {className:'sim-intimacy-empty'}, '旧存档未保存这些快照，不补写历史。') : null
                 )
