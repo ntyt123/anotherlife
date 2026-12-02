@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { intimacyAdult, intimacyEnabled, intimacyPayload, applyIntimacyEvents, intimacySummary, intimacyContext, intimacySettlementTool } from '../lib/intimacy-core.mjs';
+import { intimacyAdult, intimacyEnabled, intimacyPayload, applyIntimacyEvents, intimacySummary, intimacyContext, intimacySettlementTool, INTIMACY_RULES } from '../lib/intimacy-core.mjs';
 const clone = x => JSON.parse(JSON.stringify(x));
 const state = () => ({ gameId: 'test', world: { 当前日期时间: '2026年11月1日 10:00', 当前地点: '住所' }, protagonist: { 姓名: '成年主角', 年龄: 25, 经验: '既有概述' }, npcs: [{ 姓名: '成年对象甲', 年龄: 24, actorId: 'actor:a' }, { 姓名: '成年对象乙', 年龄: 26, actorId: 'actor:b' }] });
 const act = (type = '性交', count = 1, countKnown = true) => ({ type, count, countKnown });
@@ -92,3 +92,5 @@ test('旧事件不伪造私密快照，新事件只保存明确快照',()=>{cons
 test('续接快照只合并明确新字段，不覆盖旧快照',()=>{const s=state();apply(s,[{...event(),snapshot:{clothing:'第一场衣着',scent:'第一场气味'}}]);const id=s.protagonist.intimacyHistory.events[0].id;apply(s,[{eventId:id,mode:'continue',partners:[{partner:'actor:a',acts:[act()]}],snapshot:{aftercare:'明确的事后状态'}}],2);assert.deepEqual(s.protagonist.intimacyHistory.events[0].snapshot,{clothing:'第一场衣着',scent:'第一场气味',aftercare:'明确的事后状态'});});
 
 test('私密快照不进入正文账本上下文',()=>{const s=state();apply(s,[{...event(),snapshot:{scent:'仅面板可见的私密气味',detail:'仅面板可见的私密摘要'}}]);const context=intimacyContext(s);assert.equal(context.includes('仅面板可见的私密气味'),false);assert.equal(context.includes('仅面板可见的私密摘要'),false);});
+
+test('私密快照提示词要求具体感官记录且不允许空泛弱化',()=>{assert.match(INTIMACY_RULES,/按人物分别写/);assert.match(INTIMACY_RULES,/具体、贴身、有感官质地/);assert.match(INTIMACY_RULES,/禁止“两个混合气味”/);assert.match(INTIMACY_RULES,/不把账本内容注入正文/);});
