@@ -11,11 +11,15 @@ function reactHarness() {
 }
 const walk = (node, out = []) => { if (Array.isArray(node)) node.forEach(x => walk(x, out)); else if (node && typeof node === 'object') { out.push(node); walk(node.kids || [], out); } return out; };
 const words = node => typeof node === 'string' || typeof node === 'number' ? String(node) : Array.isArray(node) ? node.map(words).join('') : node && typeof node === 'object' ? words(node.kids || []) : '';
-const actor = () => ({ actorId: 'a', 姓名: '甲', 穿着: {
+const actor = () => ({ actorId: 'a', 姓名: '甲', 身体: { 脚: '脚心已有描述', 背部: '不应混入' }, 穿着: {
   上衣: { 物品: '浅灰色圆领针织毛衣', 稀有度: 'R' },
   内裤: { 物品: '浅粉内裤', 气味: '已有内裤气味全文', 气味强度: 78, 穿着时长: '18小时', 状态: '略有潮湿', 沾染: { 汗: { 强度: 62, 描述: '已有沾染描述' } } },
   袜子: { 物品: '白棉袜', 气味: '已有袜子气味', 气味强度: 45, 穿着时长: '半日' }
 } });
+const bodyProfile = {
+  sensitive: [{ part: '脚心', level: 72, reaction: '已有敏感反应' }],
+  traces: [{ part: '腿根', text: '已有身体痕迹', strength: 55 }, { part: '背部', text: '不应混入的身体痕迹', strength: 90 }]
+};
 
 test('两列槽位保留部位名、空槽与原衣物回调', () => {
   const { React, begin } = reactHarness(), { SlotGrid } = createWearPresentation(React), person = actor();
@@ -32,29 +36,32 @@ test('两列槽位保留部位名、空槽与原衣物回调', () => {
 
 test('成年贴身页签展示已有气味时长状态强度和沾染，不改写数据', () => {
   const { React, begin } = reactHarness(), { IntimatePanel } = createWearPresentation(React), person = actor(), before = JSON.stringify(person);
-  begin(); let tree = IntimatePanel({ actor: person, adult: true, gameId: 'g' });
+  begin(); let tree = IntimatePanel({ actor: person, adult: true, profile: bodyProfile, gameId: 'g' });
   let text = words(tree);
-  for (const value of ['内裤 · 浅粉内裤', '已穿 18小时', '状态：略有潮湿', '已有内裤气味全文', '78/100', '已有沾染描述', '62/100']) assert.ok(text.includes(value), value);
+  for (const value of ['内裤 · 浅粉内裤', '已穿 18小时', '状态：略有潮湿', '已有内裤气味全文', '78/100', '已有沾染描述', '62/100', '腿根 · 痕迹', '已有身体痕迹', '55/100']) assert.ok(text.includes(value), value);
+  assert.ok(!text.includes('不应混入的身体痕迹'));
   const tab = walk(tree).find(node => node.props?.role === 'tab' && words(node) === '袜子'); tab.props.onClick();
-  begin(); tree = IntimatePanel({ actor: person, adult: true, gameId: 'g' }); text = words(tree);
+  begin(); tree = IntimatePanel({ actor: person, adult: true, profile: bodyProfile, gameId: 'g' }); text = words(tree);
   assert.ok(text.includes('袜子 · 白棉袜')); assert.ok(text.includes('已有袜子气味'));
+  for (const value of ['脚 · 身体', '脚心已有描述', '脚心 · 敏感', '已有敏感反应', '72/100']) assert.ok(text.includes(value), value);
+  assert.ok(!text.includes('不应混入'));
   assert.equal(JSON.stringify(person), before);
 });
 
 test('未成年不生成贴身区，成年无资料也不造空卡', () => {
   const { React, begin } = reactHarness(), { IntimatePanel } = createWearPresentation(React), person = actor();
   begin(); assert.equal(IntimatePanel({ actor: person, adult: false, gameId: 'g' }), null);
-  begin(); assert.equal(IntimatePanel({ actor: { actorId: 'b', 穿着: { 上衣: { 物品: '外套' } } }, adult: true, gameId: 'g' }), null);
+  begin(); assert.equal(IntimatePanel({ actor: { actorId: 'b', 穿着: { 上衣: { 物品: '外套' } } }, adult: true, profile: bodyProfile, gameId: 'g' }), null);
 });
 
 test('页签选择按游戏与角色记忆，不串到另一角色', () => {
   const { React, begin, reset } = reactHarness(), { IntimatePanel } = createWearPresentation(React), person = actor();
-  begin(); let tree = IntimatePanel({ actor: person, adult: true, gameId: 'g' });
+  begin(); let tree = IntimatePanel({ actor: person, adult: true, profile: bodyProfile, gameId: 'g' });
   walk(tree).find(node => node.props?.role === 'tab' && words(node) === '袜子').props.onClick();
   const other = { ...actor(), actorId: 'other', 姓名: '乙' };
-  reset(); begin(); tree = IntimatePanel({ actor: other, adult: true, gameId: 'g' });
+  reset(); begin(); tree = IntimatePanel({ actor: other, adult: true, profile: bodyProfile, gameId: 'g' });
   assert.ok(words(tree).includes('内裤 · 浅粉内裤'));
-  reset(); begin(); tree = IntimatePanel({ actor: person, adult: true, gameId: 'g' });
+  reset(); begin(); tree = IntimatePanel({ actor: person, adult: true, profile: bodyProfile, gameId: 'g' });
   assert.ok(words(tree).includes('袜子 · 白棉袜'));
 });
 
@@ -70,4 +77,5 @@ test('真实角色详情挂载八槽组件并继续调用原chip', async () => {
   assert.ok(text.includes('浅灰色圆领针织毛衣')); assert.ok(text.includes('未穿'));
   const intimate = nodes.find(node => node.props?.adult === true && node.props?.actor?.actorId === 'a');
   assert.ok(intimate); assert.equal(intimate.props.gameId, 'test');
+  assert.ok(intimate.props.profile && Array.isArray(intimate.props.profile.traces));
 });
