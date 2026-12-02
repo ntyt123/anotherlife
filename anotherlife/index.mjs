@@ -12507,8 +12507,11 @@ reg('rebuildSummaries', async ({ gameId }) => {
       wantTools: true,
         reasoningEffort: await reasoningOf(s, 'settle'),
     });
-    const raw = String(res2 && res2.text != null ? res2.text : res2 == null ? '' : res2);
-    const sj = pickToolCall(res2) || parseJsonLoose(raw);
+    const settleText = String(res2?.text || ''), settleThink = String(res2?.reasoning || '');
+    const raw = settleText.trim() ? settleText : settleThink;
+    const stripThink = value => String(value || '').replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/<think>[\s\S]*$/i, '');
+    const body = stripThink(settleText), thinkBody = stripThink(settleThink);
+    const sj = pickToolCall(res2) || parseJsonLoose(body) || parseJsonLoose(thinkBody);
     if (!sj) {
       // 把模型实际返回的开头带进错误里 —— 只看「未返回有效 JSON」永远不知道是
       // 模型回了句无关的话、还是被中转改写了、还是真被截断。
