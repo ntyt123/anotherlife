@@ -5925,7 +5925,12 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
           const npcCardCacheRef = React.useRef(new WeakMap());
           const [perfRows, setPerfRows] = React.useState([]);
           const [perfBusy, setPerfBusy] = React.useState(false);
-          React.useEffect(() => { setRosterOptions({ query: '', important: 'all', sex: 'all', identity: '', ageMin: '', ageMax: '', includeUnknownAge: false, missing: 'all', archive: 'all', sort: 'recent' }); setRosterLimit(40); setRosterMerge(null); setMergeUndo(null); npcCardCacheRef.current = new WeakMap(); setPerfRows([]); }, [gameId]);
+          const [qualityReport, setQualityReport] = React.useState(null);
+          const [qualityBusy, setQualityBusy] = React.useState(false);
+          const [qualitySeverity, setQualitySeverity] = React.useState('all');
+          const [qualityCategory, setQualityCategory] = React.useState('all');
+          const [qualityLimit, setQualityLimit] = React.useState(50);
+          React.useEffect(() => { setRosterOptions({ query: '', important: 'all', sex: 'all', identity: '', ageMin: '', ageMax: '', includeUnknownAge: false, missing: 'all', archive: 'all', sort: 'recent' }); setRosterLimit(40); setRosterMerge(null); setMergeUndo(null); npcCardCacheRef.current = new WeakMap(); setPerfRows([]); setQualityReport(null); }, [gameId]);
           React.useEffect(() => { setSkillFloat(null); }, [gameId, tab, npcOpen]);
 
           // 正文里的人名做成可点的：Map<名字, npcs 索引>。
@@ -13590,6 +13595,14 @@ function toggleFans(npc) {
             finally { setMergeBusy(false); }
           };
           const identityChoices = [...new Set((dps.npcs || []).map(actor => String(actor?.身份 || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh-CN'));
+          const loadQuality = async () => {
+            if (qualityBusy) return;
+            setQualityBusy(true); setErr('');
+            try { const report = await call('dataQualityReport', {}, gameId); setQualityReport(report); setQualityLimit(50); }
+            catch (error) { setErr(String(error?.message || error)); }
+            finally { setQualityBusy(false); }
+          };
+          const openQuality = () => { setTab('settings'); setOpen('quality', true); loadQuality(); };
 
           const npcEditor = h(
             'div', null,
@@ -13619,6 +13632,7 @@ function toggleFans(npc) {
                     h('select', { value: rosterOptions.archive, title: '归档状态', onChange: e => rosterOpt({ archive: e.target.value }) }, h('option', { value: 'all' }, '当前与档案'), h('option', { value: 'current' }, '仅当前'), h('option', { value: 'archived' }, '仅档案')))),
                 h('div', { className: 'sim-roster-meta' },
                   h('span', null, '符合 ' + (roster.active.length + roster.archived.length) + ' 人'),
+                  phase === 'play' ? h('button', { className: 'sim-ibtn', onClick: openQuality }, '资料检查') : null,
                   phase === 'play' ? h('button', { className: 'sim-ibtn', onClick: () => { setRosterMergeOpen(!rosterMergeOpen); setRosterMerge(null); } }, '合并候选' + (rosterMergeOpen ? ' ' + roster.duplicates.length : '')) : null,
                   mergeUndo ? h('button', { className: 'sim-ibtn', disabled: mergeBusy, onClick: undoActorMerge }, '撤销合并') : null),
                 rosterMergeOpen && !rosterMerge ? h('div', { className: 'sim-roster-merge' },
@@ -14846,6 +14860,41 @@ function thinkDrifted(t) {
               h('div', { className: 'sim-group-b' }, ...kids)
             );
 
+          const qualityAct = async action => {
+            if (!action) return;
+            if (action.merge) { setTab('npcs'); setRosterMergeOpen(true); setOpen('quality', false); return; }
+            if (action.cleanup) {
+              const ok = await ask('仅移除与主角编号或姓名完全相同的NPC和关系误卡？相似姓名与历史正文保留。'); if (!ok) return;
+              setQualityBusy(true); setErr('');
+              try { const result = await call('removeProtagonistCopies', {}, gameId); adoptMergedState(result?.state || result); await loadQuality(); }
+              catch (error) { setErr(String(error?.message || error)); }
+              finally { setQualityBusy(false); }
+              return;
+            }
+            if (action.actorId) { setTab('npcs'); setNpcOpen({ kind: 'npc', actorId: action.actorId, i: 0, editing: false }); return; }
+            if (action.tab) setTab(action.tab === 'assets' ? 'skills' : action.tab);
+          };
+          const qualityRows = (qualityReport?.issues || []).filter(issue => (qualitySeverity === 'all' || issue.severity === qualitySeverity) && (qualityCategory === 'all' || issue.category === qualityCategory));
+          const qualityCategories = [...new Set((qualityReport?.issues || []).map(issue => issue.category))];
+          const severityLabel = { error: '异常', review: '待核对', info: '提示' };
+          const qualityView = h('details', { className: 'sim-group sim-quality', open: isOpen('quality'), onToggle: event => { setOpen('quality', event.currentTarget.open); if (event.currentTarget.open) loadQuality(); } },
+            h('summary', null, '资料检查', h('span', { className: 'sum' }, qualityReport ? '异常 ' + qualityReport.summary.error + ' · 待核对 ' + qualityReport.summary.review + ' · 提示 ' + qualityReport.summary.info : '全局存档')),
+            h('div', { className: 'sim-group-b' },
+              h('style', null, '.sim-quality-summary{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;margin-bottom:9px}.sim-quality-count{padding:8px;border-radius:8px;text-align:center;border:1px solid var(--sim-bd);background:rgba(102,137,165,.05);cursor:pointer}.sim-quality-count strong{display:block;font-size:var(--sim-fs-5)}.sim-quality-filters{display:flex;gap:7px;flex-wrap:wrap;margin:8px 0}.sim-quality-filters select{padding:5px 8px}.sim-quality-list{display:flex;flex-direction:column;gap:6px}.sim-quality-row{padding:9px 10px;border:1px solid rgba(102,137,165,.14);border-radius:9px;background:rgba(102,137,165,.035)}.sim-quality-row-head{display:flex;align-items:center;gap:7px;flex-wrap:wrap}.sim-quality-severity{padding:1px 6px;border-radius:99px;font-size:10px;font-weight:700}.sim-quality-error{color:#9a4b43;background:rgba(154,75,67,.09)}.sim-quality-review{color:#8a6b32;background:rgba(138,107,50,.1)}.sim-quality-info{color:#52768f;background:rgba(82,118,143,.1)}.sim-quality-detail{margin-top:5px;line-height:1.65;color:var(--sim-t2);overflow-wrap:anywhere}.sim-quality-path{margin-top:4px;font-size:11px;opacity:.6;overflow-wrap:anywhere}.sim-quality-actions{margin-top:6px;display:flex;gap:6px}@media(max-width:520px){.sim-quality-summary{grid-template-columns:1fr 1fr 1fr}.sim-quality-row{padding:8px}}'),
+              h('div', { className: 'sim-acts', style: { marginBottom: 8 } }, h('button', { className: 'sim-ibtn', disabled: qualityBusy, onClick: loadQuality }, qualityBusy ? '检查中…' : qualityReport ? '重新检查' : '开始检查')),
+              qualityReport ? h('div', null,
+                h('div', { className: 'sim-quality-summary' }, ['error', 'review', 'info'].map(severity => h('button', { className: 'sim-quality-count sim-quality-' + severity, key: severity, onClick: () => setQualitySeverity(severity) }, h('strong', null, qualityReport.summary[severity]), severityLabel[severity]))),
+                h('div', { className: 'sim-quality-filters' },
+                  h('select', { value: qualitySeverity, onChange: event => { setQualitySeverity(event.target.value); setQualityLimit(50); } }, h('option', { value: 'all' }, '全部级别'), h('option', { value: 'error' }, '异常'), h('option', { value: 'review' }, '待核对'), h('option', { value: 'info' }, '提示')),
+                  h('select', { value: qualityCategory, onChange: event => { setQualityCategory(event.target.value); setQualityLimit(50); } }, h('option', { value: 'all' }, '全部分类'), qualityCategories.map(category => h('option', { key: category, value: category }, category)))),
+                qualityRows.length ? h('div', { className: 'sim-quality-list' }, qualityRows.slice(0, qualityLimit).map(issue => h('article', { className: 'sim-quality-row', key: issue.id },
+                  h('div', { className: 'sim-quality-row-head' }, h('span', { className: 'sim-quality-severity sim-quality-' + issue.severity }, severityLabel[issue.severity]), h('span', null, issue.category), h('strong', null, issue.title)),
+                  h('div', { className: 'sim-quality-detail' }, issue.detail),
+                  issue.path ? h('div', { className: 'sim-quality-path' }, JSON.stringify(issue.path)) : null,
+                  issue.action ? h('div', { className: 'sim-quality-actions' }, h('button', { className: 'sim-ibtn', disabled: qualityBusy, onClick: () => qualityAct(issue.action) }, issue.action.cleanup ? '确认移除误卡' : issue.action.merge ? '进入合并' : issue.action.actorId ? '打开角色' : '前往查看')) : null))) : h('div', { className: 'sim-hint' }, '当前筛选下没有问题。'),
+                qualityRows.length > qualityLimit ? h('button', { className: 'sim-ibtn', style: { marginTop: 8 }, onClick: () => setQualityLimit(qualityLimit + 50) }, '显示更多') : null,
+                qualityReport.truncated?.length ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, '部分同类问题仅保留前30条，其他记录未修改。') : null) : h('div', { className: 'sim-hint' }, '检查历史、时间、财务、角色、物品、社交、资源与最近结算，不自动修改。')));
+
           const loadPerformance = async () => {
             if (perfBusy) return;
             setPerfBusy(true); setErr('');
@@ -14868,6 +14917,7 @@ function thinkDrifted(t) {
             'div',
             null,
             h('div', { className: 'sim-hint', style: { marginBottom: 10 } }, '模型与注入规则跨故事共用，新开一局会带上；每局独立的只有剧情本身。'),
+            qualityView,
             performanceView,
 
             /* ── 外观与正文 ── */

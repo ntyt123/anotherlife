@@ -43,7 +43,8 @@ import { normalizeWeiboCache, matchWeiboPost, mergeWeiboActions, findReplyAction
 import { createHash, randomUUID } from 'node:crypto';
 import { createSerialQueue, createReplyStore, readJsonFile, assertSafePath, isSafePath, assertSafeValue, waitForStreamStep, closeStreamIterator } from './lib/runtime-core.mjs';
 import {plainStoryFallback} from './lib/story-fallback.mjs';
-import {mergeActorGroup} from './lib/roster-tools.mjs';
+import {mergeActorGroup,isProtagonistEntry} from './lib/roster-tools.mjs';
+import {buildDataQualityReport} from './lib/data-quality.mjs';
 import { ROUTE_NAMES, stripNoteTags, optionLineText, isOptionLine, collectOptionLines, splitTrailingOptions, splitStory, stripStoryPlaceholder } from './lib/story-parser.mjs';
 /**
  * 人生模拟器 — 宿主侧（stage 2a：完整数据层）
@@ -173,7 +174,7 @@ export function apply(ctx) {
   const revisions = new Map();
   const requestContext = new AsyncLocalStorage();
   const transactions = createAuxiliaryTransactions({ readJson, writeJson, statePath, readExtras: readBundleExtras, writeExtras: writeBundleExtras, warn: (message) => turnLog(message) });
-  const readonlyHandles = new Set(['ping', 'getState', 'turnProgress', 'stopGenerate', 'replyChunk', 'releaseReply', 'mainModel', 'modelChoices', 'modelsOf', 'readLogs', 'stateInfo', 'performanceStats', 'reasoningOptions', 'cardName', 'previewStoryPhone']);
+  const readonlyHandles = new Set(['ping', 'getState', 'turnProgress', 'stopGenerate', 'replyChunk', 'releaseReply', 'mainModel', 'modelChoices', 'modelsOf', 'readLogs', 'stateInfo', 'performanceStats', 'dataQualityReport', 'reasoningOptions', 'cardName', 'previewStoryPhone']);
   const sharedHandles = new Set(['writingStyleDelete', 'saveWritingPrefs', 'saveJailbreak', 'savePerson', 'saveWritingSkill', 'applyPreset', 'saveOracleAgent', 'setKey', 'setSkin', 'saveConfig', 'saveReasoning', 'saveTokens', 'listPresets', 'savePreset', 'deletePreset', 'setRepoDir', 'gitStatus', 'checkUpdate', 'pullUpdate', 'commitPush', 'cloneRepo', 'galleryList', 'galleryGet', 'galleryAdd', 'galleryRename', 'galleryRemove']);
   ctx.effect(() => () => replies.clear());
 
@@ -8717,7 +8718,7 @@ if (微博新条.length) {
    */
   const RUNNING = new Map();
   const PERFORMANCE_RECENT = new Map();
-  const PERFORMANCE_STAGES = { generateStory: '正文生成', regenerateLatestVars: '变量重算', saveFields: '保存字段', mergeActors: '角色合并', undoActorMerge: '撤销合并' };
+  const PERFORMANCE_STAGES = { generateStory: '正文生成', regenerateLatestVars: '变量重算', saveFields: '保存字段', mergeActors: '角色合并', undoActorMerge: '撤销合并', dataQualityReport: '资料检查', removeProtagonistCopies: '清理主角误卡' };
   function recordPerformance(gameId, stage, duration, outcome = 'ok') {
     const key = String(gameId || ''); if (!key || !stage) return;
     const rows = PERFORMANCE_RECENT.get(key) || [];
@@ -9044,6 +9045,30 @@ if (微博新条.length) {
     });
     await saveState(s);
     return withKeyStatus(s);
+  });
+
+  reg('dataQualityReport', async ({ gameId }) => {
+    const s = await loadState(gameId), raw = await readJson(statePath(gameId)), missingAvatars = [];
+    for (const [key, value] of Object.entries(raw?.avatars || s.avatars || {})) {
+      const file = String(value || '').trim();
+      if (!file || file.startsWith('data:') || /^https?:/i.test(file)) continue;
+      try {
+        const target = await fs.resolve(path.isAbsolute(file) ? file : AVATAR_PREFIX + file);
+        const content = await fs.readText(target);
+        if (!content) missingAvatars.push({ key, file });
+      } catch { missingAvatars.push({ key, file }); }
+    }
+    return buildDataQualityReport(s, { missingAvatars });
+  });
+
+  reg('removeProtagonistCopies', async ({ gameId }) => {
+    const s = await loadState(gameId);
+    const npcs = s.npcs || [], relationships = s.relationships || [];
+    s.npcs = npcs.filter(actor => !isProtagonistEntry(actor, s));
+    s.relationships = relationships.filter(rel => !isProtagonistEntry(rel, s));
+    const removed = npcs.length + relationships.length - s.npcs.length - s.relationships.length;
+    if (removed) await saveState(s);
+    return { state: await withKeyStatus(s), removed };
   });
 
   reg('performanceStats', async ({ gameId }) => ({ items: (PERFORMANCE_RECENT.get(String(gameId)) || []).map(row => ({ ...row })) }));
