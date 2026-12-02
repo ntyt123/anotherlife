@@ -80,6 +80,20 @@ test('详情不重复展示当前穿着，保留其余私密资料与原有入�
   assert.equal(text.includes('罩杯边缘微湿'), false);
 });
 
+test('私密资料独立成层，敏感部位按强度降序且保留原样式', () => {
+  const React = { createElement: (type, props, ...kids) => ({ type, props: props || {}, kids }) };
+  const Panel = createPrivateProfilePanel(React);
+  const tree = Panel({ actor: actor(), date: '2026年11月1日', extra: { type: 'div', props: {}, kids: ['原私密物品与自察'] } });
+  const walk = (node, out = []) => { if (Array.isArray(node)) node.forEach(x => walk(x, out)); else if (node && typeof node === 'object') { out.push(node); walk(node.kids || [], out); } return out; };
+  const words = node => typeof node === 'string' || typeof node === 'number' ? String(node) : Array.isArray(node) ? node.map(words).join('') : node && typeof node === 'object' ? words(node.kids || []) : '';
+  const heads = walk(tree).filter(node => String(node.props?.className || '') === 'sim-private-sensitive-head').map(words);
+  assert.deepEqual(heads, ['后颈72', '耳后46', '足心20']);
+  assert.ok(walk(tree).some(node => node.props?.className === 'sim-private-subhead' && words(node) === '私密资料'));
+  const css = walk(tree).find(node => node.type === 'style')?.kids.join('') || '';
+  assert.ok(css.includes('.sim-private-desire-wrap'));
+  assert.ok(css.includes('.sim-private-sensitive{display:grid'));
+});
+
 test('只有当前穿着资料时不产生空私密面板', () => {
   const React = { createElement: (type, props, ...kids) => ({ type, props: props || {}, kids }) };
   const Panel = createPrivateProfilePanel(React);
