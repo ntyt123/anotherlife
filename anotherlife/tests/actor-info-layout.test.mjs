@@ -6,7 +6,7 @@ import { loadClient } from './client-harness.mjs';
 const walk = (node, out = []) => { if (Array.isArray(node)) node.forEach(x => walk(x, out)); else if (node && typeof node === 'object') { out.push(node); walk(node.kids || [], out); } return out; };
 const words = node => typeof node === 'string' || typeof node === 'number' ? String(node) : Array.isArray(node) ? node.map(words).join('') : node && typeof node === 'object' ? words(node.kids || []) : '';
 const cls = (node, name) => String(node.props?.className || '').split(' ').includes(name);
-const fullActor = (id = 'a', name = '甲') => ({ actorId: id, 姓名: name, 性别: '女', 年龄: 30, 身份: '演员', 艺人咖位: '二线', 表性格: '克制', 里性格: '谨慎', 背景: '普通家庭', 当前状态: '排练结束', 欲望: 30, 代表作品: ['作品甲'], 标签: ['冷静'], 特点: ['认真'], 技能: [{ name: '表演' }], 粉丝: { 本周: 2, 层级: { 唯粉: { 量: 10, 周: 2 } } }, 穿着: { 上衣: { 物品: '衬衣' } }, 物品: [{ 名称: '手机' }] });
+const fullActor = (id = 'a', name = '甲') => ({ actorId: id, 姓名: name, 性别: '女', 年龄: 30, 身份: '演员', 艺人咖位: '二线', 表性格: '克制', 里性格: '谨慎', 背景: '普通家庭', 当前状态: '排练结束', 外貌: '眉眼清晰', 好感度: 80, 信任度: 70, 当前状况: '好感 强', 欲望: 30, 代表作品: ['作品甲'], 标签: ['冷静'], 特点: ['认真'], 技能: [{ name: '表演' }], 粉丝: { 本周: 2, 层级: { 唯粉: { 量: 10, 周: 2 } } }, 穿着: { 上衣: { 物品: '衬衣' } }, 物品: [{ 名称: '手机' }] });
 async function fixture(actor = fullActor()) {
   const host = await createHarness(), state = host.api.defaultState(); host.cleanup();
   state.gameId = 'test'; state.phase = 'play'; state.simulation = { enabled: false }; state.npcs = [actor]; state.world.当前日期时间 = '2026年5月20日';
@@ -27,6 +27,19 @@ test('查看模式次要分区默认轻量折叠，标签特点合并，编辑�
   assert.ok(!walk(f.tree()).some(node => words(node) === '✨ 特点'));
   walk(f.tree()).find(node => node.props?.['aria-label'] === '编辑角色').props.onClick();
   assert.ok(f.folds().every(node => node.props.open === true));
+});
+
+test('首屏改浅色轻量标题，外貌性格折叠且关系数值不在基本网格重复', async () => {
+  const f = await fixture(), profile = f.folds().find(node => words(node).includes('外貌与性格'));
+  assert.ok(profile); assert.equal(profile.props.open, false);
+  assert.ok(walk(profile).some(node => node.props?.label === '外貌'));
+  assert.ok(walk(profile).some(node => node.props?.label === '表性格'));
+  const basic = walk(f.tree()).find(node => cls(node, 'sim-face-fields'));
+  assert.ok(basic);
+  assert.ok(!walk(basic).some(node => ['好感度', '信任度', '欲望'].includes(node.props?.label)));
+  const text = JSON.stringify(f.tree());
+  assert.ok(text.includes('.sim-modal.sim-actor-modal>.sim-actor-modal-h{background:#f3f6f8'));
+  assert.ok(text.includes('.sim-actor-modal .sim-modal-b>.sim-panel>.sim-panel-h'));
 });
 
 test('折叠选择按角色隔离，不会展开另一位角色的同一分区', async () => {

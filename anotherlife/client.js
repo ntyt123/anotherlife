@@ -13808,6 +13808,7 @@ function toggleFans(npc) {
             const privateProfile = buildPrivateProfile(npc, rel, privateDate);
             const privateHasContent = privateProfile.adult && (privateProfile.desire != null || privateProfile.current || privateProfile.kinks.length || privateProfile.sensitive.length || privateProfile.traces.length || privateProfile.publicSide || privateProfile.privateSide || privateHasExtra);
             const actorFoldStyle = h('style', null, '.sim-actor-fold{margin:10px 0;border:1px solid rgba(102,137,165,.18);border-radius:11px;overflow:hidden;background:rgba(102,137,165,.035)}.sim-actor-fold>summary{display:flex;align-items:center;gap:8px;padding:9px 11px;cursor:pointer;list-style:none;color:#5d7e99;font-weight:700}.sim-actor-fold>summary::-webkit-details-marker{display:none}.sim-actor-fold>summary::before{content:"▸";font-size:11px;opacity:.55}.sim-actor-fold[open]>summary::before{transform:rotate(90deg)}.sim-actor-fold>summary:hover{background:rgba(102,137,165,.06)}.sim-actor-fold-count{margin-left:auto;font-size:11px;font-weight:500;opacity:.65}.sim-actor-fold-action{margin-left:auto;display:inline-flex}.sim-actor-fold-count+.sim-actor-fold-action{margin-left:0}.sim-actor-fold-body{padding:0 10px 10px}.sim-actor-fold-body>.sim-panel{margin-top:0}.sim-actor-fold-body>.sim-panel>.sim-panel-h{display:none}.sim-actor-fold-body>.sim-private-panel{margin-top:0;border:0;background:transparent;padding:4px 0 0}.sim-actor-subgroup{margin:7px 0}.sim-actor-subgroup>label{display:block;margin-bottom:4px;font-size:11px;color:var(--sim-t2)}');
+            const actorFirstScreenStyle = h('style', null, '.sim-modal.sim-actor-modal>.sim-actor-modal-h{background:#f3f6f8;color:#33434f;border-bottom:1px solid rgba(102,137,165,.16)}.sim-actor-modal-h .nm{color:#33434f}.sim-actor-modal-h .sim-mchip{background:#e4ecf1;color:#557389;border:1px solid rgba(102,137,165,.12)}.sim-actor-modal-h .sim-actor-actions>button{background:#fff;color:#5c7181;border:1px solid rgba(102,137,165,.2);box-shadow:none}.sim-actor-modal-h .sim-actor-actions>button:hover{background:#eaf0f4}.sim-actor-modal-h .sim-actor-actions>button:disabled{opacity:.45}.sim-actor-modal .sim-modal-b>.sim-panel>.sim-panel-h{background:rgba(102,137,165,.055);color:#587a96;border:1px solid rgba(102,137,165,.16);border-radius:10px;padding:8px 11px;font-weight:700}.sim-actor-modal .sim-modal-b>.sim-panel{border-color:rgba(102,137,165,.14)}');
             const actorFold = (id, title, body, { count = null, action = null, when = true } = {}) => {
               if (!body || !when) return null;
               const fold = viewFoldProps(gameId, 'actor:' + (npc?.actorId || nm) + ':' + id, editing);
@@ -13867,6 +13868,7 @@ function toggleFans(npc) {
                   'div',
                   { className: 'sim-modal-b' },
                   actorFoldStyle,
+                  actorFirstScreenStyle,
                   npc?.actorId && state.simulation?.enabled ? h('section',null,genericView('records',{key:gameId+':'+npc.actorId+':records',actorId:npc.actorId})) : null,
                   // 查到的真实资料：点胶囊填入（再点撤回）；正文由 renderRealBody 渲染
                   editing && realInfo
@@ -13918,7 +13920,7 @@ function toggleFans(npc) {
                             // 编辑态仍留在网格里，方便直接改。
                             const keep = (k) =>
                               editing ||
-                              (hasVal(src[k]) && NPC_STAR_KEYS.indexOf(k) < 0 && k !== '生理周期');
+                              (hasVal(src[k]) && NPC_STAR_KEYS.indexOf(k) < 0 && k !== '生理周期' && !['好感度', '信任度', '欲望', '依据'].includes(k));
                             const keys = HEAD_KEYS.concat(
                               PREF_NPC.filter(
                                 (k) =>
@@ -13967,7 +13969,7 @@ function toggleFans(npc) {
                     ),
                     // 长字段放在「头像那一行」**外面**：跟头像并排的话，头像下方会留一大块空白
                     // 长字段（外貌／表性格／里性格／当前状态…）也改成输入框 —— 只读预览改不了东西
-                    PREF_NPC.filter((k) => WIDE_KEYS.indexOf(k) >= 0 && (editing || hasVal((npc || obj)[k]))).map((k) =>
+                    PREF_NPC.filter((k) => WIDE_KEYS.indexOf(k) >= 0 && !['外貌', '外貌与特征', '表性格', '里性格', '性格', '背景', '简介', '描述', '人物简述', '当前状况', '人物关系'].includes(k) && (editing || hasVal((npc || obj)[k]))).map((k) =>
                       h(Field, {
                         key: k,
                         label: FIELD_LABELS[k] || k,
@@ -13982,6 +13984,15 @@ function toggleFans(npc) {
                         onChange: (v) => setObj(Object.assign({}, npc || obj || {}, { [k]: v })),
                       })
                     ),
+                    (function () {
+                      const profileKeys = PREF_NPC.filter(k => ['外貌', '外貌与特征', '表性格', '里性格', '性格', '背景', '简介', '描述', '人物简述'].includes(k) && (editing || hasVal((npc || obj)[k])));
+                      if (!profileKeys.length) return null;
+                      return actorFold('profile', '📖 外貌与性格', h('div', { className: 'sim-panel' }, profileKeys.map(k => h(Field, {
+                        key: k, label: FIELD_LABELS[k] || k, multiline: true, readonly: !editing, wide: true,
+                        value: Array.isArray((npc || obj)[k]) ? (npc || obj)[k].map(x => String(x == null ? '' : x)).join('、') : (npc || obj)[k],
+                        onChange: v => setObj(Object.assign({}, npc || obj || {}, { [k]: v }))
+                      }))));
+                    })(),
                   // 联系方式：只列有值的。没有就不出现 —— 通讯录只认电话，
                   // 但这里微信/QQ 也要显示，因为玩家是在看「这个人怎么联系」。
                   (function () {
