@@ -12,6 +12,9 @@ async function fixture(mode) {
       yield { type: 'reasoning-delta', index: 0, text: JSON.stringify(update('不应覆盖工具的思考结果')) };
       yield { type: 'tool-call-delta', id: 'settle-1', name: 'submit_variables', index: 0, argumentsDelta: JSON.stringify(update('工具调用结果')) };
       yield { type: 'text-delta', index: 0, text: '<think>工具已经提交。' };
+    } else if (mode === 'missing-array-close') {
+      const malformed = '{"world":{"当前日期时间":"2026年11月6日 13:00"},"intimacyEvents":[{"eventId":"new_1","mode":"record","partners":[],"snapshot":{"detail":"样本快照"}},"summary":"重算完成。","protagonist":{"当前状态":"缺失数组括号已修复"}}';
+      yield { type: 'tool-call-delta', id: 'settle-1', name: 'emit_state_update', index: 0, argumentsDelta: malformed };
     } else if (mode === 'concatenated') {
       const full = JSON.stringify(update('重复参数中的有效结果'));
       yield { type: 'tool-call-delta', id: 'settle-1', name: 'emit_state_update', index: 0, argumentsDelta: full };
@@ -20,7 +23,7 @@ async function fixture(mode) {
       yield { type: 'reasoning-delta', index: 0, text: '<think>没有闭合，也没有变量JSON' };
       yield { type: 'text-delta', index: 0, text: '<think>仍然没有有效结果' };
     }
-    yield { type: 'finish', reason: { kind: ['tool', 'concatenated'].includes(mode) ? 'tool-calls' : 'stop' } };
+    yield { type: 'finish', reason: { kind: ['tool', 'concatenated', 'missing-array-close'].includes(mode) ? 'tool-calls' : 'stop' } };
   })() });
   const s = e.api.defaultState();
   s.gameId = 'test'; s.phase = 'play'; s.simulation = { enabled: false };
@@ -58,6 +61,17 @@ test('工具参数重复或串联完整JSON时逐个识别有效对象', async (
   try {
     await e.call('regenerateLatestVars', { gameId: 'test' });
     assert.equal(e.getState('test').protagonist.当前状态, '重复参数中的有效结果');
+  } finally { e.cleanup(); }
+});
+
+test('intimacyEvents数组漏闭合后直接跟summary时补回数组括号', async () => {
+  const e = await fixture('missing-array-close');
+  try {
+    await e.call('regenerateLatestVars', { gameId: 'test' });
+    const s = e.getState('test');
+    assert.equal(s.protagonist.当前状态, '缺失数组括号已修复');
+    assert.equal(s.world.当前日期时间, '2026年11月6日 13:00');
+    assert.equal(s.transcript[0].summary, '重算完成。');
   } finally { e.cleanup(); }
 });
 

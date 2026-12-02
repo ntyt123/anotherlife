@@ -4890,6 +4890,11 @@ function guessSockStrength(txt, scent, seed) {
         out += ch;
         continue;
       }
+      // 数组最后一个对象后直接跟下一个对象字段时，在逗号前补回漏掉的 ]。
+      // 正常对象数组的下一项以 { 开始，不会命中；只修括号，不改字段值。
+      if (ch === ',' && stack[stack.length - 1] === ']' && /^\s*"(?:\\.|[^"\\])*"\s*:/.test(s.slice(i + 1))) {
+        out += ']'; stack.pop();
+      }
       out += ch;
       if (ch === '"') { inStr = true; continue; }
       if (ch === '{') { stack.push('}'); continue; }
