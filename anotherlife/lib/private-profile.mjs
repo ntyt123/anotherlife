@@ -101,13 +101,13 @@ export const PRIVATE_PROFILE_CSS = `.sim-private-panel{border:1px solid rgba(151
 export function createPrivateProfilePanel(React) {
   const h = React.createElement;
   const section = (title, children, key) => children == null || (Array.isArray(children) && !children.length) ? null : h('section', { className: 'sim-private-section', key }, h('div', { className: 'sim-private-section-title' }, title), children);
-  return function PrivateProfilePanel({ actor, rel, date, action, extra, hasExtra = true }) {
+  return function PrivateProfilePanel({ actor, rel, date, action, extra, hasExtra = true, hideHeading = false }) {
     const profile = buildPrivateProfile(actor, rel, date);
     if (!profile.adult) return null;
     const hasContent = profile.desire != null || profile.current || profile.kinks.length || profile.sensitive.length || profile.traces.length || profile.publicSide || profile.privateSide || (extra && hasExtra) || action;
     if (!hasContent) return null;
     return h('div', { className: 'sim-private-panel' }, h('style', null, PRIVATE_PROFILE_CSS),
-      h('div', { className: 'sim-private-heading' }, '🔥 私密档案', action || null),
+      hideHeading ? null : h('div', { className: 'sim-private-heading' }, '🔥 私密档案', action || null),
       profile.desire != null ? h('div', { className: 'sim-private-desire' }, h('span', null, '当前欲望'), h('div', { className: 'sim-private-track' }, h('div', { className: 'sim-private-fill', style: { width: profile.desire + '%' } })), h('b', null, profile.desire)) : null,
       profile.current ? h('div', { className: 'sim-private-current' }, profile.current) : null,
       section('性癖与兴奋点', profile.kinks.length ? h('div', { className: 'sim-private-tags' }, profile.kinks.map(x => h('span', { className: 'sim-private-tag', key: x }, x))) : null, 'kinks'),

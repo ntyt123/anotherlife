@@ -12199,13 +12199,13 @@ const PRIVATE_PROFILE_CSS = `.sim-private-panel{border:1px solid rgba(151,71,92,
 function createPrivateProfilePanel(React) {
   const h = React.createElement;
   const section = (title, children, key) => children == null || (Array.isArray(children) && !children.length) ? null : h('section', { className: 'sim-private-section', key }, h('div', { className: 'sim-private-section-title' }, title), children);
-  return function PrivateProfilePanel({ actor, rel, date, action, extra, hasExtra = true }) {
+  return function PrivateProfilePanel({ actor, rel, date, action, extra, hasExtra = true, hideHeading = false }) {
     const profile = buildPrivateProfile(actor, rel, date);
     if (!profile.adult) return null;
     const hasContent = profile.desire != null || profile.current || profile.kinks.length || profile.sensitive.length || profile.traces.length || profile.publicSide || profile.privateSide || (extra && hasExtra) || action;
     if (!hasContent) return null;
     return h('div', { className: 'sim-private-panel' }, h('style', null, PRIVATE_PROFILE_CSS),
-      h('div', { className: 'sim-private-heading' }, '🔥 私密档案', action || null),
+      hideHeading ? null : h('div', { className: 'sim-private-heading' }, '🔥 私密档案', action || null),
       profile.desire != null ? h('div', { className: 'sim-private-desire' }, h('span', null, '当前欲望'), h('div', { className: 'sim-private-track' }, h('div', { className: 'sim-private-fill', style: { width: profile.desire + '%' } })), h('b', null, profile.desire)) : null,
       profile.current ? h('div', { className: 'sim-private-current' }, profile.current) : null,
       section('性癖与兴奋点', profile.kinks.length ? h('div', { className: 'sim-private-tags' }, profile.kinks.map(x => h('span', { className: 'sim-private-tag', key: x }, x))) : null, 'kinks'),
@@ -13761,6 +13761,31 @@ function toggleFans(npc) {
                 })
                 .catch((e) => setRealInfo({ err: msg(e) }));
             };
+            const privateDate = state?.world?.叙事时间 || state?.world?.当前日期时间 || '';
+            const privateAction = kind === 'npc' && npc ? h('button', {
+              className: 'sim-ibtn', title: '让 AI 按这个人的人设补录私密设定', disabled: busy || !!secretsBusy,
+              onClick: function () {
+                const nm2 = String(npc.姓名 || '').trim(); if (!nm2) return;
+                setSecretsBusy(nm2); setErr('');
+                Promise.resolve(call('refreshSecrets', { name: nm2 }, gameId)).then(function (r) {
+                  setSecretsBusy(''); if (r && r.state) { setState(r.state); setDraft(r.state); setDps(r.state); }
+                }).catch(function (e) { setSecretsBusy(''); setErr(String((e && e.message) || e)); });
+              },
+            }, secretsBusy ? '…' : '⟳') : null;
+            const privateHasExtra = ['底线', '经验'].some(k => { const v = npc && npc[k]; return Array.isArray(v) ? v.length > 0 : !!String(v == null ? '' : v).trim() && String(v).trim() !== '未知'; }) || !!(npc && ((Array.isArray(npc.私密物品) && npc.私密物品.length) || (Array.isArray(npc.自察) && npc.自察.length)));
+            const privateExtra = h('div', { className: 'sim-know-list', style: { marginTop: 12 } },
+              ['底线', '经验'].map(k => knowField(k, npc && npc[k])), privField('私密物品', npc && npc.私密物品, '名称', [['藏处', '藏处'], ['来历', '来历']]), privField('自察', npc && npc.自察, ['由头', '部位'], [['时刻', '时刻'], ['念头', '念头'], ['感觉', '感觉']]));
+            const privateProfile = buildPrivateProfile(npc, rel, privateDate);
+            const privateHasContent = privateProfile.adult && (privateProfile.desire != null || privateProfile.current || privateProfile.kinks.length || privateProfile.sensitive.length || privateProfile.traces.length || privateProfile.publicSide || privateProfile.privateSide || privateHasExtra);
+            const actorFoldStyle = h('style', null, '.sim-actor-fold{margin:10px 0;border:1px solid rgba(102,137,165,.18);border-radius:11px;overflow:hidden;background:rgba(102,137,165,.035)}.sim-actor-fold>summary{display:flex;align-items:center;gap:8px;padding:9px 11px;cursor:pointer;list-style:none;color:#5d7e99;font-weight:700}.sim-actor-fold>summary::-webkit-details-marker{display:none}.sim-actor-fold>summary::before{content:"▸";font-size:11px;opacity:.55}.sim-actor-fold[open]>summary::before{transform:rotate(90deg)}.sim-actor-fold>summary:hover{background:rgba(102,137,165,.06)}.sim-actor-fold-count{margin-left:auto;font-size:11px;font-weight:500;opacity:.65}.sim-actor-fold-action{margin-left:auto;display:inline-flex}.sim-actor-fold-count+.sim-actor-fold-action{margin-left:0}.sim-actor-fold-body{padding:0 10px 10px}.sim-actor-fold-body>.sim-panel{margin-top:0}.sim-actor-fold-body>.sim-panel>.sim-panel-h{display:none}.sim-actor-fold-body>.sim-private-panel{margin-top:0;border:0;background:transparent;padding:4px 0 0}.sim-actor-subgroup{margin:7px 0}.sim-actor-subgroup>label{display:block;margin-bottom:4px;font-size:11px;color:var(--sim-t2)}');
+            const actorFold = (id, title, body, { count = null, action = null, when = true } = {}) => {
+              if (!body || !when) return null;
+              const fold = viewFoldProps(gameId, 'actor:' + (npc?.actorId || nm) + ':' + id, editing);
+              return h('details', { className: 'sim-actor-fold', ...fold },
+                h('summary', null, h('span', null, title), count != null ? h('span', { className: 'sim-actor-fold-count' }, count) : null,
+                  action ? h('span', { className: 'sim-actor-fold-action', onClick: event => { event.preventDefault(); event.stopPropagation(); } }, action) : null),
+                h('div', { className: 'sim-actor-fold-body' }, body));
+            };
             return h(
               'div',
               { className: 'sim-mask', onClick: () => setNpcOpen(null) },
@@ -13811,6 +13836,7 @@ function toggleFans(npc) {
                 h(
                   'div',
                   { className: 'sim-modal-b' },
+                  actorFoldStyle,
                   npc?.actorId && state.simulation?.enabled ? h('section',null,genericView('records',{key:gameId+':'+npc.actorId+':records',actorId:npc.actorId})) : null,
                   // 查到的真实资料：点胶囊填入（再点撤回）；正文由 renderRealBody 渲染
                   editing && realInfo
@@ -13947,57 +13973,19 @@ function toggleFans(npc) {
                   })(),
                   ),
                   // 演艺资料单独成块：那些值都很长，塞进两列网格会被裁掉（截图里就是这样）
-                  editing ? null : starPanel(npc),
-                  h(PrivateProfilePanel, {
-                    actor: npc,
-                    rel,
-                    date: state?.world?.叙事时间 || state?.world?.当前日期时间 || '',
-                    action: kind === 'npc' && npc
-                        ? h('button', {
-                            className: 'sim-ibtn',
-                            title: '让 AI 按这个人的人设补录私密设定',
-                            disabled: busy || !!secretsBusy,
-                            onClick: function () {
-                              const nm2 = String(npc.姓名 || '').trim();
-                              if (!nm2) return;
-                              setSecretsBusy(nm2); setErr('');
-                              Promise.resolve(call('refreshSecrets', { name: nm2 }, gameId))
-                                .then(function (r) {
-                                  setSecretsBusy('');
-                                  if (r && r.state) { setState(r.state); setDraft(r.state); setDps(r.state); }
-                                })
-                                .catch(function (e) { setSecretsBusy(''); setErr(String((e && e.message) || e)); });
-                            },
-                          }, secretsBusy ? '…' : '⟳')
-                      : null,
-                    hasExtra: ['底线', '经验'].some(k => { const v = npc && npc[k]; return Array.isArray(v) ? v.length > 0 : !!String(v == null ? '' : v).trim() && String(v).trim() !== '未知'; }) || !!(npc && ((Array.isArray(npc.私密物品) && npc.私密物品.length) || (Array.isArray(npc.自察) && npc.自察.length))),
-                    extra: h('div', { className: 'sim-know-list', style: { marginTop: 12 } },
-                      ['底线', '经验'].map((k) => knowField(k, npc && npc[k])),
-                      privField('私密物品', npc && npc.私密物品, '名称', [['藏处', '藏处'], ['来历', '来历']]),
-                      privField('自察', npc && npc.自察, ['由头', '部位'], [['时刻', '时刻'], ['念头', '念头'], ['感觉', '感觉']])
-                    )
-                  }),
-                  fanBlock(npc),
+                  actorFold('star', '🎬 演艺资料', editing ? null : starPanel(npc), { count: NPC_STAR_KEYS.filter(k => hasVal(npc?.[k])).length }),
+                  actorFold('private', '🔥 私密档案', h(PrivateProfilePanel, {
+                    actor: npc, rel, date: privateDate, action: privateAction, hideHeading: true, hasExtra: privateHasExtra, extra: privateExtra
+                  }), { when: !!privateHasContent, action: privateAction }),
+                  actorFold('fans', '📣 粉丝与舆论', fanBlock(npc)),
+                  actorFold('works', '📚 代表作品', tagRow(npc && npc.代表作品) ? h('div', { className: 'sim-panel' }, tagRow(npc && npc.代表作品)) : null, { count: Array.isArray(npc?.代表作品) ? npc.代表作品.length : null }),
                   (function () {
-                    // 代表作品：一排小标签（可能 20+ 部，超过时会限高滚动）
-                    const row = tagRow(npc && npc.代表作品);
-                    return row
-                      ? h('div', { className: 'sim-panel' }, h('div', { className: 'sim-panel-h' }, '🎬 代表作品'), row)
-                      : null;
-                  })(),
-                  (function () {
-                    // 短词数组（标签）：跟他页一样单独一排
-                    const row = tagRow(npc && npc.标签);
-                    return row
-                      ? h('div', { className: 'sim-panel' }, h('div', { className: 'sim-panel-h' }, '🏷 标签'), row)
-                      : null;
-                  })(),
-                  (function () {
-                    // 特点同样是一排短词，跟在标签下面
-                    const row = tagRow(npc && npc.特点);
-                    return row
-                      ? h('div', { className: 'sim-panel' }, h('div', { className: 'sim-panel-h' }, '✨ 特点'), row)
-                      : null;
+                    const labels = tagRow(npc && npc.标签), features = tagRow(npc && npc.特点);
+                    if (!labels && !features) return null;
+                    const count = (Array.isArray(npc?.标签) ? npc.标签.length : 0) + (Array.isArray(npc?.特点) ? npc.特点.length : 0);
+                    return actorFold('tags', '🏷 标签与特点', h('div', { className: 'sim-panel' },
+                      labels ? h('div', { className: 'sim-actor-subgroup' }, h('label', null, '标签'), labels) : null,
+                      features ? h('div', { className: 'sim-actor-subgroup' }, h('label', null, '特点'), features) : null), { count });
                   })(),
                   (function () {
                     // 疾病与伤病：和主角页一样放在穿着上方，一排小标签
@@ -14110,10 +14098,10 @@ function toggleFans(npc) {
                     );
                   })(),
                   phase === 'play' && kind === 'npc' && npc ? h(WearHistoryPanel, { state: dps, actor: npc, gameId, key: 'wear-history:' + (npc.actorId || nm) }) : null,
-                  h('div',{className:'sim-panel sim-npc-skills'},h('div',{className:'sim-panel-h'},'✨ '+(state.simulation?.profile?.skillLabel||'技能')),actorSkillView(npc,npc?.actorId||'')),
+                  actorFold('skills', '✨ ' + (state.simulation?.profile?.skillLabel || '技能'), h('div', { className: 'sim-panel sim-npc-skills' }, actorSkillView(npc, npc?.actorId || '')), { when: !!(npc?.技能?.length || (state.simulation?.skills || []).some(skill => skill?.actorId && skill.actorId === npc?.actorId)), count: Array.isArray(npc?.技能) ? npc.技能.length : null }),
                   // 关系数据放在最后：先看人（基本信息），再看外观（穿着/物品），
                   // 最后才是关系数值。同样只读，要改用最下面的「编辑 JSON」。
-                  h(
+                  actorFold('relations', '🕸 关系数据', h(
                     'div',
                     { className: 'sim-panel' },
                     h('div', { className: 'sim-panel-h' }, '📊 关系数据'),
@@ -14178,7 +14166,7 @@ function toggleFans(npc) {
                             ? '这个人的关系数据就写在角色卡自己的字段里（见上面「基本信息」）。'
                             : '关系列表里还没有这个人 —— 关系数据记在角色自己的字段里。'
                         )
-                  ),
+                  )),
                   // 最下面：只留 JSON 编辑入口。界面上的字段不直接改，避免误改。
                   h(
                     'div',
