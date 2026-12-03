@@ -79,3 +79,13 @@ test('客户端已有笔记默认预览，新建笔记默认编辑', () => {
   assert.match(source, /sim-note-category-badge/);
   assert.match(source, /categoryFilter === 'all' \|\| categoryFilter === 'uncategorized' \? '' : categoryFilter/);
 });
+
+test('手机笔记删除常显且输入与按钮适合触屏', () => {
+  const source = fs.readFileSync(new URL('../client.js', import.meta.url), 'utf8');
+  assert.match(source, /\.sim-note-del\{opacity:\.72;top:6px;right:6px;width:34px;height:34px/);
+  assert.match(source, /\.sim-note-order button\{min-width:44px;min-height:42px\}/);
+  assert.match(source, /\.sim-note-filters \.sim-select\{min-height:44px;font-size:16px\}/);
+  assert.match(source, /\.sim-note-body\{font-size:16px\}/);
+  assert.match(source, /'aria-label': '删除笔记'/);
+  assert.match(source, /'aria-label': '关闭笔记编辑器'/);
+});

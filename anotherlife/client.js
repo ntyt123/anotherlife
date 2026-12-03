@@ -2045,6 +2045,15 @@ function createCPPanel(React) {
       '.sim-when-row .v{font-size:var(--sim-fs-6)}',
       '.sim-when-row.sub .v{font-size:var(--sim-fs-4)}',
       '.sim-chip{padding:7px 11px;font-size:var(--sim-fs-3)}',
+      '.sim-note-card{padding-right:80px}',
+      '.sim-note-del{opacity:.72;top:6px;right:6px;width:34px;height:34px;line-height:34px;font-size:16px}',
+      '.sim-note-pin{top:6px;right:44px;width:34px;height:34px;font-size:22px;opacity:.8}',
+      '.sim-note-order button{min-width:44px;min-height:42px}',
+      '.sim-note-filters .sim-select{min-height:44px;font-size:16px}',
+      '.sim-note-title{min-height:40px;font-size:16px}',
+      '.sim-note-category{min-height:44px;font-size:16px}',
+      '.sim-note-body{font-size:16px}',
+      '.sim-note-edit{max-height:92dvh}',
       // 触屏详情占满安全区域；标题与关闭固定，长内容在内部滚动，不依赖拖拽。
       '.sim-tip-backdrop{z-index:10000;background:rgba(20,25,30,.18)}',
       '.sim-tip.compact{display:flex;flex-direction:column;box-sizing:border-box;min-width:0;max-width:none;max-height:none;overflow:hidden;animation:none;transform:none;transform-origin:initial;top:max(12px,env(safe-area-inset-top,0px))!important;bottom:max(12px,env(safe-area-inset-bottom,0px))!important;left:max(12px,env(safe-area-inset-left,0px))!important;right:max(12px,env(safe-area-inset-right,0px))!important}',
@@ -4349,7 +4358,7 @@ const WARN_FALLBACK = {
                           }, it.pinned ? '★' : '☆'),
                           h('button', {
                             className: 'sim-note-del',
-                            title: '删掉',
+                            title: '删掉', 'aria-label': '删除笔记',
                             onClick: (e) => {
                               e.stopPropagation();
                               del(it);
@@ -4379,7 +4388,7 @@ const WARN_FALLBACK = {
                             onChange: (e) => touch({ title: e.target.value }),
                           })
                         ),
-                        h('button', { className: 'sim-modal-x', title: '关闭', onClick: closeNote }, '✕')
+                        h('button', { className: 'sim-modal-x', title: '关闭', 'aria-label': '关闭笔记编辑器', onClick: closeNote }, '✕')
                       ),
                       h(
                         'div',
