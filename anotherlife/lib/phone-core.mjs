@@ -116,13 +116,13 @@ export function listPhoneThreads(state, platform) {
     if (!tid.startsWith(p + ':') || !Array.isArray(arr) || !arr.length) continue;
     const group = tid.startsWith(p + ':群:');
     const last = arr.at(-1);
-    out.push({ threadId: tid, 是否群: group, 姓名: p === 'sms' ? smsThreadName(state,tid) : tid.slice((p + (group ? ':群:' : ':')).length), 最后: String(last.内容 || (last.类型 === 'image' ? '[图片]' : '')), 时间: String(last.时间 || ''), 方向: String(last.方向 || ''), 条数: arr.length, 未读: arr.length > Number(phone.已读?.[tid] || 0) && last.方向 === 'in' });
+    out.push({ threadId: tid, 是否群: group, 姓名: p === 'sms' ? smsThreadName(state,tid) : tid.slice((p + (group ? ':群:' : ':')).length), 最后: String(last.内容 || (last.类型 === 'image' ? '[图片]' : '')), 时间: String(last.时间 || ''), 方向: String(last.方向 || ''), 条数: arr.length, 未读: arr.length > Number(phone.已读?.[tid] || 0) && last.方向 === 'in', 置顶: phone.置顶会话?.[tid] === true });
   }
   for (const g of listPhoneGroups(state, p)) {
     const tid=p+':群:'+g.群名;
-    if (phone.隐藏会话?.[tid]!==true&&!out.some((x) => x.是否群 && x.姓名 === g.群名)) out.push({ threadId: tid, 是否群: true, 姓名: g.群名, 最后: '', 时间: g.建群时间, 方向: '', 条数: 0, 未读: false });
+    if (phone.隐藏会话?.[tid]!==true&&!out.some((x) => x.是否群 && x.姓名 === g.群名)) out.push({ threadId: tid, 是否群: true, 姓名: g.群名, 最后: '', 时间: g.建群时间, 方向: '', 条数: 0, 未读: false, 置顶: phone.置顶会话?.[tid] === true });
   }
-  return out.sort((a, b) => String(b.时间).localeCompare(String(a.时间)));
+  return out.sort((a, b) => Number(b.置顶 === true) - Number(a.置顶 === true) || String(b.时间).localeCompare(String(a.时间)));
 }
 
 export function derivedInitialFriends(state, platform = 'wechat', opening = false) {

@@ -1104,6 +1104,20 @@ function createCPPanel(React) {
       '.sim-ph-rc .n{font-size:var(--sim-fs-5);color:var(--sim-t)}',
       '.sim-ph-rc .p{font-size:var(--sim-fs-6);color:var(--sim-t2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
       '.sim-ph-thread{flex:1 1 auto;min-height:0;display:flex;flex-direction:column}',
+      '.sim-ph-thread-tools{display:flex;gap:6px;padding:6px 8px;border-bottom:1px solid var(--sim-bd)}',
+      '.sim-ph-thread-tools select{flex:1;min-width:0;min-height:34px;border:1px solid var(--sim-bd);border-radius:7px;background:var(--sim-bg);color:var(--sim-t)}',
+      '.sim-ph-pin{border:0;background:transparent;color:var(--sim-t3);padding:2px 5px;cursor:pointer}.sim-ph-pin.on{color:#b4862d}',
+      '.sim-ph-search-tools{display:grid;grid-template-columns:1fr 1fr;gap:7px;padding:9px;border-bottom:1px solid var(--sim-bd)}',
+      '.sim-ph-search-tools input{grid-column:1/-1;min-width:0;min-height:38px;padding:7px 9px;border:1px solid var(--sim-bd);border-radius:8px;background:var(--sim-bg);color:var(--sim-t)}',
+      '.sim-ph-search-tools select{min-width:0;border:1px solid var(--sim-bd);border-radius:7px;background:var(--sim-bg);color:var(--sim-t)}',
+      '.sim-ph-search-results{flex:1;min-height:0;overflow-y:auto}',
+      '.sim-wx-quote{display:block;width:100%;margin:0 0 6px;padding:5px 7px;border:0;border-left:3px solid rgba(80,100,110,.35);background:rgba(0,0,0,.07);color:#4c565d;text-align:left;font:inherit;font-size:11px;cursor:pointer}',
+      '.sim-wx-quote b{display:block;margin-bottom:2px}.sim-wx-row.sim-wx-locate .sim-wx-bub{outline:2px solid #d7a84b;outline-offset:3px}',
+      '.sim-wx-replying{position:absolute;left:0;right:0;bottom:100%;display:flex;align-items:center;gap:6px;padding:7px 10px;background:#edf1f3;color:#52616b;border-top:1px solid #d6dde1;font-size:12px}',
+      '.sim-wx-replying span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.sim-wx-replying button{border:0;background:transparent;font-size:18px;cursor:pointer}',
+      '.sim-ph-repost{margin:7px 0;padding:8px 9px;border-left:3px solid var(--sim-bd);border-radius:5px;background:rgba(100,120,130,.06);font-size:var(--sim-fs-2);color:var(--sim-t2)}',
+      '.sim-ph-repost b{display:block;margin-bottom:3px;color:var(--sim-t)}',
+      '.sim-ph-repost-compose{display:flex;gap:6px;margin:7px 0;align-items:flex-end}.sim-ph-repost-compose textarea{flex:1;min-width:0;min-height:56px;resize:vertical;padding:7px;border:1px solid var(--sim-bd);border-radius:7px;background:var(--sim-bg);color:var(--sim-t);font:inherit}',
       '.sim-ph-thread .sim-ph-chat{flex:1 1 auto;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding:12px}',
       // 内容不满时贴底、超出时能正常往上滚。
       // 不能用 justify-content:flex-end —— 它溢出时会把多出来的部分挤到上方，
@@ -1703,7 +1717,7 @@ function createCPPanel(React) {
       '.sim-wx-bub::before{content:"";position:absolute;left:-5px;top:12px;border:5px solid transparent;border-right-color:#fff;border-left:0}',
       '.sim-wx-row.me .sim-wx-bub{background:#95ec69}',
       '.sim-wx-row.me .sim-wx-bub::before{left:auto;right:-5px;border-right:0;border-left:5px solid #95ec69}',
-      '.sim-wx-foot{display:flex;align-items:center;gap:9px;padding:9px 12px;background:#f7f7f7;border-top:1px solid #dcdcdc;font-size:var(--sim-fs-6)}',
+      '.sim-wx-foot{position:relative;display:flex;align-items:center;gap:9px;padding:9px 12px;background:#f7f7f7;border-top:1px solid #dcdcdc;font-size:var(--sim-fs-6)}',
       '.sim-wx-input{flex:1 1 auto;height:32px;background:#fff;border-radius:5px}',
       '.sim-wx-ic{color:#5a5a5a;line-height:1}',
       // ── 手机里的微信：把正文卡片的 .sim-wx 铺满整屏 ──
@@ -5790,7 +5804,7 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
         const phoneDragRef = React.useRef(null);
         // 手机内部当前在哪一屏：home（九宫格）/ contacts / thread
         const [phoneView, commitPhoneView] = React.useState('home');
-        function setPhoneView(next) { if (next !== 'thread') phoneNavRef.current = null; phoneFeedEpoch.current++; commitPhoneView(next); }
+        function setPhoneView(next) { if (next !== 'thread') { phoneNavRef.current = null; setPhoneReply(null); setPhoneLocateMessage(''); } phoneFeedEpoch.current++; commitPhoneView(next); }
         // 微博：按作者筛选（空 = 全部）。点某条的作者名进来就是看他的主页。
         // 微博热搜：打开时拉一次（宿主按游戏内日期缓存，同一天不会重复生成）
         const [phoneHot, setPhoneHot] = React.useState(null);
@@ -5868,10 +5882,29 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
         // 消息区：新消息进来时滚到底（用户自己往上翻过就不打扰）
         const phoneChatRef = React.useRef(null);
         const phoneStickRef = React.useRef(true);
+
         // 评论长按计时器：按住 550ms 弹删除确认
         const cmtPressRef = React.useRef(null);
         const [phoneGroupCache, setPhoneGroupCache] = React.useState({});
         const [phoneThreadCache, setPhoneThreadCache] = React.useState({});  // 短信的会话列表
+        const [phoneThreadFilter, setPhoneThreadFilter] = React.useState('all');
+        const [phoneGlobalQuery, setPhoneGlobalQuery] = React.useState('');
+        const [phoneGlobalDirection, setPhoneGlobalDirection] = React.useState('all');
+        const [phoneGlobalType, setPhoneGlobalType] = React.useState('all');
+        const [phoneGlobalItems, setPhoneGlobalItems] = React.useState([]);
+        const [phoneGlobalBusy, setPhoneGlobalBusy] = React.useState(false);
+        const [phoneGlobalLoaded, setPhoneGlobalLoaded] = React.useState(false);
+        const [phoneReply, setPhoneReply] = React.useState(null);
+        const [phoneFeedFavorites, setPhoneFeedFavorites] = React.useState(false);
+        const [phoneRepostFor, setPhoneRepostFor] = React.useState('');
+        const [phoneRepostText, setPhoneRepostText] = React.useState('');
+        const [phoneRepostBusy, setPhoneRepostBusy] = React.useState(false);
+        const [phoneLocateMessage, setPhoneLocateMessage] = React.useState('');
+        React.useEffect(() => {
+          if (!phoneLocateMessage) return;
+          const timer = window.setTimeout(() => document.querySelector('[data-message-id="' + phoneLocateMessage + '"]')?.scrollIntoView({ block: 'center' }), 0);
+          return () => window.clearTimeout(timer);
+        }, [phoneLocateMessage, phoneMsgs]);
         const [phonePerson, setPhonePerson] = React.useState(null);  // 正在看的联系人（详情页）
         // 进 thread / person 之前在哪一屏 —— 返回时优先回这里，而不是按平台猜
         const [phoneBackTo, setPhoneBackTo] = React.useState('');
@@ -5942,12 +5975,13 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
         const phoneCmtLongRef = React.useRef(false);
         const phoneFeedDataGame=React.useRef(String(gameId));
         const phoneFeedState = React.useRef({});
-        phoneFeedState.current = { gid: String(gameId), platform: phonePlatform, who: phoneFeedWho, view: phoneView };
+        phoneFeedState.current = { gid: String(gameId), platform: phonePlatform, who: phoneFeedWho, favorites: phoneFeedFavorites, view: phoneView };
         function resetPhoneFeedScope(){phoneFeedEpoch.current++;phoneFeedSeq.current++;setPhoneFeed([]);setPhoneFeedLoading(false);setPhoneFeedLoaded(false);setPhoneFeedError('');}
         function setPhonePlatform(value){const p=String(value||'朋友圈');if(phoneFeedState.current.platform!==p)resetPhoneFeedScope();phoneFeedState.current=Object.assign({},phoneFeedState.current,{platform:p});commitPhonePlatform(p);}
         function setPhoneFeedWho(value){const w=String(value||'').trim();if(phoneFeedState.current.who!==w)resetPhoneFeedScope();phoneFeedState.current=Object.assign({},phoneFeedState.current,{who:w});commitPhoneFeedWho(w);}
-        function feedTicket(plat,who){const n=phoneFeedState.current;return{gid:String(gameId),platform:plat===undefined?n.platform:plat,who:who===undefined?n.who:String(who||'').trim(),epoch:phoneFeedEpoch.current};}
-        function feedCurrent(t) { const n=phoneFeedState.current; return n.gid===t.gid && n.platform===t.platform && n.who===t.who && phoneFeedEpoch.current===t.epoch; }
+        function setPhoneFeedFavoritesFilter(value){const favorites=!!value;if(phoneFeedState.current.favorites!==favorites)resetPhoneFeedScope();phoneFeedState.current={...phoneFeedState.current,favorites};setPhoneFeedFavorites(favorites);}
+        function feedTicket(plat,who,favorites){const n=phoneFeedState.current;return{gid:String(gameId),platform:plat===undefined?n.platform:plat,who:who===undefined?n.who:String(who||'').trim(),favorites:favorites===undefined?n.favorites===true:favorites===true,epoch:phoneFeedEpoch.current};}
+        function feedCurrent(t) { const n=phoneFeedState.current; return n.gid===t.gid && n.platform===t.platform && n.who===t.who && n.favorites===t.favorites && phoneFeedEpoch.current===t.epoch; }
         function feedAction(ref,key) { if(ref.current.key!==key) ref.current={key,id:'a'+Date.now()+'-'+Math.random().toString(36).slice(2)}; return ref.current.id; }
         React.useEffect(function(){phoneFeedEpoch.current++;phoneFeedSeq.current++;setPhoneFeed([]);setPhoneFeedLoading(false);setPhoneFeedLoaded(false);setPhoneFeedError('');phoneGenRef.current={};setPhoneCompose(null);setPhoneCmtFor('');setPhoneCmtText('');setPhoneCmtTarget(null);setPhonePosting(false);setPhoneCommentBusy(false);setPhoneGenBusy(false);phonePostRef.current={};phoneCommentRef.current={};},[gameId]);
         // 正在全屏看哪一段剧情总结（-1 = 没开）
@@ -7562,6 +7596,7 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
             if (phoneView === 'thread') return (phoneAppScopeRef.current==='sms'?phoneLabel(phoneWho):phoneWho) || '短信';
             if (phoneView === 'person' && phonePerson) return String(phonePerson.姓名 || '联系人');
             if (phoneView === 'threads') return phoneApp2 === 'qq' ? 'QQ' : phoneApp2 === 'wechat' ? '微信' : '短信';
+            if (phoneView === 'search') return '消息搜索';
             if (phoneView === 'groups') return '群聊';
             if (phoneView === 'newgroup') return '拉个群';
             if (phoneView === 'apphome') return phoneApp2 === 'qq' ? 'QQ' : '微信';
@@ -7761,6 +7796,41 @@ async function wbSendComment() {
             });
           }
 
+          function phonePinThread(thread, pinned) {
+            const platform = String(thread.threadId || '').split(':')[0];
+            return run(call('phonePin', { threadId: thread.threadId, pinned }, gameId)).then(result => { if (result?.ok) return phoneLoadThreads(platform); });
+          }
+          function phoneRunGlobalSearch() {
+            const query = String(phoneGlobalQuery || '').trim(); if (!query || phoneGlobalBusy) return;
+            setPhoneGlobalBusy(true); setPhoneGlobalLoaded(false);
+            return run(call('phoneSearch', { query, direction: phoneGlobalDirection, type: phoneGlobalType }, gameId)).then(result => {
+              setPhoneGlobalItems(Array.isArray(result?.items) ? result.items : []); setPhoneGlobalLoaded(true);
+            }).finally(() => setPhoneGlobalBusy(false));
+          }
+          function phoneOpenSearchHit(hit) {
+            const platform = hit.platform, tid = hit.threadId, ticket = { gid: String(gameId), threadId: tid };
+            phoneAppScopeRef.current = platform; setPhoneApp2(platform === 'sms' ? '' : platform); phoneNavRef.current = ticket;
+            setPhoneBackTo('search'); setPhoneWho(hit.姓名); setPhoneThreadId(tid); setPhoneMsgs([]); setPhoneIn(''); setPhoneBusy(false); setPhoneCanUndo(false); setPhoneReply(null); setPhoneLocateMessage(hit.msgId); setPhoneView('thread');
+            run(call('phoneThread', { threadId: tid }, gameId)).then(result => { if (result?.ok && phoneStillHere(ticket)) { setPhoneMsgs(result.messages || []); setPhoneCanUndo(!!result.canUndo); } });
+            run(call('phoneMarkRead', { threadId: tid }, gameId));
+          }
+          function phoneReplyTo(message) {
+            setPhoneReply({ id: String(message.id), author: String(message.谁 || (message.方向 === 'out' ? state.protagonist?.姓名 || '我' : phoneWho)), text: String(message.内容 || message.描述 || '图片').slice(0, 120) });
+            setTimeout(() => document.querySelector('.sim-wx-foot textarea')?.focus(), 0);
+          }
+          function phoneDoFavorite(id) {
+            const ticket = feedTicket();
+            return run(call('feedFavorite', { 平台: ticket.platform, id }, ticket.gid)).then(result => { if (result?.ok && feedCurrent(ticket)) return phoneLoadFeed(ticket.platform, ticket.who, ticket.favorites); });
+          }
+          function phoneDoRepost(id) {
+            if (phoneRepostBusy) return;
+            const ticket = feedTicket(), text = String(phoneRepostText || '').trim(), actionId = feedAction(phonePostRef, 'repost:' + id + ':' + text);
+            setPhoneRepostBusy(true);
+            return run(call('feedRepost', { 平台: ticket.platform, id, 正文: text, actionId }, ticket.gid)).then(result => {
+              if (result?.ok && feedCurrent(ticket)) { setPhoneRepostFor(''); setPhoneRepostText(''); return phoneLoadFeed(ticket.platform, ticket.who, ticket.favorites); }
+            }).finally(() => setPhoneRepostBusy(false));
+          }
+
           function phoneLoadGroups() {
             const p = phoneAppScopeRef.current === 'qq' ? 'qq' : 'wechat';
             const ticket = phoneRequestTicket('groups', p);
@@ -7861,11 +7931,11 @@ async function wbSendComment() {
           }
 
           /** 读动态流。平台 + 可选「只看某人」 */
-          function phoneLoadFeed(plat, who) {
-            const t=feedTicket(plat,who);if(!feedCurrent(t))return Promise.resolve(null);
+          function phoneLoadFeed(plat, who, favorites) {
+            const t=feedTicket(plat,who,favorites);if(!feedCurrent(t))return Promise.resolve(null);
             const seq=++phoneFeedSeq.current;setPhoneFeedLoading(true);setPhoneFeedError('');
             const valid=()=>feedCurrent(t)&&seq===phoneFeedSeq.current;
-            return run(call('feedList',{平台:t.platform,谁的:t.who||''},t.gid)).then(function(r){
+            return run(call('feedList',{平台:t.platform,谁的:t.who||'',收藏:t.favorites},t.gid)).then(function(r){
               if(valid()){
                 if(r&&r.ok){phoneFeedDataGame.current=t.gid;setPhoneFeed((Array.isArray(r.items)?r.items:[]).filter(x=>!t.who||String(x?.作者||'').trim()===t.who));setPhoneFeedLoaded(true);}
                 else setPhoneFeedError('读取失败');
@@ -8040,12 +8110,12 @@ function phoneDoComment(id) {
             const ticket = phoneNavRef.current;
             if (!text || phoneBusy || !phoneThreadId || !phoneStillHere(ticket)) return Promise.resolve();
             const base = (phoneMsgs || []).slice();
-            const local = { id: 'local-' + Date.now(), 方向: 'out', 内容: text, 类型: 'text', 时间: '', 状态: 'sending' };
+            const local = { id: 'local-' + Date.now(), 方向: 'out', 内容: text, 类型: 'text', 时间: '', 状态: 'sending', ...(phoneReply ? { replyTo: phoneReply.id, replyAuthor: phoneReply.author, replyPreview: phoneReply.text } : {}) };
             setPhoneMsgs(base.concat(local)); setPhoneIn(''); setPhoneBusy(true);
-            return run(call('phoneSend', { threadId: ticket.threadId, text }, gameId)).then(function (r) {
+            return run(call('phoneSend', { threadId: ticket.threadId, text, replyTo: phoneReply?.id || '' }, gameId)).then(function (r) {
               if (!phoneStillHere(ticket)) return;
               if (!r || !r.ok) throw new Error('消息未发送');
-              setPhoneCanUndo(true);
+              setPhoneCanUndo(true); setPhoneReply(null);
               phoneReveal(r.messages || [], phoneLastOut(r.messages || []),ticket);
               phoneLoadThreads(String(ticket.threadId).split(':')[0]);
             }).catch(function () {
@@ -8152,6 +8222,17 @@ function phoneDoComment(id) {
               );
             }
 
+            if (phoneView === 'search') {
+              return h('div', { className: 'sim-ph-thread' },
+                h('div', { className: 'sim-ph-search-tools' },
+                  h('input', { value: phoneGlobalQuery, placeholder: '搜索消息、联系人或图片描述', 'aria-label': '搜索全部消息', onChange: event => setPhoneGlobalQuery(event.target.value), onKeyDown: event => { if (event.key === 'Enter') phoneRunGlobalSearch(); } }),
+                  h('select', { value: phoneGlobalDirection, 'aria-label': '按收发方向筛选', onChange: event => setPhoneGlobalDirection(event.target.value) }, h('option', { value: 'all' }, '全部方向'), h('option', { value: 'in' }, '收到的'), h('option', { value: 'out' }, '我发的')),
+                  h('select', { value: phoneGlobalType, 'aria-label': '按消息类型筛选', onChange: event => setPhoneGlobalType(event.target.value) }, h('option', { value: 'all' }, '全部类型'), h('option', { value: 'text' }, '文字'), h('option', { value: 'image' }, '图片')),
+                  h('button', { className: 'sim-btn primary', disabled: phoneGlobalBusy || !String(phoneGlobalQuery || '').trim(), onClick: phoneRunGlobalSearch }, phoneGlobalBusy ? '搜索中' : '搜索')),
+                h('div', { className: 'sim-ph-search-results' }, phoneGlobalItems.length ? phoneGlobalItems.map(hit => h('div', { className: 'sim-ph-row', key: hit.threadId + ':' + hit.msgId, onClick: () => phoneOpenSearchHit(hit) },
+                  h('div', { className: 'sim-ph-rc' }, h('div', { className: 'n' }, (hit.是否群 ? '群聊 · ' : '') + hit.姓名 + (hit.谁 ? ' · ' + hit.谁 : '')), h('div', { className: 'p' }, hit.内容), h('div', { className: 'sim-ph-post-tm' }, String(hit.时间 || ''))))) : h('div', { className: 'sim-ph-empty' }, phoneGlobalLoaded ? '没有找到符合条件的消息。' : '输入关键词，搜索这一局的全部消息。')));
+            }
+
             // apphome：微信 / QQ —— 底部三个页签，跟现实一致：
             //   聊天（会话列表，打开先看谁找过你）／通讯录（人 + 群）／发现（朋友圈）
             if (phoneView === 'apphome') {
@@ -8159,6 +8240,7 @@ function phoneDoComment(id) {
               const 平台 = isWx ? 'wechat' : 'qq';
               const tab = phoneTab || 'chat';
               const ts = phoneThreadList || [];
+              const visibleTs = ts.filter(item => phoneThreadFilter === 'all' || phoneThreadFilter === 'unread' && item.未读 || phoneThreadFilter === 'groups' && item.是否群);
               const cs = phoneContacts || [];
               const av = avatarsMap();   // 会话行 / 通讯录的头像
 
@@ -8174,6 +8256,7 @@ function phoneDoComment(id) {
                         String(t2.姓名 || ''), t2.未读 ? h('span', { className: 'sim-ph-dot' }) : null),
                       h('div', { style: { fontSize: 'var(--sim-fs-6)', color: 'var(--sim-t2)', flex: '0 0 auto', display: 'flex', alignItems: 'center', gap: '3px' } },
                         phoneClock(t2.时间),
+                        h('button', { type: 'button', className: 'sim-ph-pin' + (t2.置顶 ? ' on' : ''), title: t2.置顶 ? '取消置顶会话' : '置顶会话', 'aria-label': t2.置顶 ? '取消置顶会话' : '置顶会话', onClick: event => { event.stopPropagation(); phonePinThread(t2, !t2.置顶); } }, t2.置顶 ? '★' : '☆'),
                         h('span', { className: 'sim-ph-thread-del', title: t2.是否群 ? '解散这个群' : '删除这个会话', onClick: function (ev) {
                           ev.stopPropagation();
                           if(t2.是否群){phoneDeleteGroup(t2.姓名);return;}
@@ -8203,11 +8286,14 @@ function phoneDoComment(id) {
               };
 
               return h('div', { className: 'sim-ph-thread' },
+                tab === 'chat' ? h('div', { className: 'sim-ph-thread-tools' },
+                  h('select', { value: phoneThreadFilter, 'aria-label': '筛选会话', onChange: event => setPhoneThreadFilter(event.target.value) }, h('option', { value: 'all' }, '全部会话'), h('option', { value: 'unread' }, '只看未读'), h('option', { value: 'groups' }, '只看群聊')),
+                  h('button', { type: 'button', className: 'sim-btn', onClick: () => setPhoneView('search') }, '搜索消息')) : null,
                 h('div', { style: { flex: '1 1 auto', minHeight: 0, overflowY: 'auto' } },
                   tab === 'chat'
-                    ? (ts.length
-                      ? ts.map(会话行)
-                      : h('div', { className: 'sim-ph-empty' }, '还没有人找过你。'))
+                    ? (visibleTs.length
+                      ? visibleTs.map(会话行)
+                      : h('div', { className: 'sim-ph-empty' }, ts.length ? '没有符合条件的会话。' : '还没有人找过你。'))
                     : tab === 'book'
                       ? [
                           h('div', { className: 'sim-ph-row', key: '__groups', onClick: function () { setPhoneView('groups'); phoneLoadGroups(); } },
@@ -8252,6 +8338,7 @@ function phoneDoComment(id) {
             // threads：短信的会话列表 —— 打开短信第一眼该看到「谁找过你」
             if (phoneView === 'threads') {
               const ts = phoneThreadList || [];
+              const visibleTs = ts.filter(item => phoneThreadFilter === 'all' || phoneThreadFilter === 'unread' && item.未读 || phoneThreadFilter === 'groups' && item.是否群);
               if (!ts.length) {
                 return h('div', { className: 'sim-ph-thread' },
                   h('div', { className: 'sim-ph-empty' }, '还没有人给你发过短信。'),
@@ -8261,7 +8348,10 @@ function phoneDoComment(id) {
                 );
               }
               return h('div', { className: 'sim-ph-thread' },
-                h('div', { className: 'sim-ph-list', style: { flex: '1 1 auto', minHeight: 0, overflowY: 'auto' } }, ts.map(function (t2) {
+                h('div', { className: 'sim-ph-thread-tools' },
+                  h('select', { value: phoneThreadFilter, 'aria-label': '筛选会话', onChange: event => setPhoneThreadFilter(event.target.value) }, h('option', { value: 'all' }, '全部会话'), h('option', { value: 'unread' }, '只看未读')),
+                  h('button', { type: 'button', className: 'sim-btn', onClick: () => setPhoneView('search') }, '搜索消息')),
+                h('div', { className: 'sim-ph-list', style: { flex: '1 1 auto', minHeight: 0, overflowY: 'auto' } }, visibleTs.map(function (t2) {
                   return h('div', {
                     className: 'sim-ph-row',
                     key: t2.姓名,
@@ -8272,7 +8362,8 @@ function phoneDoComment(id) {
                       h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '8px' } },
                         h('div', { className: 'n', style: { flex: '1 1 auto', display: 'flex', alignItems: 'center', gap: '0' } },
                           String(t2.姓名),
-                          t2.未读 ? h('span', { className: 'sim-ph-dot' }) : null
+                          t2.未读 ? h('span', { className: 'sim-ph-dot' }) : null,
+                          h('button', { type: 'button', className: 'sim-ph-pin' + (t2.置顶 ? ' on' : ''), title: t2.置顶 ? '取消置顶会话' : '置顶会话', 'aria-label': t2.置顶 ? '取消置顶会话' : '置顶会话', onClick: event => { event.stopPropagation(); phonePinThread(t2, !t2.置顶); } }, t2.置顶 ? '★' : '☆')
                         ),
                         h('div', { style: { fontSize: 'var(--sim-fs-6)', color: 'var(--sim-t2)', flex: '0 0 auto' } }, phoneClock(t2.时间))
                       ),
@@ -8410,15 +8501,17 @@ function phoneDoComment(id) {
                 if (本 >= 0) 上一条 = 本;
                 return h('div', { key: 'g-' + m.id },
                   显时间 ? h('div', { className: 'sim-wx-ts' }, phoneClock(m.时间)) : null,
-                  h('div', { className: 'sim-wx-row' + (me ? ' me' : ''), key: m.id },
+                  h('div', { className: 'sim-wx-row' + (me ? ' me' : '') + (phoneLocateMessage === String(m.id) ? ' sim-wx-locate' : ''), key: m.id, 'data-message-id': String(m.id) },
                     uiFace(me ? '我' : (phoneAppScopeRef.current==='sms'?phoneLabel(m.谁 || phoneWho):(m.谁 || phoneWho)), 'sim-wx-av' + (me ? ' me' : ''), av, me),
                     h('div', { className: 'sim-wx-col' },
                       (!me && 是群 && m.谁) ? h('span', { className: 'sim-wx-who' }, String(m.谁)) : null,
                       h('div', { className: 'sim-wx-bub' + (m.类型 === 'image' ? ' is-image' : '') },
+                        m.replyTo ? h('button', { type: 'button', className: 'sim-wx-quote', onClick: () => { setPhoneLocateMessage(m.replyTo); setTimeout(() => document.querySelector('[data-message-id="' + m.replyTo + '"]')?.scrollIntoView({ block: 'center' }), 0); } }, h('b', null, String(m.replyAuthor || '原消息')), String(m.replyPreview || '原消息')) : null,
                         m.类型 === 'image'
                           ? h('div', { className: 'sim-wx-img', role: 'img', title: String(m.描述 || '一张图片'), 'aria-label': '图片：' + String(m.描述 || '一张图片') }, h('div', { className: 'sim-wx-imgbox', 'aria-hidden': true }, '图片'))
                           : String(m.内容 || ''),
                         m.状态 === 'sending' ? null : h('span', { className: 'ops' + (me ? ' left' : '') },
+                          h('button', { type: 'button', onClick: () => phoneReplyTo(m) }, '回复'),
                           m.方向 === 'in'
                           ? h('button', {
                               onClick: () => {
@@ -8477,6 +8570,7 @@ function phoneDoComment(id) {
                   phoneBusy ? h('div', { className: 'sim-ph-typing' }, h('span', { key: 'd1' }), h('span', { key: 'd2' }), h('span', { key: 'd3' })) : null
                 ),
                 h('div', { className: 'sim-wx-foot' },
+                  phoneReply ? h('div', { className: 'sim-wx-replying' }, h('span', null, '回复 ' + phoneReply.author + '：' + phoneReply.text), h('button', { type: 'button', 'aria-label': '取消引用回复', onClick: () => setPhoneReply(null) }, '×')) : null,
                   h('span', { className: 'sim-wx-ic' }, '🎙'),
                   h('textarea', {
                     value: phoneIn,
@@ -8544,6 +8638,7 @@ function phoneDoComment(id) {
                 // 顶部工具栏
                 h('div', { className: 'sim-ph-bar' },
                   h('span', { style: { flex: '1 1 auto', fontSize: 'var(--sim-fs-5)', fontWeight: 600 } }, phonePlatform),
+                  h('button', { className: 'sim-btn' + (phoneFeedFavorites ? ' primary' : ''), title: '只看收藏的动态', onClick: () => { const next = !phoneFeedFavorites; setPhoneFeedFavoritesFilter(next); phoneLoadFeed(phonePlatform, phoneFeedWho, next); } }, phoneFeedFavorites ? '全部' : '收藏'),
                   看别人 ? null : h('button', { className: 'sim-btn', title: '只看我自己发的', onClick: function () {
                     const next = phoneFeedWho === meN ? '' : meN;
                     setPhoneFeedWho(next);
@@ -8572,14 +8667,20 @@ function phoneDoComment(id) {
                                 );
                               })
                             ) : null,
+                            it.转发 ? h('div', { className: 'sim-ph-repost' }, h('b', null, '原动态 · ' + String(it.转发.作者 || '')), it.转发.正文 ? h('div', null, String(it.转发.正文)) : null, Array.isArray(it.转发.图片) && it.转发.图片.length ? h('span', null, it.转发.图片.length + ' 张图片') : null) : null,
                             h('div', { className: 'sim-ph-post-act' },
                               h('span', { className: 'a' + (liked ? ' on' : ''), onClick: function () { phoneDoLike(it.id); } },
                                 '♥ ' + (Array.isArray(it.赞) && it.赞.length ? it.赞.join('、') : '赞')),
                               h('span', { className: 'a', onClick: function () { setPhoneCmtFor(phoneCmtFor === it.id ? '' : it.id); setPhoneCmtText(''); setPhoneCmtTarget(null); } }, '评论'),
+                              h('span', { className: 'a' + (it.已收藏 ? ' on' : ''), onClick: () => phoneDoFavorite(it.id) }, it.已收藏 ? '已收藏' : '收藏'),
+                              h('span', { className: 'a', onClick: () => { setPhoneRepostFor(phoneRepostFor === it.id ? '' : it.id); setPhoneRepostText(''); } }, '转发'),
                               it.自己发的 ? h('span', { className: 'a', onClick: function () {
                                 run(call('feedRemove', { 平台: phonePlatform, id: it.id }, gameId)).then(function (r) { if (r && r.ok) phoneLoadFeed(phonePlatform); });
                               } }, '删') : null
                             ),
+                            phoneRepostFor === it.id ? h('div', { className: 'sim-ph-repost-compose' },
+                              h('textarea', { value: phoneRepostText, placeholder: '转发时顺便说点什么，可留空', onChange: event => setPhoneRepostText(event.target.value.slice(0, 300)) }),
+                              h('button', { className: 'sim-btn primary', disabled: phoneRepostBusy, onClick: () => phoneDoRepost(it.id) }, phoneRepostBusy ? '转发中' : '确认转发')) : null,
                             (it.评论 && it.评论.length) ? h('div', { className: 'sim-ph-cmts' }, it.评论.map(function (c, ci) {
                               // 自己发的评论可以长按删掉（别人的不行 —— 那是模型写的，删了没处复原）
                               const 我的评论 = String(c.谁 || '') === meN;

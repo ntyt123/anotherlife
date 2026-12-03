@@ -23,11 +23,30 @@ export function commentRecords(post) {
     return { ...c, id };
   });
 }
+export function feedFavoriteIds(state, platform) {
+  const list = state.手机?.收藏动态?.[platform];
+  return Array.isArray(list) ? list.map(String) : [];
+}
+export function toggleFeedFavorite(state, platform, post) {
+  assertFeedAccess(state, platform, post);
+  if (!state.手机) state.手机 = {};
+  const all = { ...(state.手机.收藏动态 || {}) }, list = feedFavoriteIds(state, platform), index = list.indexOf(String(post.id));
+  if (index >= 0) list.splice(index, 1); else list.push(String(post.id));
+  all[platform] = list; state.手机.收藏动态 = all;
+  return index < 0;
+}
+export function makeFeedRepost(state, platform, original, { id, text, now, round, actionId }) {
+  assertFeedAccess(state, platform, original);
+  const me = String(state.protagonist?.姓名 || '我');
+  return { id, actionId: String(actionId || ''), 作者: me, 时间: now, 轮次: round, 正文: String(text || '').trim().slice(0, 300), 图片: [], 赞: [], 评论: [], 自己发的: true,
+    转发: { id: String(original.id), 作者: String(original.作者 || ''), 时间: String(original.时间 || ''), 正文: String(original.正文 || ''), 图片: (Array.isArray(original.图片) ? original.图片 : []).map(image => ({ ...image })) } };
+}
+
 export function visibleFeed(state, platform, post) {
   assertFeedAccess(state, platform, post);
   const me = String(state.protagonist?.姓名 || '');
   const allowed = (name) => name === me || canReadFeed(state, platform, name);
-  return { ...post,
+  return { ...post, 已收藏: feedFavoriteIds(state, platform).includes(String(post.id)),
     赞: (Array.isArray(post.赞) ? post.赞 : []).filter((name) => allowed(String(name))),
     评论: commentRecords(post).filter((c) => allowed(String(c.谁 || '')) && (!c.回复谁 || allowed(String(c.回复谁)))),
   };
