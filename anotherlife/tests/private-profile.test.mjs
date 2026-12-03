@@ -69,12 +69,12 @@ test('身体痕迹兼容字符串和对象，并保留体内余韵', () => {
   assert.equal(profile.current, '肩头还泛着热，嗓音有些哑');
 });
 
-test('卡片短摘要最多三行，缺资料不造占位', () => {
+test('卡片仅保留一条私密摘要，不展示穿着气味和余韵', () => {
   const profile = buildPrivateProfile(actor(), {}, '2026年11月1日');
-  assert.equal(profile.cardLines.length, 3);
+  assert.equal(profile.cardLines.length, 1);
   assert.equal(profile.cardLines[0].label, '私密');
-  assert.equal(profile.cardLines[1].label, '内裤');
-  assert.equal(profile.cardLines[2].label, '余韵');
+  const text = JSON.stringify(profile.cardLines);
+  for (const excluded of ['内衣', '内裤', '袜子', '米白棉文胸', '浅粉棉内裤', '白棉短袜', '余韵', '贴肤的热气']) assert.ok(!text.includes(excluded), excluded);
   const empty = buildPrivateProfile({ 年龄: 30 }, {}, '2026年11月1日');
   assert.equal(empty.cardLines.length, 0);
 });

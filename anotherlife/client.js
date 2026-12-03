@@ -1389,7 +1389,8 @@ function createCPPanel(React) {
       '.sim-npc-d{font-size:var(--sim-fs-2);color:var(--sim-t2);line-height:1.55;margin-bottom:4px;word-break:break-word}',
       '.sim-npc-d.muted{opacity:.6}',
       '.sim-npc-private{margin:7px 0 5px;padding:7px 9px;border:1px solid rgba(151,71,92,.18);border-radius:9px;background:rgba(151,71,92,.055);font-size:var(--sim-fs-2);line-height:1.6}',
-      '.sim-npc-private-line{display:flex;gap:7px;margin:2px 0;word-break:break-word}',
+      '.sim-npc-private-line{display:flex;flex-wrap:nowrap;gap:7px;margin:2px 0;min-width:0}',
+      '.sim-npc-private-line>span:last-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
       '.sim-npc-private-label{flex:0 0 auto;color:#9a5065;font-weight:700}',
       '.sim-status-line{font-size:var(--sim-fs-2);color:var(--sim-t2);letter-spacing:.2px}',
       '.sim-bar .fill.des{background:linear-gradient(90deg,#ff85a8,#e0456c)}',
@@ -12230,15 +12231,8 @@ function buildPrivateProfileUncached(actor, rel = {}, date = '') {
     desire: ppDesire(actor, rel), current: ppText(actor?.身体状态), kinks: ppKinks(actor), sensitive: ppSensitive(actor),
     garments: ppGarments(actor), traces: ppTraces(actor), publicSide: ppText(actor?.表性格), privateSide: ppText(actor?.里性格)
   };
-  const lines = [];
   const preference = [...profile.kinks.slice(0, 2), ...profile.sensitive.slice(0, 1).map(x => x.part + (x.level == null ? '' : ' ' + x.level))];
-  if (preference.length) lines.push({ label: '私密', text: ppClip(preference.join(' · '), 80) });
-  if (profile.garments.length) {
-    const item = [...profile.garments].sort((a, b) => Math.max(0, ...b.stains.map(x => x.strength || 0)) - Math.max(0, ...a.stains.map(x => x.strength || 0)) || (b.strength || 0) - (a.strength || 0))[0];
-    lines.push({ label: item.slot, text: ppClip([item.item, item.condition, item.scent].filter(Boolean).join(' · '), 100) });
-  }
-  if (profile.traces.length) lines.push({ label: '余韵', text: ppClip(profile.traces[0].part + ' · ' + profile.traces[0].text, 90) });
-  profile.cardLines = lines.slice(0, 3);
+  profile.cardLines = preference.length ? [{ label: '私密', text: ppClip(preference.join(' · '), 48) }] : [];
   return profile;
 }
 
@@ -13720,7 +13714,7 @@ function toggleFans(npc) {
                     )
                   : h('div', { className: 'sim-npc-d muted' }, '（暂无描述）'),
                 c.st ? h('div', { className: 'sim-npc-d sim-status-line' }, c.st) : null,
-                c.privateLines.length ? h('div', { className: 'sim-npc-private' }, c.privateLines.map(line => h('div', { className: 'sim-npc-private-line', key: line.label }, h('span', { className: 'sim-npc-private-label' }, line.label), h('span', null, line.text)))) : null,
+                c.privateLines.length ? h('div', { className: 'sim-npc-private' }, c.privateLines.map(line => h('div', { className: 'sim-npc-private-line', key: line.label }, h('span', { className: 'sim-npc-private-label' }, line.label), h('span', { title: line.text }, line.text)))) : null,
             cycleBar(npc, true),
             pregBar(npc, true),
                 c.aff != null ? statBar('❤️', c.aff, 'aff') : null,

@@ -84,15 +84,8 @@ function buildPrivateProfileUncached(actor, rel = {}, date = '') {
     desire: ppDesire(actor, rel), current: ppText(actor?.身体状态), kinks: ppKinks(actor), sensitive: ppSensitive(actor),
     garments: ppGarments(actor), traces: ppTraces(actor), publicSide: ppText(actor?.表性格), privateSide: ppText(actor?.里性格)
   };
-  const lines = [];
   const preference = [...profile.kinks.slice(0, 2), ...profile.sensitive.slice(0, 1).map(x => x.part + (x.level == null ? '' : ' ' + x.level))];
-  if (preference.length) lines.push({ label: '私密', text: ppClip(preference.join(' · '), 80) });
-  if (profile.garments.length) {
-    const item = [...profile.garments].sort((a, b) => Math.max(0, ...b.stains.map(x => x.strength || 0)) - Math.max(0, ...a.stains.map(x => x.strength || 0)) || (b.strength || 0) - (a.strength || 0))[0];
-    lines.push({ label: item.slot, text: ppClip([item.item, item.condition, item.scent].filter(Boolean).join(' · '), 100) });
-  }
-  if (profile.traces.length) lines.push({ label: '余韵', text: ppClip(profile.traces[0].part + ' · ' + profile.traces[0].text, 90) });
-  profile.cardLines = lines.slice(0, 3);
+  profile.cardLines = preference.length ? [{ label: '私密', text: ppClip(preference.join(' · '), 48) }] : [];
   return profile;
 }
 

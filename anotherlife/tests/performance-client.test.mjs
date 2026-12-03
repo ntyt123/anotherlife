@@ -29,6 +29,15 @@ test('角色短摘要缓存复用且关系、角色对象或叙事日期变化�
   assert.notEqual(second.privateLines, later.privateLines);
 });
 
+test('真实角色卡片仅一条私密摘要且单行省略', async () => {
+  const { state, client } = await fixture(); state.npcs[0].性癖 = ['恋袜'];
+  client.render().functions.initLoaded(state); client.render().functions.openGenericTab('npcs');
+  const tree = client.render().tree, box = walk(tree).find(node => cls(node, 'sim-npc-private'));
+  assert.ok(box); assert.equal(walk(box).filter(node => cls(node, 'sim-npc-private-line')).length, 1);
+  assert.ok(words(box).includes('私密')); assert.ok(!words(box).includes('棉内衣')); assert.ok(!words(box).includes('热气'));
+  assert.ok(client.source.includes('.sim-npc-private-line>span:last-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'));
+});
+
 test('合并候选关闭时不显示数量，打开后才扫描严格候选', async () => {
   const { client } = await fixture(); client.render().functions.openGenericTab('npcs');
   let button = walk(client.render().tree).find(node => words(node) === '合并候选');
