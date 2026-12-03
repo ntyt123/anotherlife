@@ -1353,6 +1353,14 @@ function createCPPanel(React) {
       '.sim-gal-zoom .sim-modal-b img{max-width:100%;max-height:62vh;display:block;margin:0 auto;border-radius:8px}',
       // 笔记：列表卡片 + 全屏编辑器
       '.sim-note-list{display:flex;flex-direction:column;gap:8px;margin-top:12px}',
+      '.sim-note-layout{display:grid;grid-template-columns:210px minmax(0,1fr);gap:0 14px;align-items:start}',
+      '.sim-note-layout>.sim-hint,.sim-note-layout>.sim-card{grid-column:2;min-width:0}.sim-note-books{grid-column:1;grid-row:1/span 2;border:1px solid var(--sim-bd);border-radius:11px;background:var(--sim-bg);padding:8px;min-width:0}',
+      '.sim-note-books-h{display:flex;align-items:center;justify-content:space-between;padding:4px 5px 8px;color:var(--sim-t2)}.sim-note-books-h button{width:28px;height:28px;border:0;border-radius:7px;background:var(--sim-bg2);color:var(--sim-t);cursor:pointer}',
+      '.sim-note-book{display:flex;align-items:center;border-radius:8px;margin:2px 0}.sim-note-book.active{background:rgba(100,140,170,.12);color:var(--sim-ac)}',
+      '.sim-note-book-open{display:flex;align-items:center;justify-content:space-between;gap:5px;flex:1;min-width:0;min-height:38px;padding:6px 8px;border:0;background:transparent;color:inherit;text-align:left;cursor:pointer}.sim-note-book-open>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.sim-note-book-count{font-size:11px;opacity:.65}',
+      '.sim-note-book-actions{display:flex;flex:0 0 auto}.sim-note-book-actions button{border:0;background:transparent;color:var(--sim-t2);cursor:pointer;padding:5px}',
+      '.sim-note-book-editor{display:grid;grid-template-columns:1fr 1fr;gap:5px;margin-top:8px;padding-top:8px;border-top:1px solid var(--sim-bd)}.sim-note-book-editor input{grid-column:1/-1;min-width:0;padding:7px;border:1px solid var(--sim-bd);border-radius:7px;background:var(--sim-bg2);color:var(--sim-t)}.sim-note-book-editor button{min-height:30px;border:1px solid var(--sim-bd);border-radius:7px;background:var(--sim-bg2);color:var(--sim-t)}',
+      '.sim-note-book-select{flex:0 0 auto;box-sizing:border-box;width:100%;margin-bottom:8px;padding:7px 10px;border:1px solid var(--sim-bd);border-radius:8px;background:var(--sim-bg);color:var(--sim-t);font:inherit;font-size:var(--sim-fs-2)}',
       '.sim-note-card{position:relative;border:1px solid var(--sim-bd);border-radius:10px;padding:10px 60px 10px 12px;background:var(--sim-bg);cursor:pointer;transition:border-color .12s}',
       '.sim-note-card:hover{border-color:var(--sim-ac)}',
       '.sim-note-del{position:absolute;top:8px;right:8px;width:20px;height:20px;padding:0;border:none;border-radius:50%;background:rgba(0,0,0,.42);color:#fff;font-size:11px;line-height:20px;text-align:center;cursor:pointer;opacity:0;transition:opacity .12s}',
@@ -2060,6 +2068,7 @@ function createCPPanel(React) {
       '.sim-when-row.sub .v{font-size:var(--sim-fs-4)}',
       '.sim-chip{padding:7px 11px;font-size:var(--sim-fs-3)}',
       '.sim-note-card{padding-right:80px}',
+      '.sim-note-layout{display:flex;flex-direction:column;gap:8px}.sim-note-books{width:100%;max-height:190px;overflow-y:auto}.sim-note-book-select{min-height:44px;font-size:16px}',
       '.sim-note-del{opacity:.72;top:6px;right:6px;width:34px;height:34px;line-height:34px;font-size:16px}',
       '.sim-note-pin{top:6px;right:44px;width:34px;height:34px;font-size:22px;opacity:.8}',
       '.sim-note-order button{min-width:44px;min-height:42px}',
@@ -4176,6 +4185,9 @@ const WARN_FALLBACK = {
          */
         function NotesView(props) {
           const [items, setItems] = React.useState([]);
+          const [books, setBooks] = React.useState([{ id: 'default', name: '默认', count: 0 }]);
+          const [activeBookId, setActiveBookId] = React.useState('default');
+          const [bookEditor, setBookEditor] = React.useState(null);
           const [max, setMax] = React.useState(300);
           const [loaded, setLoaded] = React.useState(false);
           const [busy, setBusy] = React.useState(false);
@@ -4199,6 +4211,8 @@ const WARN_FALLBACK = {
             return Promise.resolve(props.list())
               .then((r) => {
                 setItems((r && r.items) || []);
+                const nextBooks = Array.isArray(r?.books) && r.books.length ? r.books : [{ id: 'default', name: '默认', count: 0 }];
+                setBooks(nextBooks); if (!nextBooks.some(book => book.id === activeBookId)) setActiveBookId('default');
                 setMax((r && r.max) || 300);
                 setLoaded(true);
                 setBusy(false);
@@ -4224,11 +4238,11 @@ const WARN_FALLBACK = {
             }
             if (!o) return Promise.resolve(null);
             const previous = persistedRef.current;
-            if (previous && previous.id === o.id && previous.title === o.title && previous.body === o.body && previous.category === o.category) return Promise.resolve(null);
+            if (previous && previous.id === o.id && previous.title === o.title && previous.body === o.body && previous.category === o.category && previous.bookId === o.bookId) return Promise.resolve(null);
             const t = String(o.title || '').trim();
             const bd = String(o.body || '').trim();
             if (!t && !bd) return Promise.resolve(null);
-            return Promise.resolve(props.save({ id: o.id, title: o.title, body: o.body, category: o.category || '' }))
+            return Promise.resolve(props.save({ id: o.id, title: o.title, body: o.body, category: o.category || '', bookId: o.bookId || 'default' }))
               .then((r) => {
                 persistedRef.current = {...o, id: String((r && r.id) || o.id)};
                 // 新建的拿到 id，之后就是更新同一篇
@@ -4255,7 +4269,7 @@ const WARN_FALLBACK = {
             setPreview(!!it);
             setErr('');
             if (!it) {
-              setOpen({ id: '', title: '', body: '', category: categoryFilter === 'all' || categoryFilter === 'uncategorized' ? '' : categoryFilter, pinned: false });
+              setOpen({ id: '', bookId: activeBookId || 'default', title: '', body: '', category: categoryFilter === 'all' || categoryFilter === 'uncategorized' ? '' : categoryFilter, pinned: false });
               return;
             }
             setBusy(true);
@@ -4263,12 +4277,13 @@ const WARN_FALLBACK = {
               .then((r) => {
                 setOpen({
                   id: String((r && r.id) || it.id),
+                  bookId: String(r?.bookId || it.bookId || 'default'),
                   title: String((r && r.title) || it.title || ''),
                   body: String((r && r.body) || ''),
                   category: String((r && r.category) || ''),
                   pinned: r?.pinned === true,
                 });
-                persistedRef.current = {id: String((r && r.id) || it.id), title: String((r && r.title) || it.title || ''), body: String((r && r.body) || ''), category: String((r && r.category) || '')};
+                persistedRef.current = {id: String((r && r.id) || it.id), bookId: String(r?.bookId || it.bookId || 'default'), title: String((r && r.title) || it.title || ''), body: String((r && r.body) || ''), category: String((r && r.category) || '')};
                 setBusy(false);
               })
               .catch((e) => {
@@ -4318,18 +4333,42 @@ const WARN_FALLBACK = {
             return Promise.resolve(props.pin(it.id, it.pinned !== true)).then(() => load()).catch(e => { setErr(em(e)); setBusy(false); }).finally(() => { moveBusy.current = false; });
           };
 
+          const saveBook = () => {
+            const name = String(bookEditor?.name || '').trim(); if (!name || busy) return;
+            setBusy(true); setErr('');
+            return Promise.resolve(props.saveBook({ id: bookEditor.id || '', name })).then(() => { setBookEditor(null); return load(); }).catch(error => { setErr(em(error)); setBusy(false); });
+          };
+          const removeBook = book => {
+            props.ask('删除空笔记本「' + book.name + '」？').then(ok => {
+              if (!ok) return;
+              setBusy(true); Promise.resolve(props.removeBook(book.id)).then(() => { if (activeBookId === book.id) setActiveBookId('default'); return load(); }).catch(error => { setErr(em(error)); setBusy(false); });
+            });
+          };
+
           const fmtTime = (t) => {
             if (!t) return '';
             const d = new Date(t);
             const p = (n) => (n < 10 ? '0' + n : String(n));
             return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
           };
-          const noteCategories = [...new Set(items.map(it => String(it.category || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh-CN'));
-          const visibleItems = items.filter(it => categoryFilter === 'all' || (categoryFilter === 'uncategorized' ? !String(it.category || '').trim() : String(it.category || '').trim() === categoryFilter));
+          const bookItems = items.filter(it => String(it.bookId || 'default') === activeBookId);
+          const noteCategories = [...new Set(bookItems.map(it => String(it.category || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh-CN'));
+          const visibleItems = bookItems.filter(it => categoryFilter === 'all' || (categoryFilter === 'uncategorized' ? !String(it.category || '').trim() : String(it.category || '').trim() === categoryFilter));
+          const activeBook = books.find(book => book.id === activeBookId) || books[0] || { id: 'default', name: '默认' };
 
           return h(
             'div',
-            null,
+            { className: 'sim-note-layout' },
+            h('aside', { className: 'sim-note-books', 'aria-label': '笔记本列表' },
+              h('div', { className: 'sim-note-books-h' }, h('b', null, '笔记本'), h('button', { type: 'button', title: '新建笔记本', 'aria-label': '新建笔记本', onClick: () => setBookEditor({ id: '', name: '' }) }, '+')),
+              books.map(book => h('div', { className: 'sim-note-book' + (book.id === activeBookId ? ' active' : ''), key: book.id },
+                h('button', { type: 'button', className: 'sim-note-book-open', onClick: () => { setActiveBookId(book.id); setCategoryFilter('all'); } }, h('span', null, '📔 ' + book.name), h('span', { className: 'sim-note-book-count' }, book.count ?? items.filter(item => String(item.bookId || 'default') === book.id).length)),
+                book.id !== 'default' ? h('span', { className: 'sim-note-book-actions' },
+                  h('button', { type: 'button', title: '重命名笔记本', onClick: () => setBookEditor({ id: book.id, name: book.name }) }, '✎'),
+                  h('button', { type: 'button', title: '删除空笔记本', onClick: () => removeBook(book) }, '×')) : null)),
+              bookEditor ? h('div', { className: 'sim-note-book-editor' },
+                h('input', { value: bookEditor.name, maxLength: 40, placeholder: '笔记本名称', autoFocus: true, onChange: event => setBookEditor({ ...bookEditor, name: event.target.value }), onKeyDown: event => { if (event.key === 'Enter') saveBook(); } }),
+                h('button', { type: 'button', onClick: saveBook }, '保存'), h('button', { type: 'button', onClick: () => setBookEditor(null) }, '取消')) : null),
             h(
               'div',
               { className: 'sim-hint', style: { marginBottom: 10 } },
@@ -4342,7 +4381,7 @@ const WARN_FALLBACK = {
                 'div',
                 { className: 'sim-acts', style: { justifyContent: 'space-between' } },
                 h(Btn, { primary: true, disabled: busy, onClick: () => openNote(null) }, '+ 新建笔记'),
-                h('span', { className: 'sim-hint' }, visibleItems.length + ' / ' + items.length + ' · 上限 ' + max)
+                h('span', { className: 'sim-hint' }, activeBook.name + ' · ' + visibleItems.length + ' / ' + bookItems.length + ' 篇 · 上限 ' + max)
               ),
               h('div', { className: 'sim-note-filters' },
                 h('select', { className: 'sim-select', 'aria-label': '按分类筛选笔记', value: categoryFilter, onChange: event => setCategoryFilter(event.target.value) },
@@ -4363,8 +4402,8 @@ const WARN_FALLBACK = {
                           String(it.category || '').trim() ? h('span', { className: 'sim-note-category-badge' }, String(it.category).trim()) : null,
                           h('div', { className: 'sim-note-m' }, it.len + ' 字 · ' + fmtTime(it.updatedAt)),
                            h('div', { className: 'sim-note-order', onClick: (e) => e.stopPropagation() },
-                             h('button', {className: 'sim-btn mini', title: '上移', 'aria-label': '上移笔记', disabled: busy || categoryFilter !== 'all' || index === 0 || items[index - 1]?.pinned !== it.pinned, onClick: (e) => { e.stopPropagation(); return moveNote(it, 'up'); }}, '↑'),
-                             h('button', {className: 'sim-btn mini', title: '下移', 'aria-label': '下移笔记', disabled: busy || categoryFilter !== 'all' || index === visibleItems.length - 1 || items[index + 1]?.pinned !== it.pinned, onClick: (e) => { e.stopPropagation(); return moveNote(it, 'down'); }}, '↓')
+                             h('button', {className: 'sim-btn mini', title: '上移', 'aria-label': '上移笔记', disabled: busy || categoryFilter !== 'all' || index === 0 || visibleItems[index - 1]?.pinned !== it.pinned, onClick: (e) => { e.stopPropagation(); return moveNote(it, 'up'); }}, '↑'),
+                             h('button', {className: 'sim-btn mini', title: '下移', 'aria-label': '下移笔记', disabled: busy || categoryFilter !== 'all' || index === visibleItems.length - 1 || visibleItems[index + 1]?.pinned !== it.pinned, onClick: (e) => { e.stopPropagation(); return moveNote(it, 'down'); }}, '↓')
                            ),
                           h('button', {
                             className: 'sim-note-pin' + (it.pinned ? ' on' : ''), title: it.pinned ? '取消置顶' : '置顶笔记', 'aria-label': it.pinned ? '取消置顶笔记' : '置顶笔记', disabled: busy,
@@ -4381,7 +4420,7 @@ const WARN_FALLBACK = {
                         )
                       )
                     )
-                  : h('div', { className: 'sim-hint', style: { marginTop: 12 } }, loaded ? (items.length ? '这个分类没有笔记。' : '还没有笔记。') : '正在读取…'),
+                  : h('div', { className: 'sim-hint', style: { marginTop: 12 } }, loaded ? (bookItems.length ? '这个分类没有笔记。' : '这个笔记本还没有笔记。') : '正在读取…'),
             ),
             open
                 ? h(
@@ -4407,6 +4446,7 @@ const WARN_FALLBACK = {
                       h(
                         'div',
                         { className: 'sim-modal-b sim-note-b' },
+                        h('select', { className: 'sim-note-book-select', value: open.bookId || 'default', disabled: preview, 'aria-label': '所属笔记本', onChange: event => touch({ bookId: event.target.value }) }, books.map(book => h('option', { value: book.id, key: book.id }, '笔记本：' + book.name))),
                         h('input', { className: 'sim-note-category', value: open.category || '', readOnly: preview, maxLength: 40, placeholder: '分类（可留空）', 'aria-label': '笔记分类', onChange: event => touch({ category: event.target.value }) }),
                         preview
                           ? h('div', { className: 'sim-note-prev' }, open.body ? mdNodes(open.body) : h('div', { className: 'sim-hint' }, '（空）'))
@@ -16241,6 +16281,8 @@ sysMeta ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, sysMeta) 
             list: () => call('notesList', {}, gameId),
             get: (id) => call('notesGet', { id }, gameId),
             save: (it) => call('notesSave', it, gameId),
+            saveBook: it => call('notesBookSave', it, gameId),
+            removeBook: id => call('notesBookRemove', { id }, gameId),
             move: (id, direction) => call('notesMove', { id, direction }, gameId),
             pin: (id, pinned) => call('notesPin', { id, pinned }, gameId),
             remove: (id) => call('notesRemove', { id }, gameId),

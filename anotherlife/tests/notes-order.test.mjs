@@ -66,6 +66,29 @@ test('笔记置顶与分类持久化，移动不跨置顶边界', async () => {
   } finally { e.cleanup(); }
 });
 
+test('旧笔记自动归入默认笔记本，笔记本可管理且非空不可删除', async () => {
+  const e = await createHarness();
+  try {
+    e.files.set('memory/simulator-notes-test.json', JSON.stringify({items: [{id: 'old', title: '旧', body: '旧正文', category: '线索', pinned: true, order: 0, updatedAt: 1}]}));
+    let list = await e.call('notesList', {gameId: 'test'});
+    assert.equal(list.books[0].id, 'default'); assert.equal(list.books[0].name, '默认'); assert.equal(list.books[0].count, 1);
+    assert.equal(list.items[0].bookId, 'default'); assert.equal(list.items[0].category, '线索'); assert.equal(list.items[0].pinned, true);
+    const migrated = JSON.parse(e.files.get('memory/simulator-notes-test.json'));
+    assert.equal(migrated.schema, 2); assert.equal(migrated.items[0].body, '旧正文'); assert.equal(migrated.items[0].bookId, 'default');
+    await e.call('notesBookSave', {gameId: 'test', name: '工作'});
+    list = await e.call('notesList', {gameId: 'test'}); const work = list.books.find(x => x.name === '工作');
+    const made = await e.call('notesSave', {gameId: 'test', title: '工作笔记', body: '内容', bookId: work.id});
+    list = await e.call('notesList', {gameId: 'test'});
+    assert.equal(list.items.find(x => x.id === made.id).bookId, work.id);
+    await assert.rejects(e.call('notesBookRemove', {gameId: 'test', id: work.id}), /请先移走/);
+    await e.call('notesSave', {gameId: 'test', id: made.id, title: '工作笔记', body: '内容', bookId: 'default'});
+    await e.call('notesBookRemove', {gameId: 'test', id: work.id});
+    assert.ok(!(await e.call('notesList', {gameId: 'test'})).books.some(x => x.id === work.id));
+    await assert.rejects(e.call('notesBookSave', {gameId: 'test', id: 'default', name: '改名'}), /不能改名/);
+    await assert.rejects(e.call('notesBookRemove', {gameId: 'test', id: 'default'}), /不能删除/);
+  } finally { e.cleanup(); }
+});
+
 test('客户端已有笔记默认预览，新建笔记默认编辑', () => {
   const source = fs.readFileSync(new URL('../client.js', import.meta.url), 'utf8');
   assert.match(source, /setPreview\(!!it\)/);
@@ -77,6 +100,9 @@ test('客户端已有笔记默认预览，新建笔记默认编辑', () => {
   assert.match(source, /notesPin/);
   assert.match(source, /按分类筛选笔记/);
   assert.match(source, /sim-note-category-badge/);
+  assert.match(source, /sim-note-books/);
+  assert.match(source, /所属笔记本/);
+  assert.match(source, /notesBookSave/);
   assert.match(source, /categoryFilter === 'all' \|\| categoryFilter === 'uncategorized' \? '' : categoryFilter/);
 });
 

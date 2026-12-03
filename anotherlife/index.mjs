@@ -12270,27 +12270,47 @@ reg('rebuildSummaries', async ({ gameId }) => {
       const k = String(gameId || '').replace(/[^a-zA-Z0-9_-]/g, '_') || 'default';
       return NOTES_PREFIX + k + '.json';
   }
-  async function readNotes(gameId) {
-      const j = await readJson(notesFile(gameId));
-      const items = j && Array.isArray(j.items) ? j.items : [];
-      return items.filter((x) => x && x.id).sort((x, y) => {
-        const pin = Number(y.pinned === true) - Number(x.pinned === true);
-        if (pin) return pin;
-        const xo = Number.isFinite(x.order) ? x.order : Infinity;
-        const yo = Number.isFinite(y.order) ? y.order : Infinity;
-        return xo === yo ? (Number(y.updatedAt) || 0) - (Number(x.updatedAt) || 0) : xo - yo;
+  const NOTES_DEFAULT_BOOK = 'default';
+  function normalizeNoteDocument(raw) {
+      const j = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}, books = [{ id: NOTES_DEFAULT_BOOK, name: '默认', order: 0 }], ids = new Set([NOTES_DEFAULT_BOOK]), names = new Set(['默认']);
+      for (const [index, value] of (Array.isArray(j.books) ? j.books : []).entries()) {
+          const id = String(value?.id || '').trim().slice(0, 80), name = String(value?.name || '').trim().slice(0, 40);
+          if (!id || id === NOTES_DEFAULT_BOOK || !name || ids.has(id) || names.has(name)) continue;
+          ids.add(id); names.add(name); books.push({ id, name, order: Number.isFinite(value?.order) ? value.order : index + 1 });
+      }
+      let migrated = j.schema !== 2;
+      const items = (Array.isArray(j.items) ? j.items : []).filter(x => x && x.id).map(item => {
+          const bookId = ids.has(String(item.bookId || '')) ? String(item.bookId) : NOTES_DEFAULT_BOOK;
+          if (item.bookId !== bookId) migrated = true;
+          return { ...item, bookId };
+      });
+      return { schema: 2, books, items, migrated };
+  }
+  function sortNoteItems(items) {
+      return items.slice().sort((x, y) => {
+          const pin = Number(y.pinned === true) - Number(x.pinned === true);
+          if (pin) return pin;
+          const xo = Number.isFinite(x.order) ? x.order : Infinity, yo = Number.isFinite(y.order) ? y.order : Infinity;
+          return xo === yo ? (Number(y.updatedAt) || 0) - (Number(x.updatedAt) || 0) : xo - yo;
       });
   }
-  async function writeNotes(gameId, items) {
-      await writeJson(notesFile(gameId), { items, at: Date.now() });
+  async function readNoteData(gameId) { return normalizeNoteDocument(await readJson(notesFile(gameId))); }
+  async function readNotes(gameId) { return sortNoteItems((await readNoteData(gameId)).items); }
+  async function writeNotes(gameId, items, books) {
+      const bookList = books || (await readNoteData(gameId)).books;
+      await writeJson(notesFile(gameId), { schema: 2, books: bookList, items, at: Date.now() });
   }
   reg('notesList', async ({ gameId }) => {
-      const items = await readNotes(gameId);
+      const data = await readNoteData(gameId);
+      if (data.migrated) await writeJson(notesFile(gameId), { schema: 2, books: data.books, items: data.items, at: Date.now() });
+      const items = sortNoteItems(data.items);
       // 手动顺序优先；旧笔记默认按最近修改排列。
       const sorted = items;
       return {
+        books: data.books.map(book => ({ ...book, count: data.items.filter(item => item.bookId === book.id).length })),
         items: sorted.map((x) => ({
           id: String(x.id),
+          bookId: String(x.bookId || NOTES_DEFAULT_BOOK),
           title: String(x.title || ''),
           excerpt: String(x.body || '').replace(/\s+/g, ' ').slice(0, 90),
           len: String(x.body || '').length,
@@ -12301,13 +12321,34 @@ reg('rebuildSummaries', async ({ gameId }) => {
         max: NOTES_MAX_ITEMS,
       };
   });
+  reg('notesBookSave', async ({ gameId, id, name }) => {
+      const data = await readNoteData(gameId), key = String(id || ''), title = String(name || '').trim().slice(0, 40);
+      if (!title) throw new Error('笔记本名称是空的');
+      if (key === NOTES_DEFAULT_BOOK) throw new Error('默认笔记本不能改名');
+      if (data.books.some(book => book.id !== key && book.name.toLocaleLowerCase() === title.toLocaleLowerCase())) throw new Error('已经有同名笔记本');
+      if (key) {
+          const book = data.books.find(item => item.id === key); if (!book) throw new Error('没有这个笔记本');
+          book.name = title;
+      } else data.books.push({ id: 'b' + randomUUID(), name: title, order: data.books.length });
+      await writeNotes(gameId, data.items, data.books);
+      return { ok: true, books: data.books };
+  });
+  reg('notesBookRemove', async ({ gameId, id }) => {
+      const data = await readNoteData(gameId), key = String(id || '');
+      if (key === NOTES_DEFAULT_BOOK) throw new Error('默认笔记本不能删除');
+      if (!data.books.some(book => book.id === key)) throw new Error('没有这个笔记本');
+      if (data.items.some(item => item.bookId === key)) throw new Error('请先移走或删除这个笔记本里的笔记');
+      await writeNotes(gameId, data.items, data.books.filter(book => book.id !== key));
+      return { ok: true };
+  });
   reg('notesMove', async ({ gameId, id, direction }) => {
       if (direction !== 'up' && direction !== 'down') throw new Error('笔记移动方向无效');
       const items = await readNotes(gameId);
       const index = items.findIndex((x) => String(x.id) === String(id));
       if (index < 0) throw new Error('这篇笔记已经不在了');
-      const target = index + (direction === 'up' ? -1 : 1);
-      if (target < 0 || target >= items.length) return { ok: true, moved: false };
+      const siblings = items.filter(item => item.bookId === items[index].bookId), siblingIndex = siblings.findIndex(item => String(item.id) === String(id)), other = siblings[siblingIndex + (direction === 'up' ? -1 : 1)];
+      if (!other) return { ok: true, moved: false };
+      const target = items.findIndex(item => String(item.id) === String(other.id));
       if ((items[target].pinned === true) !== (items[index].pinned === true)) return { ok: true, moved: false };
       [items[index], items[target]] = [items[target], items[index]];
       await writeNotes(gameId, items.map((item, order) => ({...item, order})));
@@ -12317,7 +12358,7 @@ reg('rebuildSummaries', async ({ gameId }) => {
       const items = await readNotes(gameId);
       const it = items.find((x) => String(x.id) === String(id));
       if (!it) throw new Error('这篇笔记已经不在了');
-      return { id: String(it.id), title: String(it.title || ''), body: String(it.body || ''), category: String(it.category || '').slice(0, 40), pinned: it.pinned === true };
+      return { id: String(it.id), bookId: String(it.bookId || NOTES_DEFAULT_BOOK), title: String(it.title || ''), body: String(it.body || ''), category: String(it.category || '').slice(0, 40), pinned: it.pinned === true };
   });
   reg('notesPin', async ({ gameId, id, pinned }) => {
       const items = await readNotes(gameId);
@@ -12328,11 +12369,12 @@ reg('rebuildSummaries', async ({ gameId }) => {
       return { ok: true, id: String(it.id), pinned: it.pinned };
   });
   /** 保存：id 为空就是新建，返回新 id */
-  reg('notesSave', async ({ gameId, id, title, body, category, pinned }) => {
+  reg('notesSave', async ({ gameId, id, title, body, category, pinned, bookId }) => {
       const t = String(title == null ? '' : title).slice(0, 200);
       const bd = String(body == null ? '' : body).slice(0, NOTES_MAX_ONE);
       const cat = String(category == null ? '' : category).trim().slice(0, 40);
-      const items = await readNotes(gameId);
+      const data = await readNoteData(gameId), items = sortNoteItems(data.items);
+      const targetBook = String(bookId || NOTES_DEFAULT_BOOK); if (bookId !== undefined && !data.books.some(book => book.id === targetBook)) throw new Error('没有这个笔记本');
       const now = Date.now();
       const key = String(id || '');
       if (key) {
@@ -12341,6 +12383,7 @@ reg('rebuildSummaries', async ({ gameId }) => {
         it.title = t;
         it.body = bd;
         if (category !== undefined) it.category = cat;
+        if (bookId !== undefined) it.bookId = targetBook;
         if (pinned !== undefined) it.pinned = pinned === true;
         it.updatedAt = now;
         await writeNotes(gameId, items);
@@ -12350,7 +12393,7 @@ reg('rebuildSummaries', async ({ gameId }) => {
         throw new Error('笔记太多了（最多 ' + NOTES_MAX_ITEMS + ' 篇）');
       }
       const nid = 'n' + now.toString(36) + Math.random().toString(36).slice(2, 6);
-      items.push({ id: nid, title: t, body: bd, category: cat, pinned: pinned === true, at: now, updatedAt: now });
+      items.push({ id: nid, bookId: targetBook, title: t, body: bd, category: cat, pinned: pinned === true, at: now, updatedAt: now });
       await writeNotes(gameId, items.map((item, order) => ({...item, order})));
       return { ok: true, id: nid, updatedAt: now };
   });
