@@ -27,5 +27,5 @@ export function loadClient(callHost = async () => null) {
   vm.runInContext(source, context);
   const ctx = { tavernUi: ui, tavern: { apiVersion: 2 }, get: () => null, on() {}, effect() {} };
   plugin.apply(ctx);
-  return { api: ctx.__audit, registered, source, renderCP(props) { cursor=0; return ctx.__audit.CPPanel(props); }, renderGeneric(props) { cursor=0; return ctx.__audit.GenericPanel(props); }, renderPending(props) { cursor=0; return ctx.__audit.GenericPending(props); }, render(gameId = 'test') { cursor = 0; const tree = ctx.__audit.App({ gameId, close() {} }); return { tree, functions: context.__appAudit }; } };
+  return { api: ctx.__audit, registered, source, setViewport(width, height) { window.innerWidth = width; window.innerHeight = height; }, renderCP(props) { cursor=0; return ctx.__audit.CPPanel(props); }, renderGeneric(props) { cursor=0; return ctx.__audit.GenericPanel(props); }, renderPending(props) { cursor=0; return ctx.__audit.GenericPending(props); }, render(gameId = 'test') { cursor = 0; const tree = ctx.__audit.App({ gameId, close() {} }); return { tree, functions: context.__appAudit }; } };
 }

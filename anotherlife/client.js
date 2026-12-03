@@ -1163,6 +1163,8 @@ function createCPPanel(React) {
       // ── 胶囊悬浮详情：标题条 + 字段行（长文本单独换行，气味有个引文条）
       '.sim-tip{position:fixed;left:0;top:calc(100% + 8px);z-index:9999;min-width:318px;max-width:min(510px,calc(100vw - 40px));max-height:calc(100vh - 24px);overflow:hidden auto;background:var(--sim-bg2);border:1px solid var(--sim-bd);border-radius:12px;box-shadow:0 16px 36px rgba(0,0,0,.26),0 2px 6px rgba(0,0,0,.12);font-size:var(--sim-fs-2);color:var(--sim-t);white-space:normal;text-align:left;line-height:1.65;cursor:default;animation:sim-tip-in .12s ease-out}',
       '@keyframes sim-tip-in{from{opacity:0;transform:translateY(-3px)}to{opacity:1;transform:none}}',
+      '.sim-tip-backdrop{position:fixed;inset:0;z-index:9998;background:transparent}',
+      '.sim-tip-close{flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border:0;border-radius:8px;background:transparent;color:var(--sim-t2);font-size:20px;cursor:pointer}',
       '.sim-tip-h{display:flex;align-items:center;gap:8px;padding:9px 12px;background:var(--sim-bg);border-bottom:1px solid var(--sim-bd)}',
       '.sim-tip-name{flex:1 1 auto;font-weight:700;font-size:var(--sim-fs-2);letter-spacing:.2px;word-break:break-word}',
       '.sim-tip-rar{flex:0 0 auto;font-size:var(--sim-fs-1);font-weight:800;letter-spacing:.8px;padding:2px 8px;border-radius:99px;border:1px solid var(--sim-bd);color:var(--sim-t2)}',
@@ -2019,11 +2021,14 @@ function createCPPanel(React) {
       '.sim-when-row .v{font-size:var(--sim-fs-6)}',
       '.sim-when-row.sub .v{font-size:var(--sim-fs-4)}',
       '.sim-chip{padding:7px 11px;font-size:var(--sim-fs-3)}',
-      // 物品/衣着的悬浮详情在手机上偏大，整体缩到 0.9。
-      // 必须同时 animation:none —— 入场动画的 to{transform:none} 会把 scale 覆盖掉。
-      // 缩放原点定在左上：浮窗的 left 是 JS 算的，从左上缩不会偏移；
-      // 向上翻（用 bottom 定位）时会有约 10% 的偏移，肉眼看不出来。
-      '.sim-tip{max-width:min(510px,92vw);animation:none;transform:scale(.9);transform-origin:top left}',
+      // 触屏详情占满安全区域；标题与关闭固定，长内容在内部滚动，不依赖拖拽。
+      '.sim-tip-backdrop{z-index:10000;background:rgba(20,25,30,.18)}',
+      '.sim-tip.compact{display:flex;flex-direction:column;box-sizing:border-box;min-width:0;max-width:none;max-height:none;overflow:hidden;animation:none;transform:none;transform-origin:initial;top:max(12px,env(safe-area-inset-top,0px))!important;bottom:max(12px,env(safe-area-inset-bottom,0px))!important;left:max(12px,env(safe-area-inset-left,0px))!important;right:max(12px,env(safe-area-inset-right,0px))!important}',
+      '.sim-tip.compact .sim-tip-h{flex:0 0 auto;padding:8px 10px}',
+      '.sim-tip.compact .sim-tip-rows{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;touch-action:pan-y;padding:10px 12px}',
+      '.sim-tip.compact .sim-tip-row{align-items:flex-start;line-height:1.75}',
+      '.sim-tip.compact .sim-tip-v{overflow-wrap:anywhere}',
+      '.sim-tip.compact .sim-tip-close{width:44px;height:44px;margin:-8px -6px -8px 0;font-size:25px}',
       '}',
     ].join('\n');
 
@@ -5649,6 +5654,13 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
           const [skillFloat, setSkillFloat] = React.useState(null);
           const [openTip, setOpenTip] = React.useState(''); // 当前展开的胶囊详情（悬浮/点击）
           const [tipRect, setTipRect] = React.useState(null); // 悬浮时胶囊在视口里的位置（浮窗用来定位）
+          const [tipPinned, setTipPinned] = React.useState(false);
+          React.useEffect(() => {
+            if (!openTip || typeof document === 'undefined') return undefined;
+            const onKey = event => { if (event.key === 'Escape') { setOpenTip(''); setTipPinned(false); } };
+            document.addEventListener('keydown', onKey);
+            return () => document.removeEventListener('keydown', onKey);
+          }, [openTip]);
           const [optsOpen, setOptsOpen] = React.useState(false); // 输入框上方的行动选项面板
           const [models, setModels] = React.useState(loadModelCache()); // 各槽位拉到的模型列表（有缓存就先用缓存）
           const assetDetailsGameRef = React.useRef(gameId);
@@ -9429,18 +9441,18 @@ phoneApp('🔥', '微博', () => { setPhoneView('weibo'); phoneLoadHot(false); }
            * 浮窗位置：相对视口固定定位（fixed），并做边界收拢 ——
            * 右边放不下就往左挪，下面放不下就翻到胶囊上方。
            */
+          function compactTip() {
+            return (window.innerWidth || 0) <= 820 || !!(window.matchMedia && window.matchMedia('(pointer:coarse)').matches);
+          }
+          function closeTip() { setOpenTip(''); setTipPinned(false); }
           function tipStyle(rect = tipRect) {
+            const vw = window.innerWidth || 0, vh = window.innerHeight || 0;
+            if (compactTip()) return { position: 'fixed', left: '12px', right: '12px', top: '12px', bottom: '12px', zIndex: 10001, width: 'auto', maxWidth: 'none', maxHeight: 'none', transform: 'none' };
             if (!rect) return null;
-            const vw = window.innerWidth || 0;
-            const vh = window.innerHeight || 0;
             const W = Math.min(510, Math.max(318, (vw || 560) - 40));
             let left = rect.left;
             if (vw && left + W > vw - 12) left = Math.max(12, vw - 12 - W);
             const st = { position: 'fixed', left: Math.round(left) + 'px', zIndex: 9999, maxWidth: W + 'px' };
-            // **上方优先**：上方够放就放上方（胶囊一般在中下部，上方更不容易挡住下面的内容），
-            // 上方放不下就看下方能不能放，两边都放不下时选宽裕的一边。
-            // 注意：CSS 里给 .sim-tip 留了默认的 top，所以**另一个方向必须显式设成 auto** ——
-            // 否则 top 与 bottom 同时存在，fixed 元素的高度会算成负数（浮窗直接看不见）。
             const TIP_MAX = 420;
             const roomBelow = vh ? vh - rect.bottom - 12 : 9999;
             const roomAbove = rect.top - 12;
@@ -9467,21 +9479,24 @@ phoneApp('🔥', '微博', () => { setPhoneView('weibo'); phoneLoadHot(false); }
             const r = rarityOf(o.rarity);
             // 浮窗用 position:fixed 定位（记下胶囊在视口里的位置），这样不会被
             // 滚动容器/弹窗这些带 overflow 的祖先裁掉。
-            const openAt = (e) => {
+            const openAt = (e, pinned = false) => {
               const el = e && e.currentTarget;
               const rect = el && el.getBoundingClientRect ? el.getBoundingClientRect() : null;
               setTipRect(rect ? { left: rect.left, top: rect.top, bottom: rect.bottom } : null);
+              setTipPinned(pinned);
               setOpenTip(o.id);
             };
             return h(
               'span',
               {
                 className: 'sim-chip' + (r ? ' r-' + r : ''),
-                onMouseEnter: openAt,
-                onMouseLeave: () => setOpenTip((v) => (v === o.id ? '' : v)),
-                onClick: (e) => {
-                  if (open) setOpenTip('');
-                  else openAt(e);
+                role: 'button', tabIndex: 0,
+                onMouseEnter: event => { if (!compactTip() && !tipPinned) openAt(event, false); },
+                onMouseLeave: () => { if (!tipPinned) setOpenTip(v => v === o.id ? '' : v); },
+                onClick: event => { if (open && tipPinned) closeTip(); else openAt(event, true); },
+                onKeyDown: event => {
+                  if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); if (open && tipPinned) closeTip(); else openAt(event, true); }
+                  if (event.key === 'Escape') closeTip();
                 },
               },
               h('span', { className: 'sim-chip-t' }, o.title),
@@ -9501,17 +9516,17 @@ phoneApp('🔥', '微博', () => { setPhoneView('weibo'); phoneLoadHot(false); }
                 '✕'
               ) : null,
               open && o.tip && o.tip.length
-                ? portalTip(
-                    h(
-                      'span',
-                      { className: 'sim-tip', style: tipStyle() },
+                ? portalTip(h(React.Fragment, null,
+                    tipPinned ? h('span', { className: 'sim-tip-backdrop', onClick: event => { event.stopPropagation(); closeTip(); } }) : null,
+                    h('span', { className: 'sim-tip' + (compactTip() ? ' compact' : ''), style: tipStyle(), role: 'dialog', 'aria-label': String(o.title || '详情'), onClick: event => event.stopPropagation() },
                     h(
                       'span',
                       { className: 'sim-tip-h' },
                       h('span', { className: 'sim-tip-name' }, String(o.title || '（未命名）')),
                       o.rarity
                         ? h('span', { className: 'sim-tip-rar r-' + (rarityOf(o.rarity) || 'N') }, rarityOf(o.rarity) || o.rarity)
-                        : null
+                        : null,
+                      h('button', { type: 'button', className: 'sim-tip-close', title: '关闭详情', 'aria-label': '关闭详情', onClick: event => { event.stopPropagation(); closeTip(); } }, '×')
                     ),
                     h(
                       'span',
@@ -9537,7 +9552,7 @@ phoneApp('🔥', '微博', () => { setPhoneView('weibo'); phoneLoadHot(false); }
                       })
                     )
                   )
-                  )
+                  ))
                 : null
             );
           }
