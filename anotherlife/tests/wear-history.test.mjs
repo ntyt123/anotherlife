@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildWearHistory, createWearHistoryPanel } from '../lib/wear-history.mjs';
+import { buildWearHistory, createWearHistoryPanel, createWearHistoryStore } from '../lib/wear-history.mjs';
 import { createViewFolds } from '../lib/view-folds.js';
 import { createHarness } from './harness.mjs';
 import { loadClient } from './client-harness.mjs';
@@ -49,6 +49,16 @@ test('没有可靠对比变化时返回空，不拿当前穿着补历史', () =>
   const result = buildWearHistory(state, state.npcs[1]);
   assert.deepEqual(result.events, []);
   assert.equal(result.truncated, false);
+});
+
+test('共享历史按游戏角色修订缓存，修订变化才重算', () => {
+  let calls = 0; const store = createWearHistoryStore({ buildHistory: () => ({ events: [], durationMs: ++calls }) });
+  const state = { gameId: 'g', _revision: 2 }, person = actor('a', '甲');
+  assert.equal(store.get(state, person).durationMs, 1);
+  assert.equal(store.get(state, person).durationMs, 1);
+  assert.equal(store.get({ ...state, _revision: 3 }, person).durationMs, 2);
+  assert.equal(store.get(state, actor('b', '乙')).durationMs, 3);
+  assert.equal(calls, 3);
 });
 
 test('真实角色详情挂载穿着历史并传入当前角色与存档', async () => {

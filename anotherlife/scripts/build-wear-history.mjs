@@ -6,7 +6,7 @@ const target = path.join(root, 'client.js');
 const normalize = text => text.replace(/\r\n/g, '\n');
 const begin = '// WEAR_HISTORY_BEGIN', end = '// WEAR_HISTORY_END';
 const moduleText = normalize(fs.readFileSync(path.join(root, 'lib/wear-history.mjs'), 'utf8')).replace(/^export /gm, '');
-const block = begin + '\n' + moduleText + '\nconst WearHistoryPanel = createWearHistoryPanel(React, { foldProps: viewFoldProps });\n      ';
+const block = begin + '\n' + moduleText + '\nconst wearHistoryStore = createWearHistoryStore();\nconst WearHistoryPanel = createWearHistoryPanel(React, { foldProps: viewFoldProps, historyStore: wearHistoryStore });\n      ';
 let source = fs.readFileSync(target, 'utf8');
 let a = source.indexOf(begin), b = source.indexOf(end, a);
 if (a < 0) {

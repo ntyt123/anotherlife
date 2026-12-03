@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { privateAdult, buildPrivateProfile, createPrivateProfilePanel } from '../lib/private-profile.mjs';
+import { privateAdult, buildPrivateProfile, createPrivateProfilePanel, privateProfileStats } from '../lib/private-profile.mjs';
 
 const actor = () => ({
   姓名: '成年对象', 年龄: 24, 生日: '2002-05-20', 表性格: '在外克制寡言', 里性格: '私下黏人，容易嘴硬',
@@ -34,6 +34,15 @@ test('复用现有欲望性癖敏感点和表里面格，不创建新字段', ()
   assert.equal(profile.publicSide, '在外克制寡言');
   assert.equal(profile.privateSide, '私下黏人，容易嘴硬');
   assert.equal(JSON.stringify(source), before);
+});
+
+test('私密档案按关系日期与修订缓存并输出性能统计', () => {
+  const source = actor(), rel = {};
+  const first = buildPrivateProfile(source, rel, '2026年11月1日', 'cache-test', 4);
+  assert.equal(buildPrivateProfile(source, rel, '2026年11月1日', 'cache-test', 4), first);
+  assert.notEqual(buildPrivateProfile(source, rel, '2026年11月1日', 'cache-test', 5), first);
+  const stat = privateProfileStats('cache-test');
+  assert.equal(stat.stage, '私密档案'); assert.equal(stat.count, 3); assert.equal(stat.hits, 1);
 });
 
 test('欲望可从关系旧字段读取，0不会丢失', () => {
@@ -92,6 +101,15 @@ test('私密资料独立成层，敏感部位按强度降序且保留原样式',
   const css = walk(tree).find(node => node.type === 'style')?.kids.join('') || '';
   assert.ok(css.includes('.sim-private-desire-wrap'));
   assert.ok(css.includes('.sim-private-sensitive{display:grid'));
+});
+
+test('可联动痕迹显示跳转按钮，其他痕迹保持普通文本', () => {
+  const React = { createElement: (type, props, ...kids) => ({ type, props: props || {}, kids }) };
+  const Panel = createPrivateProfilePanel(React); let target = '';
+  const tree = Panel({ actor: actor(), date: '2026年11月1日', traceTarget: part => part === '肩头' ? '内裤' : '', onTrace: slot => { target = slot; } });
+  const walk = (node, out = []) => { if (Array.isArray(node)) node.forEach(x => walk(x, out)); else if (node && typeof node === 'object') { out.push(node); walk(node.kids || [], out); } return out; };
+  const links = walk(tree).filter(node => String(node.props?.className || '').includes('sim-private-trace-link'));
+  assert.equal(links.length, 1); links[0].props.onClick(); assert.equal(target, '内裤');
 });
 
 test('只有当前穿着资料时不产生空私密面板', () => {

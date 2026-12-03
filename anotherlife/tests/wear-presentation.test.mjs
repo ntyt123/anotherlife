@@ -65,6 +65,16 @@ test('页签选择按游戏与角色记忆，不串到另一角色', () => {
   assert.ok(words(tree).includes('袜子 · 白棉袜'));
 });
 
+test('外部痕迹联动覆盖当前页签选择', () => {
+  const { React, begin } = reactHarness(), { IntimatePanel, selectIntimate } = createWearPresentation(React), person = actor();
+  begin(); let tree = IntimatePanel({ actor: person, adult: true, profile: bodyProfile, gameId: 'g' });
+  walk(tree).find(node => node.props?.role === 'tab' && words(node) === '袜子').props.onClick();
+  assert.equal(selectIntimate('g', person, '内裤'), true);
+  begin(); tree = IntimatePanel({ actor: person, adult: true, profile: bodyProfile, gameId: 'g' });
+  assert.ok(words(tree).includes('内裤 · 浅粉内裤'));
+  assert.equal(selectIntimate('g', person, '鞋子'), false);
+});
+
 test('与上次相比延迟计算并缓存，今昔字段使用当前真实值', () => {
   const { React, begin } = reactHarness(); let calls = 0;
   const buildHistory = () => { calls++; return { events: [{ slot: '内裤', kind: '变化', before: { 物品: '浅粉内裤', 状态: '起褶', 气味: '旧气味全文', 气味强度: 45, 穿着时长: '半日', 沾染: { 汗: { 强度: 30, 描述: '旧汗描述' } } }, after: { 物品: '不应采用的历史后值' } }] }; };

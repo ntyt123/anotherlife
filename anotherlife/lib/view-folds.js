@@ -1,8 +1,9 @@
 // 仅保存当前界面会话的展开选择；不写存档、不调用后台。
 export function createViewFolds() {
   const choices = new Map();
-  return function foldProps(gameId, name, defaultOpen = true) {
-    const key = JSON.stringify([String(gameId ?? ''), String(name)]);
+  const keyOf = (gameId, name) => JSON.stringify([String(gameId ?? ''), String(name)]);
+  function foldProps(gameId, name, defaultOpen = true) {
+    const key = keyOf(gameId, name);
     return {
       open: choices.has(key) ? choices.get(key) : defaultOpen === true,
       onToggle(event) {
@@ -13,5 +14,8 @@ export function createViewFolds() {
         choices.set(key, node.open);
       },
     };
-  };
+  }
+  foldProps.set = (gameId, name, open) => { choices.set(keyOf(gameId, name), open === true); };
+  foldProps.setMany = (gameId, names, open) => { for (const name of names) choices.set(keyOf(gameId, name), open === true); };
+  return foldProps;
 }

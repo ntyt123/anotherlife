@@ -76,7 +76,7 @@ function ppTraces(actor) {
   if (fluid.text) traces.push({ part: '体内', ...fluid });
   return traces;
 }
-export function buildPrivateProfile(actor, rel = {}, date = '') {
+function buildPrivateProfileUncached(actor, rel = {}, date = '') {
   const empty = { adult: privateAdult(actor, date), desire: null, current: '', kinks: [], sensitive: [], garments: [], traces: [], publicSide: '', privateSide: '', cardLines: [] };
   if (!privateAdult(actor, date)) return empty;
   const profile = {
@@ -96,7 +96,26 @@ export function buildPrivateProfile(actor, rel = {}, date = '') {
   return profile;
 }
 
-export const PRIVATE_PROFILE_CSS_PREFIX = `.sim-private-panel .sim-private-subhead{display:flex;align-items:center;gap:7px;margin:12px 0 7px;padding-bottom:5px;border-bottom:1px solid rgba(151,71,92,.13);font-size:12px;font-weight:750;color:#874154}.sim-private-panel .sim-private-subhead::before{content:'◆';font-size:8px;opacity:.65}.sim-private-panel .sim-private-desire-wrap{padding:10px 11px;border-radius:10px;background:rgba(151,71,92,.055)}.sim-private-panel .sim-private-current-label{font-size:11px;color:#874154;font-weight:700;margin-bottom:3px}.sim-private-panel .sim-private-contrast>div{min-width:0}.sim-private-panel .sim-private-extra{padding:9px 10px;border-radius:9px;background:rgba(151,71,92,.045)}@media(max-width:640px){.sim-private-panel .sim-private-desire{grid-template-columns:58px 1fr 34px}}`;
+const ppCache = new WeakMap(), ppMetrics = new Map(), ppEmptyRelation = {};
+export function buildPrivateProfile(actor, rel = ppEmptyRelation, date = '', gameId = '', revision = 0) {
+  if (!ppObject(actor)) return buildPrivateProfileUncached(actor, rel, date);
+  const relation = ppObject(rel) ? rel : ppEmptyRelation, key = ppText(date) + '|' + (Number(revision) || 0), metricKey = String(gameId || '');
+  let byRelation = ppCache.get(actor); if (!byRelation) { byRelation = new WeakMap(); ppCache.set(actor, byRelation); }
+  let bucket = byRelation.get(relation); if (!bucket) { bucket = new Map(); byRelation.set(relation, bucket); }
+  const metric = ppMetrics.get(metricKey) || { calls: 0, hits: 0, lastMs: 0, at: 0 }; metric.calls++;
+  if (bucket.has(key)) {
+    metric.hits++; metric.at = Date.now(); ppMetrics.set(metricKey, metric); return bucket.get(key);
+  }
+  const started = globalThis.performance?.now?.() ?? Date.now(), profile = buildPrivateProfileUncached(actor, relation, date);
+  metric.lastMs = (globalThis.performance?.now?.() ?? Date.now()) - started; metric.at = Date.now(); ppMetrics.set(metricKey, metric); bucket.set(key, profile);
+  return profile;
+}
+export function privateProfileStats(gameId) {
+  const metric = ppMetrics.get(String(gameId || ''));
+  return metric ? { stage: '私密档案', ms: metric.lastMs, outcome: 'ok', at: metric.at, count: metric.calls, hits: metric.hits } : null;
+}
+
+export const PRIVATE_PROFILE_CSS_PREFIX = `.sim-private-panel .sim-private-subhead{display:flex;align-items:center;gap:7px;margin:12px 0 7px;padding-bottom:5px;border-bottom:1px solid rgba(151,71,92,.13);font-size:12px;font-weight:750;color:#874154}.sim-private-panel .sim-private-subhead::before{content:'◆';font-size:8px;opacity:.65}.sim-private-panel .sim-private-desire-wrap{padding:10px 11px;border-radius:10px;background:rgba(151,71,92,.055)}.sim-private-panel .sim-private-current-label{font-size:11px;color:#874154;font-weight:700;margin-bottom:3px}.sim-private-panel .sim-private-contrast>div{min-width:0}.sim-private-panel .sim-private-extra{padding:9px 10px;border-radius:9px;background:rgba(151,71,92,.045)}.sim-private-panel .sim-private-trace-link{width:100%;border:0;text-align:left;font:inherit;cursor:pointer}.sim-private-panel .sim-private-trace-link:hover{background:rgba(151,71,92,.11)}@media(max-width:640px){.sim-private-panel .sim-private-desire{grid-template-columns:58px 1fr 34px}}`;
 
 export const PRIVATE_PROFILE_CSS_LEGACY = `.sim-private-panel{border:1px solid rgba(151,71,92,.24);border-radius:14px;background:linear-gradient(145deg,rgba(151,71,92,.075),rgba(255,255,255,.04));padding:14px;margin-top:12px}.sim-private-heading{display:flex;align-items:center;gap:8px;font-weight:800;color:#874154;margin-bottom:11px}.sim-private-heading .sim-ibtn{margin-left:auto}.sim-private-desire{display:grid;grid-template-columns:72px 1fr 38px;align-items:center;gap:8px;font-size:13px}.sim-private-track{height:8px;border-radius:99px;background:rgba(151,71,92,.12);overflow:hidden}.sim-private-fill{height:100%;border-radius:99px;background:linear-gradient(90deg,#db8a9e,#a63f67)}.sim-private-current{margin:9px 0 0;padding:8px 10px;border-left:3px solid #b76b80;background:rgba(151,71,92,.07);line-height:1.7}.sim-private-section{margin-top:13px}.sim-private-section-title{font-size:12px;font-weight:700;color:#874154;margin-bottom:7px}.sim-private-tags{display:flex;flex-wrap:wrap;gap:6px}.sim-private-tag{padding:3px 9px;border:1px solid rgba(151,71,92,.25);border-radius:999px;background:rgba(255,255,255,.34);font-size:12px}.sim-private-sensitive{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.sim-private-sensitive-item{padding:8px 10px;border-radius:9px;background:rgba(151,71,92,.06)}.sim-private-sensitive-head{display:flex;justify-content:space-between;gap:8px;font-size:13px;font-weight:700}.sim-private-sensitive-note{font-size:12px;opacity:.7;margin-top:4px;line-height:1.55}.sim-private-garments{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.sim-private-garment{padding:10px 11px;border:1px solid rgba(151,71,92,.15);border-radius:10px;background:rgba(255,255,255,.32);line-height:1.7}.sim-private-garment-title{font-weight:700;color:#713e50;margin-bottom:4px}.sim-private-row{display:flex;gap:7px;font-size:12px;margin:3px 0}.sim-private-row b{min-width:44px;color:#874154;font-weight:600}.sim-private-traces{display:flex;flex-direction:column;gap:5px}.sim-private-trace{display:flex;gap:8px;padding:7px 9px;border-radius:8px;background:rgba(151,71,92,.055);line-height:1.65}.sim-private-trace b{min-width:52px;color:#874154}.sim-private-contrast{display:grid;grid-template-columns:1fr 1fr;gap:8px}.sim-private-contrast>div{padding:9px 11px;border-radius:9px;background:rgba(151,71,92,.055);line-height:1.7}.sim-private-contrast b{display:block;color:#874154;margin-bottom:3px}@media(max-width:640px){.sim-private-sensitive,.sim-private-garments,.sim-private-contrast{grid-template-columns:1fr}}`;
 
@@ -105,8 +124,8 @@ export const PRIVATE_PROFILE_CSS = PRIVATE_PROFILE_CSS_PREFIX + PRIVATE_PROFILE_
 export function createPrivateProfilePanel(React) {
   const h = React.createElement;
   const section = (title, children, key) => children == null || (Array.isArray(children) && !children.length) ? null : h('section', { className: 'sim-private-section', key }, h('div', { className: 'sim-private-section-title' }, title), children);
-  return function PrivateProfilePanel({ actor, rel, date, action, extra, hasExtra = true, hideHeading = false }) {
-    const profile = buildPrivateProfile(actor, rel, date);
+  return function PrivateProfilePanel({ actor, rel, date, action, extra, hasExtra = true, hideHeading = false, gameId = '', revision = 0, traceTarget, onTrace }) {
+    const profile = buildPrivateProfile(actor, rel, date, gameId, revision);
     if (!profile.adult) return null;
     const hasContent = profile.desire != null || profile.current || profile.kinks.length || profile.sensitive.length || profile.traces.length || profile.publicSide || profile.privateSide || (extra && hasExtra) || action;
     if (!hasContent) return null;
@@ -120,7 +139,10 @@ export function createPrivateProfilePanel(React) {
         h('div', { className: 'sim-private-sensitive-head' }, h('span', null, item.part), item.level == null ? null : h('b', null, item.level)),
         item.level == null ? null : h('div', { className: 'sim-private-track', style: { marginTop: 6 } }, h('div', { className: 'sim-private-fill', style: { width: item.level + '%' } })),
         h('div', { className: 'sim-private-sensitive-note' }, item.reaction || item.known)))) : null, 'sensitive'),
-      section('身体痕迹与余韵', profile.traces.length ? h('div', { className: 'sim-private-traces' }, profile.traces.map(item => h('div', { className: 'sim-private-trace', key: item.part }, h('b', null, item.part), h('span', null, item.text + (item.strength == null ? '' : ' · ' + item.strength + '/100'))))) : null, 'traces'),
+      section('身体痕迹与余韵', profile.traces.length ? h('div', { className: 'sim-private-traces' }, profile.traces.map(item => {
+        const target = traceTarget?.(item.part), content = [h('b', null, item.part), h('span', null, item.text + (item.strength == null ? '' : ' · ' + item.strength + '/100'))];
+        return target ? h('button', { type: 'button', className: 'sim-private-trace sim-private-trace-link', key: item.part, title: '查看' + target, onClick: () => onTrace?.(target) }, content) : h('div', { className: 'sim-private-trace', key: item.part }, content);
+      })) : null, 'traces'),
       section('私密反差', profile.publicSide || profile.privateSide ? h('div', { className: 'sim-private-contrast' },
         profile.publicSide ? h('div', null, h('b', null, '外在'), profile.publicSide) : null,
         profile.privateSide ? h('div', null, h('b', null, '私下'), profile.privateSide) : null) : null, 'contrast'),

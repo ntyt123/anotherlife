@@ -14,8 +14,9 @@ window.__ModuleLoader__.load({
 // 仅保存当前界面会话的展开选择；不写存档、不调用后台。
 function createViewFolds() {
   const choices = new Map();
-  return function foldProps(gameId, name, defaultOpen = true) {
-    const key = JSON.stringify([String(gameId ?? ''), String(name)]);
+  const keyOf = (gameId, name) => JSON.stringify([String(gameId ?? ''), String(name)]);
+  function foldProps(gameId, name, defaultOpen = true) {
+    const key = keyOf(gameId, name);
     return {
       open: choices.has(key) ? choices.get(key) : defaultOpen === true,
       onToggle(event) {
@@ -26,7 +27,10 @@ function createViewFolds() {
         choices.set(key, node.open);
       },
     };
-  };
+  }
+  foldProps.set = (gameId, name, open) => { choices.set(keyOf(gameId, name), open === true); };
+  foldProps.setMany = (gameId, names, open) => { for (const name of names) choices.set(keyOf(gameId, name), open === true); };
+  return foldProps;
 }
 
       const viewFoldProps = createViewFolds();
@@ -1415,6 +1419,18 @@ function createCPPanel(React) {
       '.sim-actor-modal-h .sim-actor-actions>button{flex:0 0 auto;white-space:nowrap;min-height:32px;margin:0}',
       '.sim-actor-modal-h .sim-actor-actions .sim-npc-star{display:inline-flex;align-items:center;justify-content:center;gap:4px}',
       '@container sim-actor-dialog (max-width:520px){.sim-actor-modal-h .sim-actor-star-label{display:none}.sim-actor-modal-h .sim-actor-actions .sim-npc-star{width:32px;height:32px;padding:0}.sim-actor-modal-h .sim-actor-actions{gap:4px}.sim-actor-modal-h .sim-mchip{padding-inline:7px}}',
+      '.sim-actor-nav{flex:0 0 auto;background:#f8fafb;border-bottom:1px solid rgba(102,137,165,.16);padding:6px 10px;color:#557389}',
+      '.sim-actor-nav-main{display:flex;align-items:center;gap:5px;min-width:0}',
+      '.sim-actor-nav-sections{display:flex;align-items:center;gap:3px;flex:1;min-width:0;overflow-x:auto;scrollbar-width:none}',
+      '.sim-actor-nav-sections::-webkit-scrollbar{display:none}',
+      '.sim-actor-nav button{flex:0 0 auto;min-height:32px;padding:4px 9px;border:0;border-radius:8px;background:transparent;color:#557389;cursor:pointer;font-size:var(--sim-fs-1)}',
+      '.sim-actor-nav button:hover{background:#eaf0f4}.sim-actor-nav button.active{background:#dfe9ef;color:#355b73;font-weight:700}',
+      '.sim-actor-nav button:disabled{opacity:.3;cursor:default}',
+      '.sim-actor-nav-step{width:30px;padding:0!important;font-size:22px!important}',
+      '.sim-actor-nav-tools{display:flex;align-items:center;gap:5px;margin-top:5px}',
+      '.sim-actor-nav-tools input{flex:1;min-width:0;min-height:32px;box-sizing:border-box;border:1px solid rgba(102,137,165,.18);border-radius:8px;background:#fff;color:#33434f;padding:4px 9px;font:inherit;font-size:var(--sim-fs-1)}',
+      '[data-actor-section]{scroll-margin-top:8px}.sim-actor-locate-hit{outline:2px solid rgba(102,137,165,.45);outline-offset:2px}',
+      '@container sim-actor-dialog (max-width:520px){.sim-actor-nav button{min-height:40px}.sim-actor-nav-tools input{min-height:40px;font-size:16px}.sim-actor-modal .sim-actor-fold>summary{min-height:44px}.sim-actor-modal .sim-ibtn{min-width:40px;min-height:40px}}',
       '.sim-mchip{font-size:var(--sim-fs-1);padding:2px 9px;border-radius:99px;background:rgba(255,255,255,.24)}',
       '.sim-modal-x{flex:0 0 auto;background:rgba(255,255,255,.18);border:none;color:#fff;width:30px;height:30px;border-radius:9px;cursor:pointer;font-size:var(--sim-fs-4);font-family:inherit}',
       '.sim-modal-x:hover{background:rgba(255,255,255,.32)}',
@@ -5928,6 +5944,9 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
           const dingRef = React.useRef(false); // 这一轮生成完成后要响一声（重新生成这种「序号没变但正文换了」的情况靠它）
           const [editingKey, setEditingKey] = React.useState(''); // 正在编辑哪一段：role-seq
           const [npcOpen, setNpcOpen] = React.useState(null); // 打开的角色卡：{kind,i}
+          const [actorQuery, setActorQuery] = React.useState('');
+          const [actorQueryMiss, setActorQueryMiss] = React.useState(false);
+          const [actorSection, setActorSection] = React.useState('basic');
           const [rosterOptions, setRosterOptions] = React.useState({ query: '', important: 'all', sex: 'all', identity: '', ageMin: '', ageMax: '', includeUnknownAge: false, missing: 'all', archive: 'all', sort: 'recent' });
           const [rosterLimit, setRosterLimit] = React.useState(40);
           const [rosterMergeOpen, setRosterMergeOpen] = React.useState(false);
@@ -5944,6 +5963,12 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
           const [qualityLimit, setQualityLimit] = React.useState(50);
           React.useEffect(() => { setRosterOptions({ query: '', important: 'all', sex: 'all', identity: '', ageMin: '', ageMax: '', includeUnknownAge: false, missing: 'all', archive: 'all', sort: 'recent' }); setRosterLimit(40); setRosterMerge(null); setMergeUndo(null); npcCardCacheRef.current = new WeakMap(); setPerfRows([]); setQualityReport(null); }, [gameId]);
           React.useEffect(() => { setSkillFloat(null); }, [gameId, tab, npcOpen]);
+          React.useEffect(() => {
+            if (!skillFloat?.pinned || typeof document === 'undefined') return undefined;
+            const onPointer = event => { if (!event.target?.closest?.('.sim-skill-float,.sim-chip')) setSkillFloat(null); };
+            document.addEventListener('pointerdown', onPointer);
+            return () => document.removeEventListener('pointerdown', onPointer);
+          }, [skillFloat]);
 
           // 正文里的人名做成可点的：Map<名字, npcs 索引>。
           // 只认 npcs（角色表）—— relationships 是关系条目，不是人，点进去会串。
@@ -7365,9 +7390,9 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
           function playerSkillView() { return actorSkillView(draft.protagonist,'player'); }
           function skillFloatView() {
             if (!skillFloat || skillFloat.gameId !== gameId || skillFloat.tab !== tab || skillFloat.modal !== npcOpen) return null;
-            return h('section',{className:'sim-tip sim-skill-float',role:skillFloat.pinned?'dialog':'tooltip','aria-label':'技能详情',style:{...tipStyle(skillFloat.rect),zIndex:10020,minWidth:0,width:'min(510px,calc(100vw - 24px))',maxHeight:'min(420px,calc(100vh - 24px))',overflowY:'auto',transform:'none',pointerEvents:skillFloat.pinned?'auto':'none'},onKeyDown:event=>{if(event.key==='Escape')setSkillFloat(null);}},
-              h('div',{style:{display:'flex',alignItems:'center',gap:8,padding:'8px 12px',borderBottom:'1px solid var(--sim-bd)'}},h('strong',null,skillFloat.title),skillFloat.pinned?h('button',{type:'button',className:'sim-btn','aria-label':'关闭技能详情',style:{marginLeft:'auto',padding:'0 6px'},onClick:()=>setSkillFloat(null)},'×'):null),
-              h('div',{style:{padding:'8px 12px'}},skillFloat.tip.length?skillFloat.tip.map(([label,value])=>h('div',{key:label,style:{display:'grid',gridTemplateColumns:'auto minmax(0,1fr)',gap:10,margin:'3px 0'}},h('span',{style:{opacity:.65}},label),h('span',{style:{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}},value))):h('div',{className:'sim-hint'},'没有技能详情记录。')));
+            return h('section',{className:'sim-tip sim-skill-float'+(compactTip()?' compact':''),role:skillFloat.pinned?'dialog':'tooltip','aria-label':'技能详情',style:compactTip()?{...tipStyle(skillFloat.rect),zIndex:10020,pointerEvents:skillFloat.pinned?'auto':'none'}:{...tipStyle(skillFloat.rect),zIndex:10020,minWidth:0,width:'min(510px,calc(100vw - 24px))',maxHeight:'min(420px,calc(100vh - 24px))',overflowY:'auto',transform:'none',pointerEvents:skillFloat.pinned?'auto':'none'},onKeyDown:event=>{if(event.key==='Escape')setSkillFloat(null);}},
+              h('div',{className:'sim-tip-h',style:{display:'flex',alignItems:'center',gap:8,padding:'8px 12px',borderBottom:'1px solid var(--sim-bd)'}},h('strong',null,skillFloat.title),skillFloat.pinned?h('button',{type:'button',className:'sim-tip-close','aria-label':'关闭技能详情',style:{marginLeft:'auto'},onClick:()=>setSkillFloat(null)},'×'):null),
+              h('div',{className:'sim-tip-rows',style:{padding:'8px 12px'}},skillFloat.tip.length?skillFloat.tip.map(([label,value])=>h('div',{key:label,style:{display:'grid',gridTemplateColumns:'auto minmax(0,1fr)',gap:10,margin:'3px 0'}},h('span',{style:{opacity:.65}},label),h('span',{style:{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}},value))):h('div',{className:'sim-hint'},'没有技能详情记录。')));
           }
           function genericView(mode, extra) {
             return h(GenericPanel, Object.assign({ key: String(gameId) + ':' + mode, mode, state: (mode==='worldSetup'?{...state,...draft}:state), onSettingsChange: patch => {const previous=draft.simulation||state.simulation||{};upd({simulation:{...previous,enabled:true,settings:{...previous.settings,...patch.settings},profile:{...previous.profile,...patch.profile},boundSystem:{...previous.boundSystem,...patch.boundSystem}}});}, onCall: genericCall, onStage: stageSimulationAction, sourceText: JSON.stringify({ world: draft.world, protagonist: normalizeArrs(draft.protagonist), extraInfo: draft.extraInfo, npcs: draft.npcs }) }, extra || {}));
@@ -11852,7 +11877,7 @@ const applyBirth = (text) => setProtagMany({ 生日: text });
               // ── 基本信息：一张统一的字段表（照角色面板的做法）──
               h(
                 'div',
-                { className: 'sim-panel' },
+                { className: 'sim-panel', 'data-actor-section': 'basic' },
                 h('div', { className: 'sim-panel-h' }, '👤 基本信息'),
                 protNarrow.length
                   // 注意：用 only（白名单）时**不要**再传 strict —— strict 是按 preferred 排序的，
@@ -12197,7 +12222,7 @@ function ppTraces(actor) {
   if (fluid.text) traces.push({ part: '体内', ...fluid });
   return traces;
 }
-function buildPrivateProfile(actor, rel = {}, date = '') {
+function buildPrivateProfileUncached(actor, rel = {}, date = '') {
   const empty = { adult: privateAdult(actor, date), desire: null, current: '', kinks: [], sensitive: [], garments: [], traces: [], publicSide: '', privateSide: '', cardLines: [] };
   if (!privateAdult(actor, date)) return empty;
   const profile = {
@@ -12217,7 +12242,26 @@ function buildPrivateProfile(actor, rel = {}, date = '') {
   return profile;
 }
 
-const PRIVATE_PROFILE_CSS_PREFIX = `.sim-private-panel .sim-private-subhead{display:flex;align-items:center;gap:7px;margin:12px 0 7px;padding-bottom:5px;border-bottom:1px solid rgba(151,71,92,.13);font-size:12px;font-weight:750;color:#874154}.sim-private-panel .sim-private-subhead::before{content:'◆';font-size:8px;opacity:.65}.sim-private-panel .sim-private-desire-wrap{padding:10px 11px;border-radius:10px;background:rgba(151,71,92,.055)}.sim-private-panel .sim-private-current-label{font-size:11px;color:#874154;font-weight:700;margin-bottom:3px}.sim-private-panel .sim-private-contrast>div{min-width:0}.sim-private-panel .sim-private-extra{padding:9px 10px;border-radius:9px;background:rgba(151,71,92,.045)}@media(max-width:640px){.sim-private-panel .sim-private-desire{grid-template-columns:58px 1fr 34px}}`;
+const ppCache = new WeakMap(), ppMetrics = new Map(), ppEmptyRelation = {};
+function buildPrivateProfile(actor, rel = ppEmptyRelation, date = '', gameId = '', revision = 0) {
+  if (!ppObject(actor)) return buildPrivateProfileUncached(actor, rel, date);
+  const relation = ppObject(rel) ? rel : ppEmptyRelation, key = ppText(date) + '|' + (Number(revision) || 0), metricKey = String(gameId || '');
+  let byRelation = ppCache.get(actor); if (!byRelation) { byRelation = new WeakMap(); ppCache.set(actor, byRelation); }
+  let bucket = byRelation.get(relation); if (!bucket) { bucket = new Map(); byRelation.set(relation, bucket); }
+  const metric = ppMetrics.get(metricKey) || { calls: 0, hits: 0, lastMs: 0, at: 0 }; metric.calls++;
+  if (bucket.has(key)) {
+    metric.hits++; metric.at = Date.now(); ppMetrics.set(metricKey, metric); return bucket.get(key);
+  }
+  const started = globalThis.performance?.now?.() ?? Date.now(), profile = buildPrivateProfileUncached(actor, relation, date);
+  metric.lastMs = (globalThis.performance?.now?.() ?? Date.now()) - started; metric.at = Date.now(); ppMetrics.set(metricKey, metric); bucket.set(key, profile);
+  return profile;
+}
+function privateProfileStats(gameId) {
+  const metric = ppMetrics.get(String(gameId || ''));
+  return metric ? { stage: '私密档案', ms: metric.lastMs, outcome: 'ok', at: metric.at, count: metric.calls, hits: metric.hits } : null;
+}
+
+const PRIVATE_PROFILE_CSS_PREFIX = `.sim-private-panel .sim-private-subhead{display:flex;align-items:center;gap:7px;margin:12px 0 7px;padding-bottom:5px;border-bottom:1px solid rgba(151,71,92,.13);font-size:12px;font-weight:750;color:#874154}.sim-private-panel .sim-private-subhead::before{content:'◆';font-size:8px;opacity:.65}.sim-private-panel .sim-private-desire-wrap{padding:10px 11px;border-radius:10px;background:rgba(151,71,92,.055)}.sim-private-panel .sim-private-current-label{font-size:11px;color:#874154;font-weight:700;margin-bottom:3px}.sim-private-panel .sim-private-contrast>div{min-width:0}.sim-private-panel .sim-private-extra{padding:9px 10px;border-radius:9px;background:rgba(151,71,92,.045)}.sim-private-panel .sim-private-trace-link{width:100%;border:0;text-align:left;font:inherit;cursor:pointer}.sim-private-panel .sim-private-trace-link:hover{background:rgba(151,71,92,.11)}@media(max-width:640px){.sim-private-panel .sim-private-desire{grid-template-columns:58px 1fr 34px}}`;
 
 const PRIVATE_PROFILE_CSS_LEGACY = `.sim-private-panel{border:1px solid rgba(151,71,92,.24);border-radius:14px;background:linear-gradient(145deg,rgba(151,71,92,.075),rgba(255,255,255,.04));padding:14px;margin-top:12px}.sim-private-heading{display:flex;align-items:center;gap:8px;font-weight:800;color:#874154;margin-bottom:11px}.sim-private-heading .sim-ibtn{margin-left:auto}.sim-private-desire{display:grid;grid-template-columns:72px 1fr 38px;align-items:center;gap:8px;font-size:13px}.sim-private-track{height:8px;border-radius:99px;background:rgba(151,71,92,.12);overflow:hidden}.sim-private-fill{height:100%;border-radius:99px;background:linear-gradient(90deg,#db8a9e,#a63f67)}.sim-private-current{margin:9px 0 0;padding:8px 10px;border-left:3px solid #b76b80;background:rgba(151,71,92,.07);line-height:1.7}.sim-private-section{margin-top:13px}.sim-private-section-title{font-size:12px;font-weight:700;color:#874154;margin-bottom:7px}.sim-private-tags{display:flex;flex-wrap:wrap;gap:6px}.sim-private-tag{padding:3px 9px;border:1px solid rgba(151,71,92,.25);border-radius:999px;background:rgba(255,255,255,.34);font-size:12px}.sim-private-sensitive{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.sim-private-sensitive-item{padding:8px 10px;border-radius:9px;background:rgba(151,71,92,.06)}.sim-private-sensitive-head{display:flex;justify-content:space-between;gap:8px;font-size:13px;font-weight:700}.sim-private-sensitive-note{font-size:12px;opacity:.7;margin-top:4px;line-height:1.55}.sim-private-garments{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.sim-private-garment{padding:10px 11px;border:1px solid rgba(151,71,92,.15);border-radius:10px;background:rgba(255,255,255,.32);line-height:1.7}.sim-private-garment-title{font-weight:700;color:#713e50;margin-bottom:4px}.sim-private-row{display:flex;gap:7px;font-size:12px;margin:3px 0}.sim-private-row b{min-width:44px;color:#874154;font-weight:600}.sim-private-traces{display:flex;flex-direction:column;gap:5px}.sim-private-trace{display:flex;gap:8px;padding:7px 9px;border-radius:8px;background:rgba(151,71,92,.055);line-height:1.65}.sim-private-trace b{min-width:52px;color:#874154}.sim-private-contrast{display:grid;grid-template-columns:1fr 1fr;gap:8px}.sim-private-contrast>div{padding:9px 11px;border-radius:9px;background:rgba(151,71,92,.055);line-height:1.7}.sim-private-contrast b{display:block;color:#874154;margin-bottom:3px}@media(max-width:640px){.sim-private-sensitive,.sim-private-garments,.sim-private-contrast{grid-template-columns:1fr}}`;
 
@@ -12226,8 +12270,8 @@ const PRIVATE_PROFILE_CSS = PRIVATE_PROFILE_CSS_PREFIX + PRIVATE_PROFILE_CSS_LEG
 function createPrivateProfilePanel(React) {
   const h = React.createElement;
   const section = (title, children, key) => children == null || (Array.isArray(children) && !children.length) ? null : h('section', { className: 'sim-private-section', key }, h('div', { className: 'sim-private-section-title' }, title), children);
-  return function PrivateProfilePanel({ actor, rel, date, action, extra, hasExtra = true, hideHeading = false }) {
-    const profile = buildPrivateProfile(actor, rel, date);
+  return function PrivateProfilePanel({ actor, rel, date, action, extra, hasExtra = true, hideHeading = false, gameId = '', revision = 0, traceTarget, onTrace }) {
+    const profile = buildPrivateProfile(actor, rel, date, gameId, revision);
     if (!profile.adult) return null;
     const hasContent = profile.desire != null || profile.current || profile.kinks.length || profile.sensitive.length || profile.traces.length || profile.publicSide || profile.privateSide || (extra && hasExtra) || action;
     if (!hasContent) return null;
@@ -12241,7 +12285,10 @@ function createPrivateProfilePanel(React) {
         h('div', { className: 'sim-private-sensitive-head' }, h('span', null, item.part), item.level == null ? null : h('b', null, item.level)),
         item.level == null ? null : h('div', { className: 'sim-private-track', style: { marginTop: 6 } }, h('div', { className: 'sim-private-fill', style: { width: item.level + '%' } })),
         h('div', { className: 'sim-private-sensitive-note' }, item.reaction || item.known)))) : null, 'sensitive'),
-      section('身体痕迹与余韵', profile.traces.length ? h('div', { className: 'sim-private-traces' }, profile.traces.map(item => h('div', { className: 'sim-private-trace', key: item.part }, h('b', null, item.part), h('span', null, item.text + (item.strength == null ? '' : ' · ' + item.strength + '/100'))))) : null, 'traces'),
+      section('身体痕迹与余韵', profile.traces.length ? h('div', { className: 'sim-private-traces' }, profile.traces.map(item => {
+        const target = traceTarget?.(item.part), content = [h('b', null, item.part), h('span', null, item.text + (item.strength == null ? '' : ' · ' + item.strength + '/100'))];
+        return target ? h('button', { type: 'button', className: 'sim-private-trace sim-private-trace-link', key: item.part, title: '查看' + target, onClick: () => onTrace?.(target) }, content) : h('div', { className: 'sim-private-trace', key: item.part }, content);
+      })) : null, 'traces'),
       section('私密反差', profile.publicSide || profile.privateSide ? h('div', { className: 'sim-private-contrast' },
         profile.publicSide ? h('div', null, h('b', null, '外在'), profile.publicSide) : null,
         profile.privateSide ? h('div', null, h('b', null, '私下'), profile.privateSide) : null) : null, 'contrast'),
@@ -12833,7 +12880,22 @@ function whRarity(value) {
   return ['UR', 'SSR', 'SR', 'R', 'N'].find(key => text.split(/\s+/).includes(key)) || 'N';
 }
 
-function createWearHistoryPanel(React, { foldProps }) {
+function createWearHistoryStore({ buildHistory = buildWearHistory } = {}) {
+  const cache = new Map();
+  return {
+    get(state, actor) {
+      const key = JSON.stringify([String(state?.gameId || ''), String(actor?.actorId || actor?.姓名 || ''), Number(state?._revision) || 0]);
+      if (cache.has(key)) return cache.get(key);
+      const result = buildHistory(state, actor);
+      cache.set(key, result);
+      if (cache.size > 100) cache.delete(cache.keys().next().value);
+      return result;
+    },
+    clear() { cache.clear(); }
+  };
+}
+
+function createWearHistoryPanel(React, { foldProps, historyStore = createWearHistoryStore() }) {
   const h = React.createElement;
   const css = '.sim-wear-history{margin-top:12px;border:1px solid rgba(102,137,165,.22);border-radius:13px;overflow:hidden;background:linear-gradient(145deg,rgba(102,137,165,.07),rgba(255,255,255,.025))}.sim-wear-history>summary{display:flex;align-items:center;gap:8px;padding:11px 13px;cursor:pointer;list-style:none;font-weight:750;color:#587a96}.sim-wear-history>summary::-webkit-details-marker,.sim-wear-event>summary::-webkit-details-marker,.sim-wear-older>summary::-webkit-details-marker{display:none}.sim-wear-history>summary::before{content:"▸";opacity:.6}.sim-wear-history[open]>summary::before{transform:rotate(90deg)}.sim-wear-history-count{margin-left:auto;font-size:12px;font-weight:500;opacity:.65}.sim-wear-timeline{padding:2px 12px 12px}.sim-wear-event{position:relative;margin:7px 0;border-radius:10px;background:rgba(255,255,255,.34);border:1px solid rgba(102,137,165,.12)}.sim-wear-event>summary{display:grid;grid-template-columns:minmax(110px,.7fr) minmax(180px,2fr);gap:9px;padding:9px 10px;cursor:pointer;list-style:none;align-items:center}.sim-wear-event-meta{display:flex;flex-direction:column;gap:3px;font-size:11px;color:var(--sim-t2)}.sim-wear-event-slot{display:flex;align-items:center;gap:5px;font-size:12px;font-weight:750;color:#587a96}.sim-wear-kind{padding:1px 6px;border-radius:99px;background:rgba(102,137,165,.12);font-size:10px;font-weight:600}.sim-wear-change{display:flex;align-items:center;gap:7px;min-width:0;font-size:13px}.sim-wear-old,.sim-wear-new{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.sim-wear-old{opacity:.58}.sim-wear-new{font-weight:650}.sim-wear-arrow{color:#7d9bb4;flex:0 0 auto}.sim-wear-fields{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:4px}.sim-wear-field{padding:1px 6px;border-radius:5px;background:rgba(102,137,165,.07);font-size:10px;color:var(--sim-t2)}.sim-wear-compare{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:0 10px 10px}.sim-wear-snapshot{padding:9px 10px;border-radius:8px;background:rgba(102,137,165,.055);min-width:0}.sim-wear-snapshot-title{display:flex;align-items:center;gap:6px;font-weight:700;margin-bottom:5px}.sim-wear-row{display:grid;grid-template-columns:44px 1fr;gap:6px;margin:4px 0;font-size:12px;line-height:1.65}.sim-wear-row b{color:#607e98}.sim-wear-rarity{font-size:10px;padding:1px 5px;border-radius:5px}.sim-wear-older{margin:8px 0 0;padding:7px 9px;border-top:1px dashed rgba(102,137,165,.2)}.sim-wear-older>summary{cursor:pointer;list-style:none;color:var(--sim-t2);font-size:12px}.sim-wear-note{padding:8px 10px;font-size:11px;color:var(--sim-t2)}@media(max-width:620px){.sim-wear-event>summary{grid-template-columns:1fr}.sim-wear-compare{grid-template-columns:1fr}}';
   const text = (label, value) => whText(value) ? h('div', { className: 'sim-wear-row' }, h('b', null, label), h('span', null, whText(value))) : null;
@@ -12862,13 +12924,13 @@ function createWearHistoryPanel(React, { foldProps }) {
     const [cache, setCache] = React.useState(null);
     const load = () => {
       if (cache && cache.revision === revision) return;
-      const result = buildWearHistory(state, actor);
+      const result = historyStore.get(state, actor);
       timings.set(String(gameId || ''), { stage: '穿着历史', ms: result.durationMs, outcome: 'ok', at: Date.now(), count: result.events.length });
       setCache({ revision, events: result.events, truncated: result.truncated });
     };
     React.useEffect(() => { if (folds.open) load(); }, [folds.open, revision, id]);
     const events = cache?.events || [];
-    return h('details', { className: 'sim-wear-history', ...folds, onToggle: event => { folds.onToggle(event); if (event.currentTarget.open) load(); } },
+    return h('details', { className: 'sim-wear-history', 'data-actor-section': 'wear-history', ...folds, onToggle: event => { folds.onToggle(event); if (event.currentTarget.open) load(); } },
       h('summary', null, '穿着变化', h('span', { className: 'sim-wear-history-count' }, cache ? events.length + '条' : '展开查看')),
       h('style', null, css),
       cache ? h('div', { className: 'sim-wear-timeline' },
@@ -12880,16 +12942,17 @@ function createWearHistoryPanel(React, { foldProps }) {
   return WearHistoryPanel;
 }
 
-const WearHistoryPanel = createWearHistoryPanel(React, { foldProps: viewFoldProps });
+const wearHistoryStore = createWearHistoryStore();
+const WearHistoryPanel = createWearHistoryPanel(React, { foldProps: viewFoldProps, historyStore: wearHistoryStore });
       // WEAR_HISTORY_END
 // WEAR_PRESENTATION_BEGIN
 
 const wpText = value => String(value == null ? '' : value).trim();
 const wpObject = value => value != null && typeof value === 'object' && !Array.isArray(value);
 
-function createWearPresentation(React, { buildHistory = buildWearHistory } = {}) {
-  const h = React.createElement, tabChoices = new Map(), comparisonCache = new Map();
-  const css = '.sim-wear-slot-grid{display:grid;grid-template-columns:1fr 1fr;gap:7px 12px}.sim-wear-slot{display:grid;grid-template-columns:42px minmax(0,1fr);gap:7px;align-items:center;min-width:0}.sim-wear-slot-name{font-size:var(--sim-fs-1);color:var(--sim-t2);text-align:right}.sim-wear-slot-item{min-width:0}.sim-wear-slot-item>.sim-chip{display:flex;box-sizing:border-box;width:100%;min-width:0;margin:0;font-weight:550;border-left-width:4px}.sim-wear-slot-item .sim-chip-t{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.sim-wear-slot-item>.r-N{border-left-color:#a6adb3}.sim-wear-slot-item>.r-R{border-left-color:#5fa77a}.sim-wear-slot-item>.r-SR{border-left-color:#9b75c5}.sim-wear-slot-item>.r-SSR{border-left-color:#c49a45}.sim-wear-slot-item>.r-UR{border-left-color:#c477a9}.sim-wear-slot-empty>.sim-chip{border-style:dashed;background:transparent;box-shadow:none;color:var(--sim-t3)}.sim-intimate-wear{margin-top:14px;padding-top:11px;border-top:1px solid rgba(163,105,116,.18)}.sim-intimate-heading{display:flex;align-items:center;gap:8px;color:#9a626e;font-weight:700;margin-bottom:8px}.sim-intimate-tabs{display:flex;gap:5px;margin-left:auto}.sim-intimate-tab{border:1px solid rgba(163,105,116,.18);background:transparent;color:#8d6970;border-radius:99px;padding:3px 10px;cursor:pointer}.sim-intimate-tab.active{background:rgba(163,105,116,.11);border-color:rgba(163,105,116,.38);color:#874d5b}.sim-intimate-card{padding:11px 12px;border:1px solid rgba(163,105,116,.16);border-radius:10px;background:linear-gradient(145deg,rgba(163,105,116,.055),rgba(255,255,255,.02))}.sim-intimate-title{display:flex;align-items:center;justify-content:space-between;gap:8px;font-weight:650;color:#754b56}.sim-intimate-duration{font-size:var(--sim-fs-1);font-weight:400;color:var(--sim-t2)}.sim-intimate-scent{margin:8px 0;line-height:1.8;color:#704d56;white-space:pre-wrap}.sim-intimate-meter{display:grid;grid-template-columns:40px minmax(80px,1fr) 42px;gap:7px;align-items:center;margin:7px 0;font-size:var(--sim-fs-1);color:#94616c}.sim-intimate-track{height:5px;border-radius:99px;background:rgba(163,105,116,.12);overflow:hidden}.sim-intimate-fill{height:100%;border-radius:99px;background:linear-gradient(90deg,#d7a4ad,#a96e7c)}.sim-intimate-stains{display:flex;flex-direction:column;gap:6px;margin-top:8px}.sim-intimate-stain{padding-top:6px;border-top:1px dashed rgba(163,105,116,.16)}.sim-intimate-stain-head{display:flex;justify-content:space-between;gap:8px;font-size:var(--sim-fs-1);color:#8a5964}.sim-intimate-stain-desc{margin-top:3px;line-height:1.65;color:var(--sim-t2);font-size:var(--sim-fs-2)}.sim-intimate-linked{margin-top:10px;padding-top:8px;border-top:1px solid rgba(163,105,116,.18)}.sim-intimate-linked-title{margin-bottom:5px;color:#93616c;font-size:var(--sim-fs-1);font-weight:700}.sim-intimate-body-row{padding:6px 0;border-bottom:1px dashed rgba(163,105,116,.1)}.sim-intimate-body-row:last-child{border-bottom:0}.sim-intimate-body-head{display:flex;justify-content:space-between;gap:8px;color:#875966;font-size:var(--sim-fs-1);font-weight:650}.sim-intimate-body-text{margin-top:3px;line-height:1.7;color:var(--sim-t2);white-space:pre-wrap}.sim-intimate-history-toggle{margin-top:9px;padding:4px 0;border:0;background:transparent;color:#91616d;font-size:var(--sim-fs-1);cursor:pointer}.sim-intimate-history-toggle::before{content:"▸";margin-right:5px}.sim-intimate-history-toggle[aria-expanded=true]::before{content:"▾"}.sim-intimate-compare{margin-top:6px;padding:9px 10px;border-radius:8px;background:rgba(163,105,116,.045);border:1px dashed rgba(163,105,116,.18)}.sim-intimate-compare-head{display:flex;justify-content:space-between;gap:8px;margin-bottom:6px;color:#7d515c;font-weight:650}.sim-intimate-compare-head>span:first-child{padding:1px 6px;border-radius:99px;background:rgba(163,105,116,.1);font-size:10px}.sim-intimate-compare-row{display:grid;grid-template-columns:42px 1fr;gap:7px;margin:4px 0;line-height:1.65;color:var(--sim-t2)}.sim-intimate-compare-row b{color:#93616c}.sim-intimate-compare-scents{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:8px}.sim-intimate-compare-scents>div{padding:7px 8px;border-radius:7px;background:rgba(255,255,255,.28);line-height:1.7}.sim-intimate-compare-scents b{display:block;margin-bottom:3px;color:#93616c}.sim-intimate-compare-scents span{white-space:pre-wrap;color:var(--sim-t2)}.sim-intimate-compare-empty{color:var(--sim-t2);font-size:var(--sim-fs-2)}@media(max-width:640px){.sim-wear-slot-grid{grid-template-columns:1fr}.sim-wear-slot{grid-template-columns:38px minmax(0,1fr)}.sim-intimate-heading{flex-wrap:wrap}.sim-intimate-tabs{margin-left:0}.sim-intimate-compare-scents{grid-template-columns:1fr}}';
+function createWearPresentation(React, { buildHistory = buildWearHistory, historyStore = null } = {}) {
+  const h = React.createElement, tabChoices = new Map(), comparisonCache = new Map(), sharedHistory = historyStore || createWearHistoryStore({ buildHistory });
+  const css = '.sim-wear-slot-grid{display:grid;grid-template-columns:1fr 1fr;gap:7px 12px}.sim-wear-slot{display:grid;grid-template-columns:42px minmax(0,1fr);gap:7px;align-items:center;min-width:0}.sim-wear-slot-name{font-size:var(--sim-fs-1);color:var(--sim-t2);text-align:right}.sim-wear-slot-item{min-width:0}.sim-wear-slot-item>.sim-chip{display:flex;box-sizing:border-box;width:100%;min-width:0;margin:0;font-weight:550;border-left-width:4px}.sim-wear-slot-item .sim-chip-t{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.sim-wear-slot-item>.r-N{border-left-color:#a6adb3}.sim-wear-slot-item>.r-R{border-left-color:#5fa77a}.sim-wear-slot-item>.r-SR{border-left-color:#9b75c5}.sim-wear-slot-item>.r-SSR{border-left-color:#c49a45}.sim-wear-slot-item>.r-UR{border-left-color:#c477a9}.sim-wear-slot-empty>.sim-chip{border-style:dashed;background:transparent;box-shadow:none;color:var(--sim-t3)}.sim-intimate-wear{margin-top:14px;padding-top:11px;border-top:1px solid rgba(163,105,116,.18)}.sim-intimate-heading{display:flex;align-items:center;gap:8px;color:#9a626e;font-weight:700;margin-bottom:8px}.sim-intimate-tabs{display:flex;gap:5px;margin-left:auto}.sim-intimate-tab{border:1px solid rgba(163,105,116,.18);background:transparent;color:#8d6970;border-radius:99px;padding:3px 10px;cursor:pointer}.sim-intimate-tab.active{background:rgba(163,105,116,.11);border-color:rgba(163,105,116,.38);color:#874d5b}.sim-intimate-card{padding:11px 12px;border:1px solid rgba(163,105,116,.16);border-radius:10px;background:linear-gradient(145deg,rgba(163,105,116,.055),rgba(255,255,255,.02))}.sim-intimate-title{display:flex;align-items:center;justify-content:space-between;gap:8px;font-weight:650;color:#754b56}.sim-intimate-duration{font-size:var(--sim-fs-1);font-weight:400;color:var(--sim-t2)}.sim-intimate-scent{margin:8px 0;line-height:1.8;color:#704d56;white-space:pre-wrap}.sim-intimate-meter{display:grid;grid-template-columns:40px minmax(80px,1fr) 42px;gap:7px;align-items:center;margin:7px 0;font-size:var(--sim-fs-1);color:#94616c}.sim-intimate-track{height:5px;border-radius:99px;background:rgba(163,105,116,.12);overflow:hidden}.sim-intimate-fill{height:100%;border-radius:99px;background:linear-gradient(90deg,#d7a4ad,#a96e7c)}.sim-intimate-stains{display:flex;flex-direction:column;gap:6px;margin-top:8px}.sim-intimate-stain{padding-top:6px;border-top:1px dashed rgba(163,105,116,.16)}.sim-intimate-stain-head{display:flex;justify-content:space-between;gap:8px;font-size:var(--sim-fs-1);color:#8a5964}.sim-intimate-stain-desc{margin-top:3px;line-height:1.65;color:var(--sim-t2);font-size:var(--sim-fs-2)}.sim-intimate-linked{margin-top:10px;padding-top:8px;border-top:1px solid rgba(163,105,116,.18)}.sim-intimate-linked-title{margin-bottom:5px;color:#93616c;font-size:var(--sim-fs-1);font-weight:700}.sim-intimate-body-row{padding:6px 0;border-bottom:1px dashed rgba(163,105,116,.1)}.sim-intimate-body-row:last-child{border-bottom:0}.sim-intimate-body-head{display:flex;justify-content:space-between;gap:8px;color:#875966;font-size:var(--sim-fs-1);font-weight:650}.sim-intimate-body-text{margin-top:3px;line-height:1.7;color:var(--sim-t2);white-space:pre-wrap}.sim-intimate-history-toggle{margin-top:9px;padding:4px 0;border:0;background:transparent;color:#91616d;font-size:var(--sim-fs-1);cursor:pointer}.sim-intimate-history-toggle::before{content:"▸";margin-right:5px}.sim-intimate-history-toggle[aria-expanded=true]::before{content:"▾"}.sim-intimate-compare{margin-top:6px;padding:9px 10px;border-radius:8px;background:rgba(163,105,116,.045);border:1px dashed rgba(163,105,116,.18)}.sim-intimate-compare-head{display:flex;justify-content:space-between;gap:8px;margin-bottom:6px;color:#7d515c;font-weight:650}.sim-intimate-compare-head>span:first-child{padding:1px 6px;border-radius:99px;background:rgba(163,105,116,.1);font-size:10px}.sim-intimate-compare-row{display:grid;grid-template-columns:42px 1fr;gap:7px;margin:4px 0;line-height:1.65;color:var(--sim-t2)}.sim-intimate-compare-row b{color:#93616c}.sim-intimate-compare-scents{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:8px}.sim-intimate-compare-scents>div{padding:7px 8px;border-radius:7px;background:rgba(255,255,255,.28);line-height:1.7}.sim-intimate-compare-scents b{display:block;margin-bottom:3px;color:#93616c}.sim-intimate-compare-scents span{white-space:pre-wrap;color:var(--sim-t2)}.sim-intimate-compare-empty{color:var(--sim-t2);font-size:var(--sim-fs-2)}@media(max-width:640px){.sim-wear-slot-grid{grid-template-columns:1fr}.sim-wear-slot{grid-template-columns:38px minmax(0,1fr)}.sim-intimate-heading{flex-wrap:wrap}.sim-intimate-tabs{margin-left:0}.sim-intimate-tab{min-height:40px;min-width:56px}.sim-intimate-compare-scents{grid-template-columns:1fr}}';
   function Style() { return h('style', null, css); }
   function SlotGrid({ slots, wear, renderChip }) {
     return h(React.Fragment, null, h(Style), h('div', { className: 'sim-wear-slot-grid' }, slots.map(k => {
@@ -12939,14 +13002,14 @@ function createWearPresentation(React, { buildHistory = buildWearHistory } = {})
       const slot = actor?.穿着?.[k];
       return wpText(slot?.物品) || wpText(slot?.气味) || wpText(slot?.穿着时长) || wpText(slot?.状态) || stainsOf(slot).length;
     });
-    const [picked, setPicked] = React.useState('');
+    const [picked, setPicked] = React.useState(null);
     const [compareOpen, setCompareOpen] = React.useState('');
     const [comparison, setComparison] = React.useState(null);
     if (!available.length) return null;
     const key = String(gameId || '') + ':' + String(actor?.actorId || actor?.姓名 || ''), saved = tabChoices.get(key);
-    const active = available.includes(picked) ? picked : available.includes(saved) ? saved : available[0];
+    const active = picked && picked.serial === saved?.serial && available.includes(picked.slot) ? picked.slot : available.includes(saved?.slot) ? saved.slot : available[0];
     const slot = actor?.穿着?.[active] || {}, strength = Number(slot.气味强度), stains = stainsOf(slot), linked = linkedBody(actor, profile, active);
-    const choose = value => { tabChoices.set(key, value); setPicked(value); };
+    const choose = value => { const choice = { slot: value, serial: (saved?.serial || 0) + 1 }; tabChoices.set(key, choice); setPicked(choice); };
     const revision = Number(state?._revision) || 0, compareKey = key + ':' + active + ':' + revision;
     const toggleComparison = () => {
       if (compareOpen === compareKey) { setCompareOpen(''); return; }
@@ -12955,7 +13018,7 @@ function createWearPresentation(React, { buildHistory = buildWearHistory } = {})
       let event;
       if (comparisonCache.has(compareKey)) event = comparisonCache.get(compareKey);
       else {
-        event = buildHistory(state || {}, actor, { limit: 60 }).events.find(item => item.slot === active) || null;
+        event = sharedHistory.get(state || {}, actor).events.find(item => item.slot === active) || null;
         comparisonCache.set(compareKey, event);
       }
       setComparison({ key: compareKey, event });
@@ -12994,10 +13057,15 @@ function createWearPresentation(React, { buildHistory = buildWearHistory } = {})
           h('div', { className: 'sim-intimate-body-head' }, h('span', null, item.part + ' · ' + item.kind), item.strength != null ? h('span', null, Math.round(item.strength) + '/100') : null),
           item.text ? h('div', { className: 'sim-intimate-body-text' }, item.text) : null))) : null));
   }
-  return { SlotGrid, IntimatePanel };
+  function selectIntimate(gameId, actor, slot) {
+    if (!['内衣', '内裤', '袜子'].includes(slot)) return false;
+    const key = String(gameId || '') + ':' + String(actor?.actorId || actor?.姓名 || ''), previous = tabChoices.get(key);
+    tabChoices.set(key, { slot, serial: (previous?.serial || 0) + 1 }); return true;
+  }
+  return { SlotGrid, IntimatePanel, selectIntimate };
 }
 
-const { SlotGrid: WearSlotGrid, IntimatePanel: IntimateWearPanel } = createWearPresentation(React, { buildHistory: buildWearHistory });
+const { SlotGrid: WearSlotGrid, IntimatePanel: IntimateWearPanel, selectIntimate: selectIntimateWear } = createWearPresentation(React, { historyStore: wearHistoryStore });
       // WEAR_PRESENTATION_END
 function tagRow(items) {
           const arr = (Array.isArray(items) ? items : String(items == null ? '' : items).split(/[、,，;；\n]+/))
@@ -13497,8 +13565,8 @@ function pregBar(obj, compact) {
               if (!bucket) { bucket = new Map(); npcCardCacheRef.current.set(npc, bucket); }
               const key = JSON.stringify([rel || {}, privateDate]);
               if (bucket.has(key)) privateLines = bucket.get(key);
-              else { privateLines = buildPrivateProfile(npc, rel, privateDate).cardLines; bucket.set(key, privateLines); }
-            } else privateLines = buildPrivateProfile(npc, rel, privateDate).cardLines;
+              else { privateLines = buildPrivateProfile(npc, rel, privateDate, gameId, dps?._revision).cardLines; bucket.set(key, privateLines); }
+            } else privateLines = buildPrivateProfile(npc, rel, privateDate, gameId, dps?._revision).cardLines;
             return { nm, male, aff, tru, des, st, desc, privateLines };
           }
 
@@ -13942,18 +14010,76 @@ function toggleFans(npc) {
             const privateHasExtra = ['底线', '经验'].some(k => { const v = npc && npc[k]; return Array.isArray(v) ? v.length > 0 : !!String(v == null ? '' : v).trim() && String(v).trim() !== '未知'; }) || !!(npc && ((Array.isArray(npc.私密物品) && npc.私密物品.length) || (Array.isArray(npc.自察) && npc.自察.length)));
             const privateExtra = h('div', { className: 'sim-know-list', style: { marginTop: 12 } },
               ['底线', '经验'].map(k => knowField(k, npc && npc[k])), privField('私密物品', npc && npc.私密物品, '名称', [['藏处', '藏处'], ['来历', '来历']]), privField('自察', npc && npc.自察, ['由头', '部位'], [['时刻', '时刻'], ['念头', '念头'], ['感觉', '感觉']]));
-            const privateProfile = buildPrivateProfile(npc, rel, privateDate);
+            const privateProfile = buildPrivateProfile(npc, rel, privateDate, gameId, dps?._revision);
             const privateHasContent = privateProfile.adult && (privateProfile.desire != null || privateProfile.current || privateProfile.kinks.length || privateProfile.sensitive.length || privateProfile.traces.length || privateProfile.publicSide || privateProfile.privateSide || privateHasExtra);
             const actorFoldStyle = h('style', null, '.sim-actor-fold{margin:10px 0;border:1px solid rgba(102,137,165,.18);border-radius:11px;overflow:hidden;background:rgba(102,137,165,.035)}.sim-actor-fold>summary{display:flex;align-items:center;gap:8px;padding:9px 11px;cursor:pointer;list-style:none;color:#5d7e99;font-weight:700}.sim-actor-fold>summary::-webkit-details-marker{display:none}.sim-actor-fold>summary::before{content:"▸";font-size:11px;opacity:.55}.sim-actor-fold[open]>summary::before{transform:rotate(90deg)}.sim-actor-fold>summary:hover{background:rgba(102,137,165,.06)}.sim-actor-fold-count{margin-left:auto;font-size:11px;font-weight:500;opacity:.65}.sim-actor-fold-action{margin-left:auto;display:inline-flex}.sim-actor-fold-count+.sim-actor-fold-action{margin-left:0}.sim-actor-fold-body{padding:0 10px 10px}.sim-actor-fold-body>.sim-panel{margin-top:0}.sim-actor-fold-body>.sim-panel>.sim-panel-h{display:none}.sim-actor-fold-body>.sim-private-panel{margin-top:0;border:0;background:transparent;padding:4px 0 0}.sim-actor-subgroup{margin:7px 0}.sim-actor-subgroup>label{display:block;margin-bottom:4px;font-size:11px;color:var(--sim-t2)}');
             const actorFirstScreenStyle = h('style', null, '.sim-actor-modal .sim-modal-b>*{flex:0 0 auto}.sim-modal.sim-actor-modal>.sim-actor-modal-h{background:#f3f6f8;color:#33434f;border-bottom:1px solid rgba(102,137,165,.16)}.sim-actor-modal-h .nm{color:#33434f}.sim-actor-modal-h .sim-mchip{background:#e4ecf1;color:#557389;border:1px solid rgba(102,137,165,.12)}.sim-actor-modal-h .sim-actor-actions>button{background:#fff;color:#5c7181;border:1px solid rgba(102,137,165,.2);box-shadow:none}.sim-actor-modal-h .sim-actor-actions>button:hover{background:#eaf0f4}.sim-actor-modal-h .sim-actor-actions>button:disabled{opacity:.45}.sim-actor-modal .sim-modal-b>.sim-panel>.sim-panel-h{background:rgba(102,137,165,.055);color:#587a96;border:1px solid rgba(102,137,165,.16);border-radius:10px;padding:8px 11px;font-weight:700}.sim-actor-modal .sim-modal-b>.sim-panel{border-color:rgba(102,137,165,.14)}');
             const actorFold = (id, title, body, { count = null, action = null, when = true } = {}) => {
               if (!body || !when) return null;
               const fold = viewFoldProps(gameId, 'actor:' + (npc?.actorId || nm) + ':' + id, editing);
-              return h('details', { className: 'sim-actor-fold', ...fold },
+              return h('details', { className: 'sim-actor-fold', 'data-actor-section': id, ...fold },
                 h('summary', null, h('span', null, title), count != null ? h('span', { className: 'sim-actor-fold-count' }, count) : null,
                   action ? h('span', { className: 'sim-actor-fold-action', onClick: event => { event.preventDefault(); event.stopPropagation(); } }, action) : null),
                 h('div', { className: 'sim-actor-fold-body' }, body));
             };
+            const actorKey = npc?.actorId || nm, actorFanBody = fanBlock(npc);
+            const actorHasSkills = !!(npc?.技能?.length || (state.simulation?.skills || []).some(skill => skill?.actorId && skill.actorId === npc?.actorId));
+            const actorSections = kind === 'npc' ? [
+              { id: 'basic', label: '基本' }, { id: 'profile', label: '外貌', fold: true }, { id: 'wear', label: '穿着' },
+              NPC_STAR_KEYS.some(k => hasVal(npc?.[k])) ? { id: 'star', label: '演艺', fold: true } : null,
+              privateHasContent ? { id: 'private', label: '私密', fold: true } : null,
+              actorFanBody ? { id: 'fans', label: '舆论', fold: true } : null,
+              tagRow(npc?.代表作品) ? { id: 'works', label: '作品', fold: true } : null,
+              tagRow(npc?.标签) || tagRow(npc?.特点) ? { id: 'tags', label: '标签', fold: true } : null,
+              phase === 'play' && npc ? { id: 'wear-history', label: '历史', fold: true } : null,
+              actorHasSkills ? { id: 'skills', label: '技能', fold: true } : null,
+              rel || c.aff != null || c.tru != null || c.des != null ? { id: 'relations', label: '关系', fold: true } : null
+            ].filter(Boolean) : [];
+            const actorFoldSections = actorSections.filter(section => section.fold);
+            const actorAllOpen = actorFoldSections.length > 0 && actorFoldSections.every(section => viewFoldProps(gameId, 'actor:' + actorKey + ':' + section.id, editing).open);
+            const scrollActorSection = id => setTimeout(() => {
+              const node = document.querySelector('.sim-actor-modal [data-actor-section="' + id + '"]');
+              if (node?.scrollIntoView) node.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }, 0);
+            const openActorSection = id => {
+              if (actorFoldSections.some(section => section.id === id)) viewFoldProps.set(gameId, 'actor:' + actorKey + ':' + id, true);
+              setActorSection(id); setActorQueryMiss(false); setNpcOpen({ ...npcOpen }); scrollActorSection(id);
+            };
+            const locateActorText = () => {
+              const query = String(actorQuery || '').trim(); if (!query) return;
+              const nodes = Array.from(document.querySelectorAll('.sim-actor-modal [data-actor-section]'));
+              const hit = nodes.find(node => String(node.textContent || '').includes(query));
+              if (!hit) { setActorQueryMiss(true); return; }
+              const id = hit.getAttribute('data-actor-section');
+              if (actorFoldSections.some(section => section.id === id)) viewFoldProps.set(gameId, 'actor:' + actorKey + ':' + id, true);
+              setActorSection(id); setActorQueryMiss(false); setNpcOpen({ ...npcOpen });
+              setTimeout(() => {
+                const target = document.querySelector('.sim-actor-modal [data-actor-section="' + id + '"]');
+                target?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+                target?.classList?.add('sim-actor-locate-hit'); setTimeout(() => target?.classList?.remove('sim-actor-locate-hit'), 1200);
+              }, 0);
+            };
+            const actorSequence = [...roster.active, ...roster.archived], actorSequenceIndex = actorSequence.findIndex(item => item.kind === kind && (npcOpen.actorId ? item.n?.actorId === npcOpen.actorId : item.i === npcOpen.i));
+            const switchActor = step => {
+              const item = actorSequence[actorSequenceIndex + step]; if (!item) return;
+              setActorQuery(''); setActorQueryMiss(false); setActorSection('basic');
+              setNpcOpen({ kind: item.kind, actorId: item.n?.actorId || '', i: item.i, editing: false });
+            };
+            const trackActorSection = event => {
+              const root = event.currentTarget, nodes = Array.from(root?.querySelectorAll?.('[data-actor-section]') || []); if (!nodes.length) return;
+              const top = root.getBoundingClientRect().top + 72; let current = 'basic';
+              for (const node of nodes) if (node.getBoundingClientRect().top <= top) current = node.getAttribute('data-actor-section');
+              if (current !== actorSection) setActorSection(current);
+            };
+            const actorNav = actorSections.length ? h('nav', { className: 'sim-actor-nav', 'aria-label': '角色资料分区' },
+              h('div', { className: 'sim-actor-nav-main' },
+                h('button', { type: 'button', className: 'sim-actor-nav-step', title: '上一位角色', 'aria-label': '上一位角色', disabled: actorSequenceIndex <= 0, onClick: () => switchActor(-1) }, '‹'),
+                h('div', { className: 'sim-actor-nav-sections' }, actorSections.map(section => h('button', { type: 'button', key: section.id, className: actorSection === section.id ? 'active' : '', 'aria-current': actorSection === section.id ? 'location' : undefined, onClick: () => openActorSection(section.id) }, section.label))),
+                h('button', { type: 'button', className: 'sim-actor-nav-step', title: '下一位角色', 'aria-label': '下一位角色', disabled: actorSequenceIndex < 0 || actorSequenceIndex >= actorSequence.length - 1, onClick: () => switchActor(1) }, '›')),
+              h('div', { className: 'sim-actor-nav-tools' },
+                h('input', { value: actorQuery, placeholder: '定位资料', 'aria-label': '在角色详情中定位资料', onChange: event => { setActorQuery(event.target.value); setActorQueryMiss(false); }, onKeyDown: event => { if (event.key === 'Enter') locateActorText(); } }),
+                h('button', { type: 'button', onClick: locateActorText }, actorQueryMiss ? '未找到' : '定位'),
+                h('button', { type: 'button', onClick: () => { viewFoldProps.setMany(gameId, actorFoldSections.map(section => 'actor:' + actorKey + ':' + section.id), !actorAllOpen); setNpcOpen({ ...npcOpen }); } }, actorAllOpen ? '全部收起' : '全部展开'))) : null;
             return h(
               'div',
               { className: 'sim-mask', onClick: () => setNpcOpen(null) },
@@ -14001,9 +14127,10 @@ function toggleFans(npc) {
                   h('button', { className: 'sim-modal-x', title: '关闭', 'aria-label': '关闭角色详情', onClick: () => setNpcOpen(null) }, '✕')
                   )
                 ),
+                actorNav,
                 h(
                   'div',
-                  { className: 'sim-modal-b' },
+                  { className: 'sim-modal-b', onScroll: trackActorSection },
                   actorFoldStyle,
                   actorFirstScreenStyle,
                   npc?.actorId && state.simulation?.enabled ? h('section',null,genericView('records',{key:gameId+':'+npc.actorId+':records',actorId:npc.actorId})) : null,
@@ -14015,7 +14142,7 @@ function toggleFans(npc) {
                     : null,
                   h(
                     'div',
-                    { className: 'sim-panel' },
+                    { className: 'sim-panel', 'data-actor-section': 'basic' },
                     h('div', { className: 'sim-panel-h' }, '👤 基本信息'),
                     h(
                       'div',
@@ -14153,9 +14280,11 @@ function toggleFans(npc) {
                   // 演艺资料单独成块：那些值都很长，塞进两列网格会被裁掉（截图里就是这样）
                   actorFold('star', '🎬 演艺资料', editing ? null : starPanel(npc), { count: NPC_STAR_KEYS.filter(k => hasVal(npc?.[k])).length }),
                   actorFold('private', '🔥 私密档案', h(PrivateProfilePanel, {
-                    actor: npc, rel, date: privateDate, action: privateAction, hideHeading: true, hasExtra: privateHasExtra, extra: privateExtra
+                    actor: npc, rel, date: privateDate, gameId, revision: dps?._revision, action: privateAction, hideHeading: true, hasExtra: privateHasExtra, extra: privateExtra,
+                    traceTarget: part => /脚|足/.test(part) ? '袜子' : /胸|乳/.test(part) ? '内衣' : /腿根|下腹|私|阴|耻|臀|小穴/.test(part) ? '内裤' : '',
+                    onTrace: slot => { selectIntimateWear(gameId, npc, slot); openActorSection('wear'); }
                   }), { when: !!privateHasContent, action: privateAction }),
-                  actorFold('fans', '📣 粉丝与舆论', fanBlock(npc)),
+                  actorFold('fans', '📣 粉丝与舆论', actorFanBody),
                   actorFold('works', '📚 代表作品', tagRow(npc && npc.代表作品) ? h('div', { className: 'sim-panel' }, tagRow(npc && npc.代表作品)) : null, { count: Array.isArray(npc?.代表作品) ? npc.代表作品.length : null }),
                   (function () {
                     const labels = tagRow(npc && npc.标签), features = tagRow(npc && npc.特点);
@@ -14187,7 +14316,7 @@ function toggleFans(npc) {
                     const hasWear = !!(npc && npc.穿着 && typeof npc.穿着 === 'object' && Object.keys(npc.穿着).some((k) => String((npc.穿着[k] || {}).物品 || '').trim()));
                     return h(
                       'div',
-                      { className: 'sim-panel' },
+                      { className: 'sim-panel', 'data-actor-section': 'wear' },
                       h('div', { className: 'sim-panel-h' },
                         '👕 穿着',
                         h('button', {
@@ -15035,8 +15164,8 @@ function thinkDrifted(t) {
             if (perfBusy) return;
             setPerfBusy(true); setErr('');
             try {
-              const result = await call('performanceStats', {}, gameId), wear = WearHistoryPanel.stats?.(gameId);
-              const rows = [...(wear ? [wear] : []), ...(result?.items || [])];
+              const result = await call('performanceStats', {}, gameId), wear = WearHistoryPanel.stats?.(gameId), privateStat = privateProfileStats(gameId);
+              const rows = [...(wear ? [wear] : []), ...(privateStat ? [privateStat] : []), ...(result?.items || [])];
               setPerfRows(rows.slice(0, 20));
             } catch (error) { setErr(String(error?.message || error)); }
             finally { setPerfBusy(false); }
