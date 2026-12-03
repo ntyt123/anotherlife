@@ -12234,6 +12234,8 @@ reg('rebuildSummaries', async ({ gameId }) => {
       const j = await readJson(notesFile(gameId));
       const items = j && Array.isArray(j.items) ? j.items : [];
       return items.filter((x) => x && x.id).sort((x, y) => {
+        const pin = Number(y.pinned === true) - Number(x.pinned === true);
+        if (pin) return pin;
         const xo = Number.isFinite(x.order) ? x.order : Infinity;
         const yo = Number.isFinite(y.order) ? y.order : Infinity;
         return xo === yo ? (Number(y.updatedAt) || 0) - (Number(x.updatedAt) || 0) : xo - yo;
@@ -12253,6 +12255,8 @@ reg('rebuildSummaries', async ({ gameId }) => {
           excerpt: String(x.body || '').replace(/\s+/g, ' ').slice(0, 90),
           len: String(x.body || '').length,
           updatedAt: Number(x.updatedAt) || 0,
+          pinned: x.pinned === true,
+          category: String(x.category || '').slice(0, 40),
         })),
         max: NOTES_MAX_ITEMS,
       };
@@ -12264,6 +12268,7 @@ reg('rebuildSummaries', async ({ gameId }) => {
       if (index < 0) throw new Error('这篇笔记已经不在了');
       const target = index + (direction === 'up' ? -1 : 1);
       if (target < 0 || target >= items.length) return { ok: true, moved: false };
+      if ((items[target].pinned === true) !== (items[index].pinned === true)) return { ok: true, moved: false };
       [items[index], items[target]] = [items[target], items[index]];
       await writeNotes(gameId, items.map((item, order) => ({...item, order})));
       return { ok: true, moved: true };
@@ -12272,12 +12277,21 @@ reg('rebuildSummaries', async ({ gameId }) => {
       const items = await readNotes(gameId);
       const it = items.find((x) => String(x.id) === String(id));
       if (!it) throw new Error('这篇笔记已经不在了');
-      return { id: String(it.id), title: String(it.title || ''), body: String(it.body || '') };
+      return { id: String(it.id), title: String(it.title || ''), body: String(it.body || ''), category: String(it.category || '').slice(0, 40), pinned: it.pinned === true };
+  });
+  reg('notesPin', async ({ gameId, id, pinned }) => {
+      const items = await readNotes(gameId);
+      const it = items.find(x => String(x.id) === String(id));
+      if (!it) throw new Error('这篇笔记已经不在了');
+      it.pinned = pinned === undefined ? it.pinned !== true : pinned === true;
+      await writeNotes(gameId, items);
+      return { ok: true, id: String(it.id), pinned: it.pinned };
   });
   /** 保存：id 为空就是新建，返回新 id */
-  reg('notesSave', async ({ gameId, id, title, body }) => {
+  reg('notesSave', async ({ gameId, id, title, body, category, pinned }) => {
       const t = String(title == null ? '' : title).slice(0, 200);
       const bd = String(body == null ? '' : body).slice(0, NOTES_MAX_ONE);
+      const cat = String(category == null ? '' : category).trim().slice(0, 40);
       const items = await readNotes(gameId);
       const now = Date.now();
       const key = String(id || '');
@@ -12286,6 +12300,8 @@ reg('rebuildSummaries', async ({ gameId }) => {
         if (!it) throw new Error('这篇笔记已经不在了');
         it.title = t;
         it.body = bd;
+        if (category !== undefined) it.category = cat;
+        if (pinned !== undefined) it.pinned = pinned === true;
         it.updatedAt = now;
         await writeNotes(gameId, items);
         return { ok: true, id: key, updatedAt: now };
@@ -12294,7 +12310,7 @@ reg('rebuildSummaries', async ({ gameId }) => {
         throw new Error('笔记太多了（最多 ' + NOTES_MAX_ITEMS + ' 篇）');
       }
       const nid = 'n' + now.toString(36) + Math.random().toString(36).slice(2, 6);
-      items.unshift({ id: nid, title: t, body: bd, at: now, updatedAt: now });
+      items.push({ id: nid, title: t, body: bd, category: cat, pinned: pinned === true, at: now, updatedAt: now });
       await writeNotes(gameId, items.map((item, order) => ({...item, order})));
       return { ok: true, id: nid, updatedAt: now };
   });
