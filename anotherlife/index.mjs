@@ -1005,8 +1005,9 @@ async function activeWritingSkill() {
     // 而它读的是这两个全局变量。懒加载，进程内只读一次文件。
     // 之前一直没有调用点 —— scent-lines.json 那 408KB、六档五千句从来没被用过，
     // 气味文案一直走的是内置三池兜底（日志里 [scent] 一次都没出现过）。
-    await loadScentLines();
-    await loadScentUnder();
+    // 固定气味句库只保留在插件目录供维护和以后讨论，不在模拟器运行时读取。
+    // 气味文本仅允许来自模型同步结果；scentTextOf 的固定句库路径也保持禁用。
+
     await transactions.recover(gameId);
     let raw;
     let recoveryInfo = null;
@@ -3402,7 +3403,10 @@ const UNDER_FALLBACK = {
   },
 };
 
+const SCENT_LIBRARY_ENABLED = false;
 function scentTextOf(level, material, sockName, extra, kind, sub) {
+  // 词库文件保留作资料备份；模拟器运行时不再读取或使用固定句库。
+  if (!SCENT_LIBRARY_ENABLED) return '';
   const lv = Math.max(0, Math.min(5, Number(level) || 0));
   // 内衣内裤的款式词跟袜子不是一套（sockLooks 只认船袜/中筒/连裤这些），
   const isUnder = kind === 'under';

@@ -1,26 +1,26 @@
-{
-  "name": "anotherlife",
-  "private": true,
-  "version": "1.3.144",
-  "type": "module",
-  "exports": {
-    ".": "./index.mjs",
-    "./client": "./client.js"
-  },
-  "dsh": {
-    "client": {
-      "platform": "web",
-      "inject": [
-        "dsh-tavern-plugin"
-      ]
-    }
-  },
-  "scripts": {
-    "check": "node --check index.mjs && node --check client.js && node --check lib/data-integrity.mjs && node --check lib/feed-core.mjs && node --check lib/initial-data.mjs && node --check lib/phone-core.mjs && node --check lib/phone-features.mjs && node --check lib/runtime-core.mjs && node --check lib/state-transactions.mjs && node --check lib/history-storage.mjs && node --check lib/state-transfer.mjs && node --check lib/story-parser.mjs && node --check lib/wardrobe-repair.mjs && node --check lib/weibo-core.mjs && node --check lib/phone-context.mjs && node --check lib/phone-story.mjs && node --check lib/story-phone.mjs && node --check lib/story-length.mjs && node --check lib/phone-identity.mjs && node --check lib/feed-story.mjs && node --check lib/npc-profile.mjs && node --check lib/scent-clock.mjs && node --check lib/initial-location.mjs && node --check lib/management-core.mjs && node --check lib/generic-simulation.mjs && node --check lib/generic-host.mjs && node --check lib/generic-client.js && node --check lib/actor-identities.mjs && node --check scripts/build-generic-client.mjs && node scripts/build-generic-client.mjs --check && node --check lib/opening-presets.js && node --check lib/creation-flow.mjs && node --check lib/setup-result.mjs && node --check lib/creation-wardrobe.mjs && node --check lib/writing-style-core.mjs && node --check lib/writing-style-host.mjs && node --check lib/writing-style-client.js && node scripts/build-writing-style-client.mjs --check && node --check lib/writing-style-transfer.mjs && node --check lib/scent-text-sync.mjs && node --check lib/cp-core.mjs && node --check lib/cp-client.js && node --check scripts/build-cp-client.mjs && node scripts/build-cp-client.mjs --check && node --check lib/model-options.mjs && node --check lib/narrative-rules.mjs && node --check lib/writing-contract.mjs && node --check lib/management-assets.mjs && node --check lib/intimacy-core.mjs && node --check lib/intimacy-client.js && node --check scripts/build-intimacy-client.mjs && node scripts/build-intimacy-client.mjs --check && node --check lib/view-folds.js && node --check lib/relations-core.mjs && node --check lib/relations-client.js && node scripts/build-relations-client.mjs --check && node --check lib/settlement-identity.mjs && node --check lib/private-profile.mjs && node --check scripts/build-private-profile.mjs && node scripts/build-private-profile.mjs --check && node --check lib/roster-tools.mjs && node --check lib/data-quality.mjs && node --check scripts/build-roster-tools.mjs && node scripts/build-roster-tools.mjs --check && node --check lib/wear-history.mjs && node --check scripts/build-wear-history.mjs && node scripts/build-wear-history.mjs --check && node --check lib/wear-presentation.mjs && node --check scripts/build-wear-presentation.mjs && node scripts/build-wear-presentation.mjs --check",
-    "test": "node --experimental-vm-modules --test tests/*.test.mjs",
-    "build:generic": "node scripts/build-generic-client.mjs",
-    "build:writing-style": "node scripts/build-writing-style-client.mjs",
-    "build:intimacy": "node scripts/build-intimacy-client.mjs",
-    "build:relations": "node scripts/build-relations-client.mjs"
-  }
+﻿{
+    "name":  "anotherlife",
+    "private":  true,
+    "version":  "1.3.145",
+    "type":  "module",
+    "exports":  {
+                    ".":  "./index.mjs",
+                    "./client":  "./client.js"
+                },
+    "dsh":  {
+                "client":  {
+                               "platform":  "web",
+                               "inject":  [
+                                              "dsh-tavern-plugin"
+                                          ]
+                           }
+            },
+    "scripts":  {
+                    "check":  "node --check index.mjs \u0026\u0026 node --check client.js \u0026\u0026 node --check lib/data-integrity.mjs \u0026\u0026 node --check lib/feed-core.mjs \u0026\u0026 node --check lib/initial-data.mjs \u0026\u0026 node --check lib/phone-core.mjs \u0026\u0026 node --check lib/phone-features.mjs \u0026\u0026 node --check lib/runtime-core.mjs \u0026\u0026 node --check lib/state-transactions.mjs \u0026\u0026 node --check lib/history-storage.mjs \u0026\u0026 node --check lib/state-transfer.mjs \u0026\u0026 node --check lib/story-parser.mjs \u0026\u0026 node --check lib/wardrobe-repair.mjs \u0026\u0026 node --check lib/weibo-core.mjs \u0026\u0026 node --check lib/phone-context.mjs \u0026\u0026 node --check lib/phone-story.mjs \u0026\u0026 node --check lib/story-phone.mjs \u0026\u0026 node --check lib/story-length.mjs \u0026\u0026 node --check lib/phone-identity.mjs \u0026\u0026 node --check lib/feed-story.mjs \u0026\u0026 node --check lib/npc-profile.mjs \u0026\u0026 node --check lib/scent-clock.mjs \u0026\u0026 node --check lib/initial-location.mjs \u0026\u0026 node --check lib/management-core.mjs \u0026\u0026 node --check lib/generic-simulation.mjs \u0026\u0026 node --check lib/generic-host.mjs \u0026\u0026 node --check lib/generic-client.js \u0026\u0026 node --check lib/actor-identities.mjs \u0026\u0026 node --check scripts/build-generic-client.mjs \u0026\u0026 node scripts/build-generic-client.mjs --check \u0026\u0026 node --check lib/opening-presets.js \u0026\u0026 node --check lib/creation-flow.mjs \u0026\u0026 node --check lib/setup-result.mjs \u0026\u0026 node --check lib/creation-wardrobe.mjs \u0026\u0026 node --check lib/writing-style-core.mjs \u0026\u0026 node --check lib/writing-style-host.mjs \u0026\u0026 node --check lib/writing-style-client.js \u0026\u0026 node scripts/build-writing-style-client.mjs --check \u0026\u0026 node --check lib/writing-style-transfer.mjs \u0026\u0026 node --check lib/scent-text-sync.mjs \u0026\u0026 node --check lib/cp-core.mjs \u0026\u0026 node --check lib/cp-client.js \u0026\u0026 node --check scripts/build-cp-client.mjs \u0026\u0026 node scripts/build-cp-client.mjs --check \u0026\u0026 node --check lib/model-options.mjs \u0026\u0026 node --check lib/narrative-rules.mjs \u0026\u0026 node --check lib/writing-contract.mjs \u0026\u0026 node --check lib/management-assets.mjs \u0026\u0026 node --check lib/intimacy-core.mjs \u0026\u0026 node --check lib/intimacy-client.js \u0026\u0026 node --check scripts/build-intimacy-client.mjs \u0026\u0026 node scripts/build-intimacy-client.mjs --check \u0026\u0026 node --check lib/view-folds.js \u0026\u0026 node --check lib/relations-core.mjs \u0026\u0026 node --check lib/relations-client.js \u0026\u0026 node scripts/build-relations-client.mjs --check \u0026\u0026 node --check lib/settlement-identity.mjs \u0026\u0026 node --check lib/private-profile.mjs \u0026\u0026 node --check scripts/build-private-profile.mjs \u0026\u0026 node scripts/build-private-profile.mjs --check \u0026\u0026 node --check lib/roster-tools.mjs \u0026\u0026 node --check lib/data-quality.mjs \u0026\u0026 node --check scripts/build-roster-tools.mjs \u0026\u0026 node scripts/build-roster-tools.mjs --check \u0026\u0026 node --check lib/wear-history.mjs \u0026\u0026 node --check scripts/build-wear-history.mjs \u0026\u0026 node scripts/build-wear-history.mjs --check \u0026\u0026 node --check lib/wear-presentation.mjs \u0026\u0026 node --check scripts/build-wear-presentation.mjs \u0026\u0026 node scripts/build-wear-presentation.mjs --check",
+                    "test":  "node --experimental-vm-modules --test tests/*.test.mjs",
+                    "build:generic":  "node scripts/build-generic-client.mjs",
+                    "build:writing-style":  "node scripts/build-writing-style-client.mjs",
+                    "build:intimacy":  "node scripts/build-intimacy-client.mjs",
+                    "build:relations":  "node scripts/build-relations-client.mjs"
+                }
 }
