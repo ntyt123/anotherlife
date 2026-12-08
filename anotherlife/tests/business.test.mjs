@@ -94,10 +94,10 @@ test('实际生成结算other资产与房屋可保存，不仅底层差分可用
   const entry = await e.api.runTurn(s, '办理公司事务', '办理公司事务', { gameId: 'test' }); await e.api.saveState(s);
   const saved = await e.api.loadState('test'); assert.equal(saved.实体资产[0].名称, '测试公司'); assert.equal(saved.protagonist.住所.length, 2); assert.equal(entry.options.length, 8); assert.ok(entry.diffs.some((d) => d.path[0] === '实体资产')); e.cleanup();
 });
-test('购房没形成现金差分时真实回合记录明确账务问题', async () => {
+test('购房字样不再强制要求房产或现金变化', async () => {
   let e; e = await createHarness({ stream: (o) => (o.tools || []).some((t) => t.name === 'emit_state_update') ? toolStream('emit_state_update', { summary: '买房已签合同。' }) : (o.tools || []).some((t) => t.name === 'complete_records') ? toolStream('complete_records', { protagonist: { 住所: [{ 名称: '新住宅', 总面积: 93 }] } }) : textStream('玩家买了一套房，签了合同，定金先付。') });
   const s = stateOf(e); ready(s); s.config.settle = { provider: 'test', model: 'test-model' };
-  const entry = await e.api.runTurn(s, '办理购房', '办理购房', { gameId: 'test' }); assert.equal(s.protagonist.金钱, 100000); assert.ok(entry.issues.some((x) => x.step === '账务' && x.why.includes('付款'))); assert.ok(entry.issues.some((x) => x.step === '选项')); e.cleanup();
+  const entry = await e.api.runTurn(s, '办理购房', '办理购房', { gameId: 'test' }); assert.equal(s.protagonist.金钱, 100000); assert.ok(!entry.issues.some((x) => x.step === '房产' || x.step === '账务')); assert.ok(entry.issues.some((x) => x.step === '选项')); e.cleanup();
 });
 for (const format of ['bold', 'numbered', 'wide', 'bare', 'split']) test('普通正文选项格式兼容：' + format, () => {
   const rows = ROUTE_NAMES.map((r, i) => format === 'bold' ? '**[' + r + ']** 处理日常事务。' : format === 'numbered' ? (i + 1) + '. **[' + r + ']** 处理日常事务。' : format === 'wide' ? '• 【' + r + '】处理日常事务。' : format === 'bare' ? '**' + r + '**：处理日常事务。' : '[' + r + ']\n处理日常事务。');

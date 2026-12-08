@@ -188,12 +188,8 @@ export function dataIntegrityIssues(before, state, body, modelDiffs = []) {
   const issues = [];
   const noWear = [state.protagonist, ...(state.npcs || [])].filter((n) => n?.姓名 && !['上衣', '下衣'].some((k) => String(n.穿着?.[k]?.物品 || '').trim()));
   if (noWear.length) issues.push({ step: '资料', why: noWear.length + '名角色基础服装待补齐' });
-  const business = businessEvidence(body);
-  const purchase = /房|住宅|别墅/.test(business) && completedHouse.test(business);
-  if (purchase) {
-    if (JSON.stringify(before.protagonist?.住所 || []) === JSON.stringify(state.protagonist?.住所 || []) && JSON.stringify(before.实体资产 || []) === JSON.stringify(state.实体资产 || [])) issues.push({ step: '房产', why: '购房事项尚未形成房屋更新' });
-    if (!modelDiffs.some((d) => d.path?.join('.') === 'protagonist.金钱')) issues.push({ step: '账务', why: '购房付款尚未入账，请核对实际付款金额' });
-  }
+  // 不根据正文中的“买房／购房”字样要求房产或现金必须变化：
+  // 婚前旧房、未来计划、他人房产和转账讨论都不是本轮购房记账依据。
   const detail = JSON.stringify(state.protagonist?.收支?.明细 || []);
   if (/押三付一|首月租金/.test(detail) && JSON.stringify(before.protagonist?.收支) !== JSON.stringify(state.protagonist?.收支) && modelDiffs.some((d) => d.path?.join('.') === 'protagonist.金钱')) issues.push({ step: '账务', why: '首期付款与固定租金需核对账期' });
   return issues;
