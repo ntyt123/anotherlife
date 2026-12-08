@@ -31,7 +31,26 @@ export const NEWS_RULES=[
  '大事写已经发生、可以确认的公开事件（政策发布、节日、行业变动、公开报道的新闻），仍只写时间和内容，不加评价。不要把传闻写成大事，两类内容不互相重复。',
  GOSSIP_RULES
 ].join('\n');
-export function newsGenerationRules(template=NEWS_RULES){return template===NEWS_RULES?NEWS_RULES:String(template)+'\n'+GOSSIP_RULES;}
+export function newsGenerationRules(template=NEWS_RULES){const base=template===NEWS_RULES?NEWS_RULES:String(template)+'\n'+GOSSIP_RULES;return base+'\n'+STORY_NEWS_RULES;}
+export const STORY_NEWS_RULES=[
+ '【剧情公开消息】除普通news外，可另交storyNews；没有符合以下条件的消息时必须省略或返回空数组，不得为凑数主动曝光。',
+ '仅可整理storySources中明确已经发生且已经公开曝光的事件。正文只提到私下协议、秘密关系、隐藏计划或当事人内心，不等于公开曝光；不得把“存在秘密”写成“秘密被曝光”。',
+ '每条storyNews必须含kind、time、content、sourceSeq、sourceEvidence。sourceSeq必须是输入来源轮次；sourceEvidence必须逐字复制该轮一段连续原文（12至400字），这段原文本身要同时包含事件与公开曝光事实，不能只摘人名、协议名称或私密内容。',
+ 'content只能转述该公开证据已经披露的信息，不添加协议原文、私密对话、未公开动机、新的泄露者或新的媒体动作。未经证实的曝光写rumor并保留传闻口径，公开确认才写event。每次最多2条，没有公开事件就不写。',
+ '普通news仍按全局八卦规则选题，不得出现主角或故事NPC；他们只能经storyNews的正文证据链进入，不能用普通news绕过。'
+].join('\n');
+export function storyNewsSources(state){const raw=Number(state?.simulation?.news?.storyScanSeq),scan=Number.isFinite(raw)?raw:-1;return (state?.transcript||[]).filter(x=>x?.role==='assistant'&&Number(x.seq)>scan&&String(x.body||'').trim()).slice(-5).map(x=>({seq:Number(x.seq),body:String(x.body)}));}
+export function mergeStoryNews(state,result){
+ const sources=storyNewsSources(state),bySeq=new Map(sources.map(x=>[Number(x.seq),x.body]));
+ const names=[state?.protagonist?.姓名,...(state?.npcs||[]).map(x=>x?.姓名)].map(x=>String(x||'').trim()).filter(x=>x.length>=2);
+ const hasName=value=>names.some(name=>String(value||'').includes(name));
+ const news=(Array.isArray(result?.news)?result.news:[]).filter(x=>!hasName(x?.content));
+ const story=(Array.isArray(result?.storyNews)?result.storyNews:[]).filter(x=>{
+  const evidence=String(x?.sourceEvidence||'').trim(),body=bySeq.get(Number(x?.sourceSeq));
+  return evidence.length>=12&&evidence.length<=400&&typeof body==='string'&&body.includes(evidence)&&String(x?.content||'').trim()&&String(x?.time||'').trim();
+ }).slice(0,2).map(x=>({kind:x.kind,time:x.time,content:x.content}));
+ return {...result,news:[...news,...story]};
+}
 // 新闻选题只读世界时间，不读主角、剧情、经营资料或旧传闻。
-export function newsRequestContext(state,turn){const world=state?.world||{};return{world:Object.fromEntries(['世界观类型','时代与年份','当前日期时间'].filter(k=>world[k]!=null).map(k=>[k,world[k]])),turn,tasks:{news:true,units:[]}};}
+export function newsRequestContext(state,turn){const world=state?.world||{};return{world:Object.fromEntries(['世界观类型','时代与年份','当前日期时间'].filter(k=>world[k]!=null).map(k=>[k,world[k]])),turn,tasks:{news:true,units:[]},storySources:storyNewsSources(state)};}
 export function cleanNewsItems(state){const items=state?.simulation?.news?.items;if(!Array.isArray(items))return state;for(const item of items)if(item&&typeof item==='object'&&typeof item.content==='string'&&item.content.trim())item.content=cleanNewsContent(item.content).trim();return state;}
