@@ -23,7 +23,7 @@ export function loadClient(callHost = async () => null) {
   const registered = []; let plugin;
   const ui = new Proxy({}, { get: (_, key) => key === 'callHost' ? callHost : (...args) => { registered.push(String(key)); } });
   const window = { __ModuleLoader__: { load({ factory }) { plugin = factory((key) => key === 'react' ? React : key === 'react-dom' ? { createPortal: (value) => value } : {}); } }, localStorage: { getItem: () => null, setItem() {}, removeItem() {} }, document, navigator: { userAgent: 'node' }, location: { href: 'http://test/' }, addEventListener() {}, removeEventListener() {}, setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {}, requestAnimationFrame: () => 0, matchMedia: () => ({ matches: false, addEventListener() {} }), innerWidth: 1200, innerHeight: 800 };
-  const context = vm.createContext({ window, document, navigator: window.navigator, localStorage: window.localStorage, console, setTimeout: window.setTimeout, clearTimeout() {}, setInterval: window.setInterval, clearInterval() {}, requestAnimationFrame: window.requestAnimationFrame, performance: { now: () => 0 }, URL, URLSearchParams, AbortController });
+  const context = vm.createContext({ window, document, navigator: window.navigator, localStorage: window.localStorage, console, setTimeout: window.setTimeout, clearTimeout() {}, setInterval: window.setInterval, clearInterval() {}, requestAnimationFrame: window.requestAnimationFrame, performance: { now: () => 0 }, URL, URLSearchParams, AbortController, DecompressionStream, atob, Blob, Response });
   vm.runInContext(source, context);
   const ctx = { tavernUi: ui, tavern: { apiVersion: 2 }, get: () => null, on() {}, effect() {} };
   plugin.apply(ctx);

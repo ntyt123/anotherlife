@@ -8847,7 +8847,7 @@ if (微博新条.length) {
         catch (error) { perfOutcome = 'error'; throw error; }
         finally { if (PERFORMANCE_STAGES[handleName]) recordPerformance(args.gameId, PERFORMANCE_STAGES[handleName], Date.now() - perfStarted, perfOutcome); }
         if (['getHotsearch', 'refreshHotsearch', 'moreWeibo', 'getMyWeibo'].includes(handleName)) normalizeWeiboCache(result);
-        return replies.pack(result, args.gameId);
+        return replies.pack(result, args.gameId, { compress: args.replyEncoding === 'gzip-base64' });
       });
       registered.push(api);
     } catch (e) {

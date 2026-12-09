@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHistoryStorage} from '../lib/history-storage.mjs';
+import {createReplyStore} from '../lib/runtime-core.mjs';
 import {captureTurnBase, mergeTurnReply, stateBasis, turnReply, receiveStateReply} from '../lib/state-transfer.mjs';
 import {createHarness, clone} from './harness.mjs';
 import {loadClient} from './client-harness.mjs';
@@ -105,6 +106,19 @@ test('缓存释放永久挂起也不影响已经收齐的存档', async () => {
   const value = await receiveStateReply(response, {timeoutMs: 20, read: async (id, index) => ({index, parts: 1, data: text}), release: async () => new Promise(() => {})});
   assert.deepEqual(value, {ok: true});
 });
+test('压缩分片完整往返，旧客户端仍收原文并正常释放', async () => {
+  const store = createReplyStore({limitBytes: 1, chunkChars: 31}), value = {text: '中文衣物与历史。'.repeat(100), nested: {ok: true}};
+  const receive = async receipt => receiveStateReply(receipt, {read: (id, index) => store.read(id, index, 'g'), release: id => store.release(id, 'g')});
+  const legacy = store.pack(value, 'g'); assert.equal(legacy.__simulatorReply.encoding, undefined); assert.deepEqual(await receive(legacy), value);
+  const packed = store.pack(value, 'g', {compress: true}), receipt = packed.__simulatorReply;
+  assert.equal(receipt.encoding, 'gzip-base64'); assert.ok(receipt.parts < legacy.__simulatorReply.parts); assert.ok(receipt.length < JSON.stringify(value).length);
+  assert.deepEqual(await receive(packed), value); assert.equal(store.size, 0);
+});
+test('未知压缩格式明确拒绝，不错误解析为原文', async () => {
+  const store = createReplyStore({limitBytes: 1}), packed = store.pack({text: 'x'.repeat(100)}, 'g', {compress: true});
+  packed.__simulatorReply.encoding = 'unknown';
+  await assert.rejects(() => receiveStateReply(packed, {read: () => store.read(packed.__simulatorReply.id, 0, 'g'), release: () => {}}), /压缩格式不受支持/);
+});
 test('普通非分片结果保持原样', async () => {
   const value = {ok: true}; assert.equal(await receiveStateReply(value, {read: async () => {}, release: async () => {}}), value);
 });
@@ -160,6 +174,18 @@ test('真实客户端：完整分片首轮后只传增量，合并保留全部�
   assert.deepEqual(clone(sent.args.syncBasis), stateBasis(initial));
   assert.equal(releases, 1);
   assert.equal(merged.transcript.length, initial.transcript.length + 2);
+});
+test('真实客户端：声明压缩能力并解压完整状态', async () => {
+  const initial = state(20); initial.gameId = 'test';
+  const store = createReplyStore({limitBytes: 1, chunkChars: 97}); let compressed = false;
+  const client = loadClient(async (name, args) => {
+    if (name.endsWith('/ping')) return {protocol: 16};
+    if (name.endsWith('/get-state')) { compressed = args.replyEncoding === 'gzip-base64'; return store.pack(initial, 'test', {compress: compressed}); }
+    if (name.endsWith('/reply-chunk')) return store.read(args.id, args.index, 'test');
+    if (name.endsWith('/release-reply')) return store.release(args.id, 'test');
+    throw new Error('意外请求 ' + name);
+  });
+  assert.deepEqual(clone(await client.api.call('getState', {}, 'test')), initial); assert.equal(compressed, true); assert.equal(store.size, 0);
 });
 test('真实客户端：旧协议15明确提示重启，不能把新主档交给旧后端', async () => {
   const client = loadClient(async name => name.endsWith('/ping') ? {protocol: 15} : null);

@@ -1,5 +1,6 @@
 import { Buffer } from 'node:buffer';
 import { randomUUID } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
 
 const forbidden = new Set(['__proto__', 'prototype', 'constructor']);
 export function isSafePath(path) {
@@ -68,33 +69,33 @@ export async function readJsonFile(fs, paths) {
 }
 
 // 返回值也有 RPC 体积限制。分片不裁剪正文，不改变存档格式。
-export function createReplyStore({ limitBytes = 2 * 1024 * 1024, chunkChars = 192 * 1024, ttlMs = 300000, maxEntries = 16, clock = Date.now } = {}) {
+export function createReplyStore({ limitBytes = 2 * 1024 * 1024, chunkChars = 192 * 1024, compressedChunkChars = 512 * 1024, ttlMs = 300000, maxEntries = 16, clock = Date.now } = {}) {
   const replies = new Map();
   const prune = () => {
     const now = clock();
     for (const [id, value] of replies) if (value.expires <= now) replies.delete(id);
   };
   return {
-    pack(value, gameId) {
+    pack(value, gameId, { compress = false } = {}) {
       if (value === undefined) return value;
       const json = JSON.stringify(value);
       if (Buffer.byteLength(json, 'utf8') <= limitBytes) return value;
       prune();
       while (replies.size >= maxEntries) replies.delete(replies.keys().next().value);
-      const id = randomUUID();
-      const parts = Math.ceil(json.length / chunkChars);
-      replies.set(id, { json, gameId: String(gameId || ''), expires: clock() + ttlMs });
-      return { __simulatorReply: { id, parts, length: json.length } };
+      const id = randomUUID(), data = compress ? gzipSync(Buffer.from(json, 'utf8')).toString('base64') : json, activeChunkChars = compress ? compressedChunkChars : chunkChars;
+      const parts = Math.ceil(data.length / activeChunkChars);
+      replies.set(id, { data, chunkChars: activeChunkChars, gameId: String(gameId || ''), expires: clock() + ttlMs });
+      return { __simulatorReply: { id, parts, length: data.length, ...(compress ? { encoding: 'gzip-base64' } : {}) } };
     },
     read(id, index, gameId) {
       prune();
       const value = replies.get(String(id));
       if (!value || value.gameId !== String(gameId || '')) throw new Error('传输已过期，请重试');
       const part = Number(index);
-      const parts = Math.ceil(value.json.length / chunkChars);
+      const parts = Math.ceil(value.data.length / value.chunkChars);
       if (!Number.isSafeInteger(part) || part < 0 || part >= parts) throw new Error('分片编号无效');
       value.expires = clock() + ttlMs;
-      return { index: part, parts, data: value.json.slice(part * chunkChars, (part + 1) * chunkChars) };
+      return { index: part, parts, data: value.data.slice(part * value.chunkChars, (part + 1) * value.chunkChars) };
     },
     release(id, gameId) {
       const value = replies.get(String(id));

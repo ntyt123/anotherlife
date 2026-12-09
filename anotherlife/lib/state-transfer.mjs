@@ -44,11 +44,18 @@ export async function withTransferDeadline(promise, timeoutMs, message) {
     return await Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(message)), timeoutMs); })]);
   } finally { clearTimeout(timer); }
 }
+export async function decodeStateReplyText(text) {
+  if (typeof DecompressionStream !== 'function') throw new Error('当前浏览器不支持压缩存档，请更新浏览器后刷新');
+  const binary = atob(text), bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+}
 export async function receiveStateReply(response, {read, release, timeoutMs = 20000, saved = false}) {
   const receipt = response && response.__simulatorReply;
   if (!receipt) return response;
   const message = saved ? '本轮已保存，界面同步超时；请刷新读取存档，不要重复生成。' : '存档读取超时，请重新读取。';
   if (!receipt.id || !Number.isSafeInteger(receipt.parts) || receipt.parts < 1 || !Number.isSafeInteger(receipt.length) || receipt.length < 0) throw new Error('存档传输格式错误');
+  if (receipt.encoding && receipt.encoding !== 'gzip-base64') throw new Error('存档压缩格式不受支持');
   const pieces = new Array(receipt.parts);
   let cursor = 0, stopped = false;
   try {
@@ -61,8 +68,9 @@ export async function receiveStateReply(response, {read, release, timeoutMs = 20
         pieces[index] = part.data;
       }
     }));
-    const json = pieces.join('');
-    if (json.length !== receipt.length) throw new Error('存档传输不完整，请重新读取。');
+    const encoded = pieces.join('');
+    if (encoded.length !== receipt.length) throw new Error('存档传输不完整，请重新读取。');
+    const json = receipt.encoding === 'gzip-base64' ? await decodeStateReplyText(encoded) : encoded;
     return JSON.parse(json);
   } finally {
     stopped = true;
