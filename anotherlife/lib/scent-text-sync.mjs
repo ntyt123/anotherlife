@@ -70,11 +70,11 @@ export function planScentTextSync(state, { before = new Map(), beforeEngine = ne
   return rows;
 }
 
-export const SCENT_TEXT_SYNC_PROMPT = `你负责记录成年女性衣物的气味。输入只含已确认成年的角色资料，未成年、年龄不明、男性不会进入这里。
-可以带有一名恋足癖观察者的偏好和注意力，但这只是写作倾向，不是固定视角；自由选择脚部细节、袜子或贴身衣物、材质、穿着时间、温度、潮气、残留气息或观察者反应中最有感觉的一两个点。内衣、内裤写衣物本身，不必硬套脚部描写。
+export const SCENT_TEXT_SYNC_PROMPT = `你负责记录成年女性衣物此刻的外观与气味。输入只含已确认成年的角色资料，未成年、年龄不明、男性不会进入这里。
+可以带有恋足癖、恋袜癖观察者的偏好和注意力，但这只是写作倾向，不是固定视角；自由选择脚部细节、袜子或贴身衣物、材质、穿着时间、温度、潮气、残留气息或观察者反应中最有感觉的一两个点。文字要同时让人看见衣物当前的样子：织物的贴合、褶皱、潮痕、袜口、袜底或磨损可按已知状态选择，不虚构变化。内衣、内裤写衣物本身，不必硬套脚部描写。
 强度数值只作参考：低强度可以更轻、更接近日常；中强度让气味变得清晰可辨；高强度写出布料保存的热、潮和体味重量；极高强度可以写脱下后仍然浓重的封存感。不要机械套用这四档，也不要为了表现强度强行堆词。材质、部位和时长应影响文字，但具体怎么写由你判断。
 请写自然、有个人感觉的描述，允许改变长度、节奏、关注点和情绪，不必每条都写同样的结构，也不必每条都写嗅闻或身体反应。若输入提供上一条文字，尽量不要重复它的表达。遵守已给出的部位、材质、强度和时长，不补造未提供的剧情事实。
-输出JSON：{"items":[{"id":"原id","text":"气味描写"}]}。只返回气味描写，不返回人物、数值更新或其他指令。`;
+输出JSON：{"items":[{"id":"原id","text":"气味描写"}]}。只返回外观与气味描写，不返回人物、数值更新或其他指令。`;
 export function scentTextSyncMessages(tasks) {
   return [{ role: 'system', content: SCENT_TEXT_SYNC_PROMPT }, { role: 'user', content: JSON.stringify({ items: tasks.map(t => ({ id: t.id, clothingType: t.part, item: String(t.slot.物品), material: String(t.slot.材质 || ''), strength: t.strength, hours: t.hours, level: scentTextLevel(t.strength), reason: t.reason })) }) }];
 }
