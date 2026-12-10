@@ -3,7 +3,7 @@ import assert from'node:assert/strict';
 import fs from'node:fs';
 import{createHarness}from'./harness.mjs';
 import{NPC_PROFILE_RULES,NPC_PROFILE_GENERATION_RULES,protectNpcProfileUpdate}from'../lib/npc-profile.mjs';
-const markers=['【主角意图与角色判断】','【叙事方向与人物目标】','【设定更正与资料同步】'];
+const markers=['【主角意图与角色判断】','【叙事方向与人物目标】','【人物局限与关系变化】','【设定更正与资料同步】'];
 const text=t=>(async function*(){yield{type:'text-delta',index:0,text:t};yield{type:'finish',reason:{kind:'stop'}};})();
 const story=()=>(async function*(){yield{type:'tool-call-delta',id:'g',index:0,name:'game',argumentsDelta:JSON.stringify({game_content:'他收好书，按原定安排走出了房门。街上的人各自忙碌，并没有人替他决定下一步。',options:['去买东西','找同伴聊天','休息一会','去做作业','散步','听音乐','回家','继续等待']})};yield{type:'finish',reason:{kind:'stop'}};})();
 const npc=()=>({姓名:'同伴',性别:'男',生日:'1992-01-01',年龄:33,表性格:'说话直接，习惯先听完对方的解释',里性格:'重视自己的计划，遇事先看实际情况',背景:'早年与主角相识，对主角的选择有过误解。'});
@@ -15,6 +15,7 @@ test('后台结算提示明确支持玩家更正固定资料并提供变更依�
 test('长期摘要规则区分人物判断与设定事实，不固化旧推断',async()=>{const{e}=await env();try{hasRules(e.api.summaryRules({段句数:10}));assert.match(e.api.summaryRules({段句数:10}),/不把.*(?:猜测|推断).*事实/);}finally{e.cleanup();}});
 test('人设补全与生成共享三条规则，旧资料保护不压过明确更正',()=>{hasRules(NPC_PROFILE_RULES);hasRules(NPC_PROFILE_GENERATION_RULES);assert.match(NPC_PROFILE_RULES,/最新.*更正.*优先/);assert.match(NPC_PROFILE_RULES,/长期变化或玩家明确更正/);});
 test('通用规则没有角色或世界专用名字，允许既定冲突和人物变化',()=>{const source=fs.readFileSync(new URL('../lib/narrative-rules.mjs',import.meta.url),'utf8');for(const token of ['罗伊','刘天池','南通','考公','中戏'])assert.ok(!source.includes(token));assert.match(source,/训练/);assert.match(source,/控制/);assert.match(source,/复仇/);assert.match(source,/自我欺骗/);assert.match(source,/角色台词/);});
+test('人物局限与关系变化是通用软约束，不换用冷漠模板',async()=>{const{e,s}=await env();try{const prompt=await e.api.storySystemPrompt(s,'继续日常',{all:true});for(const re of[/不等于成熟正确/,/不强行每轮安排失误/,/不自动产生好感、亲密或信任升级/,/不自动解释成可爱、真实或另一种体贴/,/有依据的自然缓和照常允许/])assert.match(prompt,re);}finally{e.cleanup();}});
 test('现代、修仙、历史和反派视角均获得相同通用边界',async()=>{const{e,s}=await env();try{for(const world of ['现代都市','修仙宗门','历史战争','反派视角']){s.world.世界观类型=world;const prompt=await e.api.storySystemPrompt(s,'继续',{all:true});hasRules(prompt);assert.ok(prompt.includes(world));}}finally{e.cleanup();}});
 test('模型给出明确设定更正与既有依据时，背景能通过正常结算并回滚',async()=>{const{e,s}=await env();try{const before=s.npcs[0].背景,newBackground='与主角相识多年，实际认可主角的选择，只是不善于直接说出赞许。';const diffs=e.api.settleToDiffs(s,{chars:[{姓名:'同伴',背景:newBackground,固定资料变更依据:'玩家在本轮以设定层明确更正同伴态度，旧资料中的误解不再成立'}]});e.api.applyDiffs(s,diffs);assert.equal(s.npcs[0].背景,newBackground);e.api.rollbackDiffs(s,diffs);assert.equal(s.npcs[0].背景,before);}finally{e.cleanup();}});
 test('普通台词或无变更依据不能冲掉已有性格，动态状态仍可更新',()=>{const old=npc(),next=protectNpcProfileUpdate(old,{背景:'本轮突然换成完全相反的生活经历与观点。',当前状态:'站在门口'});assert.equal(next.背景,undefined);assert.equal(next.当前状态,'站在门口');});
