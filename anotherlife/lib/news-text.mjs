@@ -1,3 +1,5 @@
+import { contextTranscript } from './context-exclusion.mjs';
+
 export const NEWS_MIN_EACH=5;
 const RUMOR_META=/(未经(?:独立)?核实|未经证实|尚未证实|有待证实|莫衷一是|小道消息|坊间传闻|据传|有人称|据说)/gu;
 // 只去掉机制免责，不删否认、未回应、证据不足等会影响消息含义的口径。
@@ -39,7 +41,7 @@ export const STORY_NEWS_RULES=[
  'content只能转述该公开证据已经披露的信息，不添加协议原文、私密对话、未公开动机、新的泄露者或新的媒体动作。未经证实的曝光写rumor并保留传闻口径，公开确认才写event。每次最多2条，没有公开事件就不写。',
  '普通news仍按全局八卦规则选题，不得出现主角或故事NPC；他们只能经storyNews的正文证据链进入，不能用普通news绕过。'
 ].join('\n');
-export function storyNewsSources(state){const raw=Number(state?.simulation?.news?.storyScanSeq),scan=Number.isFinite(raw)?raw:-1;return (state?.transcript||[]).filter(x=>x?.role==='assistant'&&Number(x.seq)>scan&&String(x.body||'').trim()).slice(-5).map(x=>({seq:Number(x.seq),body:String(x.body)}));}
+export function storyNewsSources(state){const raw=Number(state?.simulation?.news?.storyScanSeq),scan=Number.isFinite(raw)?raw:-1;return contextTranscript(state).filter(x=>x?.role==='assistant'&&Number(x.seq)>scan&&String(x.body||'').trim()).slice(-5).map(x=>({seq:Number(x.seq),body:String(x.body)}));}
 export function mergeStoryNews(state,result){
  const sources=storyNewsSources(state),bySeq=new Map(sources.map(x=>[Number(x.seq),x.body]));
  const names=[state?.protagonist?.姓名,...(state?.npcs||[]).map(x=>x?.姓名)].map(x=>String(x||'').trim()).filter(x=>x.length>=2);

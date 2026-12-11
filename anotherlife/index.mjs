@@ -47,6 +47,7 @@ import {plainStoryFallback} from './lib/story-fallback.mjs';
 import {mergeActorGroup,isProtagonistEntry} from './lib/roster-tools.mjs';
 import {buildDataQualityReport} from './lib/data-quality.mjs';
 import { ROUTE_NAMES, stripNoteTags, optionLineText, isOptionLine, collectOptionLines, splitTrailingOptions, splitStory, stripStoryPlaceholder } from './lib/story-parser.mjs';
+import { contextTranscript, isExcludedFromContext } from './lib/context-exclusion.mjs';
 /**
  * 人生模拟器 — 宿主侧（stage 2a：完整数据层）
  *
@@ -4861,7 +4862,7 @@ function guessSockStrength(txt, scent, seed) {
       .slice(-2)
       .map((x) => x.body || '');
     const asst = t
-      .filter((x) => x.role === 'assistant')
+      .filter((x) => x.role === 'assistant' && !isExcludedFromContext(x))
       .slice(-1)
       .map((x) => x.body || '');
     return [String(input || '')].concat(users).concat(asst).join('\n');
@@ -6096,7 +6097,7 @@ let aiPickFail = '';
     const cat = E.slice(0, 160)
       .map((e) => e.id + ' | ' + e.hint)
       .join('\n');
-    const recent = (s.transcript || [])
+    const recent = contextTranscript(s)
       .slice(-6)
       .map((t) => (t.role === 'user' ? '玩家：' : '叙事：') + (t.body || ''))
       .join('\n');
@@ -7445,7 +7446,7 @@ async function settleSystemPrompt(s, gameId, body, phoneBridge) {
   const NSFW_HINT = /(做爱|性爱|情事|上床|高潮|射精|插入|舔|含住|亲吻|接吻|吻住|吻上|舌吻|乳房|乳尖|胸罩|臀|腿根|大腿内侧|私处|性器|下身|赤裸|全裸|脱光|脱掉|脱去|解扣|褪下|呻吟|喘息|发情|情欲|爱抚|抚摸|揉捏|体液|避孕|勾引|搂住|贴上来|压在身下)/;
   function nsfwActive(s, body) {
     const text = [String(body || '')];
-    const tr = Array.isArray(s && s.transcript) ? s.transcript : [];
+    const tr = contextTranscript(s);
     const last = tr.length ? tr[tr.length - 1] : null;
     if (last && last.body) text.push(String(last.body));
     return NSFW_HINT.test(text.join('\n'));
@@ -8441,7 +8442,7 @@ if (微博新条.length) {
     const 限 = isFinite(上限) && 上限 >= 0 ? Math.floor(上限) : 12000;
     const parts = [];
     (s.transcript || []).forEach(function (t) {
-      if (t.seq < from || t.seq > to) return;
+      if (t.seq < from || t.seq > to || isExcludedFromContext(t)) return;
       if (t.role === 'user') {
         parts.push('【第 ' + t.seq + ' 轮 · 玩家行动】' + String(t.body || '').trim());
         return;
@@ -8656,7 +8657,7 @@ if (微博新条.length) {
    */
   function recentSection(s, n) {
     const rounds = Math.max(0, Math.floor(Number(n) || 0));
-    const list = Array.isArray(s.transcript) ? s.transcript : [];
+    const list = contextTranscript(s);
     if (!list.length) return '';
     // 一轮 = 同一个 seq 下的「玩家行动 + 叙事」两条
     const seqs = [];
@@ -9042,6 +9043,19 @@ if (微博新条.length) {
     Object.keys(patch || {}).forEach((k) => {
       setByPath(s, [k], patch[k]);
     });
+    await saveState(s);
+    return withKeyStatus(s);
+  });
+
+  reg('setTurnContext', async ({ gameId, seq, includeInContext }) => {
+    const gid = String(gameId || '');
+    if (RUNNING.has(gid)) throw new Error('请等待当前生成结束再调整前文开关');
+    if (typeof includeInContext !== 'boolean') throw new Error('前文开关参数无效');
+    const s = await loadState(gameId);
+    const entry = (s.transcript || []).find(t => t && t.role === 'assistant' && Number(t.seq) === Number(seq));
+    if (!entry) throw new Error('没有找到这条 AI 回复');
+    if (includeInContext) delete entry.excludeFromContext;
+    else entry.excludeFromContext = true;
     await saveState(s);
     return withKeyStatus(s);
   });
@@ -10688,7 +10702,7 @@ const HUMAN_MSG = [
     if (!sources.length) return { ok: true, items: [] };
 
     // 最近两轮正文给个氛围，别让动态跟剧情脱节
-    const as = (s.transcript || []).filter((t) => t.role === 'assistant').slice(-2);
+    const as = contextTranscript(s).filter((t) => t.role === 'assistant').slice(-2);
     const recent = as.map((t) => '（第 ' + t.seq + ' 轮）' + String(t.body || '').slice(0, 400)).join('\n');
 
     const sys = [
@@ -11507,7 +11521,7 @@ function weiboCachePath(gid) {
 
 /** 取最近 N 轮的正文梗概（给热搜生成当背景，只要发生了什么，不要细节）。 */
 function 近轮梗概(s, n) {
-  const list = (s.transcript || []).filter((t) => t && t.role !== 'user').slice(-n);
+  const list = contextTranscript(s).filter((t) => t && t.role !== 'user').slice(-n);
   const out = [];
   list.forEach((t) => {
     const sum = String(t.summary || '').trim();
@@ -12124,7 +12138,7 @@ reg('rebuildSummaries', async ({ gameId }) => {
     const c = String(t.summary || '');
     return c.indexOf('时间：') >= 0 && c.indexOf('地点：') >= 0 && c.indexOf('发生的事：') >= 0;
   };
-  const 全助 = (s.transcript || []).filter((t) => t && t.role !== 'user' && String(t.body || '').trim());
+  const 全助 = contextTranscript(s).filter((t) => t && t.role !== 'user' && String(t.body || '').trim());
   const 助 = 全助.filter((t) => !已是三段式(t));
   const 跳过 = 全助.length - 助.length;
   if (!全助.length) throw new Error('这局还没有正文');
@@ -12978,7 +12992,7 @@ reg('rebuildSummaries', async ({ gameId }) => {
 
   /** 正文目录：让模型知道有哪些轮次、大致讲了什么，再决定搜什么 */
   function transcriptIndex(s, limit) {
-    const list = Array.isArray(s.transcript) ? s.transcript : [];
+    const list = contextTranscript(s);
     if (!list.length) return '';
     const n = limit || 40;
     const start = Math.max(0, list.length - n);
@@ -13005,7 +13019,7 @@ reg('rebuildSummaries', async ({ gameId }) => {
  * 对话模式没有工具，所以直接把这部分原文带上 —— 有它就能答大部分基础问题。
  */
 function recentBodies(s, rounds) {
-  const list = Array.isArray(s.transcript) ? s.transcript : [];
+  const list = contextTranscript(s);
   const n2 = Math.max(1, Number(rounds) || 2) * 2;
   const take = list.slice(-n2);
   const parts = [];
@@ -13043,7 +13057,7 @@ function recentBodies(s, rounds) {
         const q = String(a.query || '').trim();
         if (!q) return '（关键词是空的）';
         const hits = [];
-        const list = Array.isArray(s.transcript) ? s.transcript : [];
+        const list = contextTranscript(s);
         for (const t of list) {
           const body = String(t.body || '');
           let idx = body.indexOf(q);
@@ -13063,7 +13077,7 @@ function recentBodies(s, rounds) {
         const to = Math.min(Number(a.to) || from, from + 1);
         if (!Number.isFinite(from)) return '（from 要给数字）';
         const out = [];
-        (Array.isArray(s.transcript) ? s.transcript : []).forEach((t) => {
+        contextTranscript(s).forEach((t) => {
           if (t.seq < from || t.seq > to) return;
           const body = String(t.body || '');
           const head = '【第' + t.seq + '轮 · ' + (t.role === 'user' ? '玩家' : '叙事') + '】';

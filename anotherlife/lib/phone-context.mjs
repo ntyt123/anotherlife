@@ -1,4 +1,5 @@
 import { readNpcProfile } from './npc-profile.mjs';
+import { isExcludedFromContext } from './context-exclusion.mjs';
 // 手机上下文只读取现有资料，不生成或回写人物事实。
 const text=v=>typeof v==='string'?v.trim():'';
 const list=v=>Array.isArray(v)?v:[];
@@ -40,7 +41,7 @@ export function phoneMissingPersonality(members){
 export function phoneStoryMemory(state,names,{maxTurns=3,maxChars=4000}={}){
   const wanted=[...new Set(list(names).map(text).filter(Boolean))];if(!wanted.length)return'';
   const found=[],turns=list(state?.transcript);let used=0;
-  for(let k=turns.length-1;k>=0&&found.length<maxTurns;k--){const t=turns[k];if(t?.role!=='assistant'||!text(t.body))continue;const body=t.body,ranges=[];
+  for(let k=turns.length-1;k>=0&&found.length<maxTurns;k--){const t=turns[k];if(t?.role!=='assistant'||isExcludedFromContext(t)||!text(t.body))continue;const body=t.body,ranges=[];
     for(const name of wanted){const pos=body.lastIndexOf(name);if(pos>=0)ranges.push([Math.max(0,pos-160),Math.min(body.length,pos+320)])}
     if(!ranges.length)continue;ranges.sort((a,b)=>a[0]-b[0]);const merged=[];
     for(const range of ranges){const last=merged.at(-1);if(last&&range[0]<=last[1])last[1]=Math.max(last[1],range[1]);else merged.push([...range])}

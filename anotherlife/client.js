@@ -1259,6 +1259,9 @@ function createCPPanel(React) {
       '.sim-msg-body{padding:11px 13px}',
       '.sim-msg.user .sim-msg-body{background:rgba(59,130,246,.05)}',
       '.sim-msg.assistant .sim-msg-body{background:rgba(16,185,129,.045)}',
+      '.sim-context-toggle{display:inline-flex;align-items:center;gap:4px;cursor:pointer;white-space:nowrap;font-size:var(--sim-fs-1);font-weight:600;color:#fff;margin-right:3px}',
+      '.sim-context-toggle input{margin:0;accent-color:#047857;cursor:pointer}.sim-context-toggle.off{opacity:.82}',
+      '.sim-msg.sim-context-excluded{border-style:dashed;border-color:rgba(100,116,139,.55)}',
       // 思考过程块
       '.sim-think{border:1px solid var(--sim-bd);border-left:3px solid var(--sim-ac);border-radius:8px;padding:8px 10px;margin-bottom:10px;background:var(--sim-bg);font-size:var(--sim-fs-2);color:var(--sim-t2)}',
       '.sim-think>summary{cursor:pointer;font-weight:700;color:var(--sim-t);font-size:var(--sim-fs-2);user-select:none;list-style:none}',
@@ -2265,11 +2268,11 @@ async function receiveStateReply(response, {read, release, timeoutMs = 20000, sa
         function txFingerprint(state) {
           const list = state && Array.isArray(state.transcript) ? state.transcript : [];
           return list.map((entry) => {
-            if (entry.textVersion) return String(entry.seq) + ':' + entry.role + ':' + entry.textVersion;
+            if (entry.textVersion) return String(entry.seq) + ':' + entry.role + ':' + entry.textVersion + (entry.excludeFromContext ? ':no-context' : '');
             const text = String(entry.body || '');
             let hash = 2166136261;
             for (let index = 0; index < text.length; index++) hash = Math.imul(hash ^ text.charCodeAt(index), 16777619);
-            return String(entry.seq) + ':' + entry.role + ':' + text.length + ':' + (hash >>> 0).toString(36);
+            return String(entry.seq) + ':' + entry.role + ':' + text.length + ':' + (hash >>> 0).toString(36) + (entry.excludeFromContext ? ':no-context' : '');
           }).join('|');
         }
 
@@ -6951,6 +6954,9 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
             setEditingKey('');
             return run(call('editTurnBody', { seq: t.seq, role: t.role, body: v }, gameId), true);
           }
+          function setTurnContext(t) {
+            return run(call('setTurnContext', { seq: t.seq, includeInContext: !!t.excludeFromContext }, gameId), true);
+          }
           function deleteFrom(t) {
             ask('删除第 ' + t.seq + ' 轮及之后的全部内容？不可恢复。').then((ok) => {
               if (!ok) return;
@@ -11074,7 +11080,7 @@ const applyBirth = (text) => setProtagMany({ 生日: text });
             const editing = editingKey === t.role + '-' + t.seq;
             return h(
               'div',
-              { key: key, className: 'sim-msg ' + t.role, 'data-seq': t.seq },
+              { key: key, className: 'sim-msg ' + t.role + (t.excludeFromContext ? ' sim-context-excluded' : ''), 'data-seq': t.seq },
               h(
                 'div',
                 { className: 'sim-role' },
@@ -11084,6 +11090,10 @@ const applyBirth = (text) => setProtagMany({ 生日: text });
                   { className: 'sim-acts-inline' },
                   h('span', { className: 'sim-tok', title: '这一轮正文的字数（不含空白）' }, Array.from(String(t.body || '').replace(/\s/gu, '')).length + ' 字'),
                   h('span', { className: 'sim-tok', title: '按字数估算的 token 数，仅供参考' }, estTokens(t.body) + 'T'),
+                  t.role === 'assistant'
+                    ? h('label', { className: 'sim-context-toggle' + (t.excludeFromContext ? ' off' : ''), title: '关闭后，这条回复不会进入后续正文、摘要或检索提示；正文与变量仍保留。' },
+                        h('input', { type: 'checkbox', checked: !t.excludeFromContext, disabled: busy, onChange: () => setTurnContext(t) }),
+                        h('span', null, t.excludeFromContext ? '不作为前文' : '作为前文')) : null,
                   t.role === 'assistant' && /^:::sms[^\S\r\n]*\r?\n[\s\S]*?^:::[^\S\r\n]*$/mi.test(String(t.body || ''))
                     ? h('button', {className:'sim-ibtn',disabled:busy,title:'同步这段短信到手机，不重新生成',onClick:()=>openStoryPhone(t)},'📩') : null,
                   h('button', { className: 'sim-ibtn', title: '编辑这段文字', onClick: () => startEdit(t) }, '✏️'),
