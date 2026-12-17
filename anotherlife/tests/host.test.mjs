@@ -51,7 +51,7 @@ test('普通神谕不再声明没有工具，保留模型自行判断能力的�
   try {
     await e.call('assistantChat', { gameId: 'test', text: '请查一下今天的最新新闻，并说明来源。' });
     const request = e.requests.at(-1);
-    const prompt = JSON.stringify(request?.messages || request);
+    const prompt = JSON.stringify([request.system, request.messages]);
     assert.doesNotMatch(prompt, /这一轮没有工具可用/);
     assert.doesNotMatch(prompt, /不要写任何工具调用或搜索标记/);
     assert.match(prompt, /如果当前请求支持外部检索能力/);
@@ -72,4 +72,97 @@ test('助手断流重试可执行，失败也清除运行标记', async () => {
   const e = await createHarness({ stream: () => ({ [Symbol.asyncIterator]() { return { next: async () => { throw Error('SSE stream ended without [DONE]'); }, return: async () => ({ done: true }) }; } }) });
   const s = fixture(e); s.config.oracleAgent = false; s.config.assistant = { provider: 'test', model: 'test-model' }; e.seed('test', s);
   await assert.rejects(e.call('assistantChat', { gameId: 'test', text: '测试问题' }), /SSE/); assert.ok(e.requests.length >= 2); assert.equal(e.api.RUNNING.has('test'), false); e.cleanup();
+});
+
+function oracleFixture(e) {
+  const s = fixture(e);
+  s.config.oracleAgent = false;
+  s.config.assistant = { provider: 'test', model: 'test-model' };
+  return s;
+}
+const askOracle = (e, text, extra = {}) => e.call('assistantChat', { gameId: 'test', text, ...extra });
+
+test('普通神谕按 seq 取最近原文，覆盖最新结尾；目录、摘要和原文均遵守作为前文开关', async () => {
+  const e = await createHarness();
+  try {
+    const s = oracleFixture(e);
+    s.config.recentRounds = 3;
+    s.world.当前地点 = '东码头'; s.protagonist.健康状况 = '左肩轻伤';
+    s.transcript = Array.from({ length: 42 }, (_, seq) => ({ seq, role: 'assistant', body: '旧事'.repeat(40) + '超出轮数' }));
+    s.transcript.push(
+      { seq: 42, role: 'user', body: '玩家甲' }, { seq: 42, role: 'assistant', body: '长'.repeat(5000) + '原文甲结尾' },
+      { seq: 43, role: 'user', body: '保留行动' }, { seq: 43, role: 'assistant', body: '排除原文', excludeFromContext: true },
+      { seq: 44, role: 'user', body: '玩家乙' }, { seq: 44, role: 'assistant', body: '新'.repeat(5500) + '最新的末句', ctx: '旧快照' },
+    );
+    s.summaries = [{ start: 0, end: 41, content: '早期安全摘要' }, { start: 42, end: 44, content: '排除摘要' }, { content: '范围不明摘要' }];
+    e.seed('test', s);
+    assert.equal((await askOracle(e, '最后一句是什么？')).ok, true);
+    assert.equal(e.requests.length, 1);
+    const r = e.requests[0], body = r.messages.at(-1).content[0].text;
+    assert.equal(r.tools, undefined);
+    assert.doesNotMatch(r.system + body, /可用的能力|search_transcript|read_turns|list_notes|web_search|超出轮数|排除原文|排除摘要|范围不明摘要|旧快照/);
+    for (const token of ['正文目录','最近 40 条','早期安全摘要','东码头','左肩轻伤','【第42轮·玩家】','原文甲结尾','【第43轮·玩家】','保留行动','【第44轮·叙事】','最新的末句']) assert.ok(body.includes(token), token);
+    assert.ok(body.endsWith('最后一句是什么？'));
+    assert.deepEqual(e.getState('test').transcript, s.transcript);
+  } finally { e.cleanup(); }
+});
+
+test('普通神谕轮数为零跟随总结频率；超过预算留最新末段并明确标注', async () => {
+  const e = await createHarness();
+  try {
+    const s = oracleFixture(e);
+    s.config.recentRounds = 0; s.config.summaryOpts = { every: 1 };
+    s.transcript.push({ seq: 1, role: 'assistant', body: '第一轮' });
+    e.seed('test', s);
+    await askOracle(e, '最近呢？');
+    const body = e.requests[0].messages.at(-1).content[0].text;
+    assert.match(body, /【第1轮·叙事】/); assert.doesNotMatch(body, /【第0轮·叙事】/);
+    s.transcript.push({ seq: 2, role: 'assistant', body: '巨'.repeat(90000) + '最新结尾' });
+    s.summaries = [{ content: '总'.repeat(30000) + '摘要末句' }];
+    e.seed('test', s);
+    await askOracle(e, '现在呢？');
+    const next = e.requests.at(-1).messages.at(-1).content[0].text;
+    assert.match(next, /摘要末句/); assert.match(next, /【第2轮·叙事】\n（受长度限制，仅保留末段）/);
+    assert.match(next, /最新结尾/); assert.ok(next.length < 57000);
+  } finally { e.cleanup(); }
+});
+
+test('普通神谕只返回思考或空白时不保存假回答，重生成失败保留旧答', async () => {
+  const e = await createHarness({ stream: async function* (_, n) {
+    if (n === 1) yield { type: 'text-delta', index: 0, text: '原回答' };
+    else if (n === 2) yield { type: 'reasoning-delta', index: 0, text: '不应出现在回答里的内容' };
+    else yield { type: 'text-delta', index: 0, text: '  ' };
+    yield { type: 'finish', reason: { kind: 'stop' } };
+  } });
+  try {
+    e.seed('test', oracleFixture(e)); await askOracle(e, '原问题');
+    const file = [...e.files.keys()].find(k => k.endsWith('simulator-threads-test.json'));
+    const saved = e.files.get(file); assert.match(saved, /原回答/);
+    const r = await askOracle(e, '原问题', { regenIndex: 1 });
+    assert.equal(r.ok, false); assert.match(r.msg, /没有给出正式回答/);
+    assert.doesNotMatch(JSON.stringify(r), /翻不到正文|不应出现在回答里的内容/);
+    assert.equal((await askOracle(e, '新问题')).ok, false);
+    assert.equal(e.files.get(file), saved); assert.equal(e.api.RUNNING.has('test'), false);
+  } finally { e.cleanup(); }
+});
+
+test('旧版错误问答不回灌也不删除；助手模式仍有目录和读正文工具', async () => {
+  const e = await createHarness();
+  try {
+    const s = oracleFixture(e); e.seed('test', s);
+    await askOracle(e, '正常的上一问');
+    const file = [...e.files.keys()].find(k => k.endsWith('simulator-threads-test.json'));
+    const db = JSON.parse(e.files.get(file));
+    db.threads[0].messages.push({ role: 'user', content: '旧失败提问' }, { role: 'assistant', content: '对话模式没有工具，我翻不到正文。要看具体哪一轮说了什么，点标题栏的 🧭 切到助手模式 —— 那边能查全文。\n\n---\n\n它刚才想这么做：\n旧错误细节' });
+    e.files.set(file, JSON.stringify(db));
+    await askOracle(e, '继续说');
+    const history = JSON.stringify(e.requests.at(-1).messages);
+    assert.match(history, /正常的上一问/); assert.doesNotMatch(history, /旧失败提问|翻不到正文|旧错误细节/);
+    assert.match(e.files.get(file), /旧错误细节/);
+    s.config.oracleAgent = true; e.seed('test', s);
+    await askOracle(e, '查历史');
+    const r = e.requests.at(-1);
+    assert.ok(r.tools.some(t => t.name === 'read_turns')); assert.match(r.system, /search_transcript/);
+    assert.match(JSON.stringify(r.messages), /正文目录/); assert.doesNotMatch(JSON.stringify(r.messages), /【最近正文】/);
+  } finally { e.cleanup(); }
 });

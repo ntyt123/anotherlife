@@ -48,6 +48,7 @@ import {mergeActorGroup,isProtagonistEntry} from './lib/roster-tools.mjs';
 import {buildDataQualityReport} from './lib/data-quality.mjs';
 import { ROUTE_NAMES, stripNoteTags, optionLineText, isOptionLine, collectOptionLines, splitTrailingOptions, splitStory, stripStoryPlaceholder } from './lib/story-parser.mjs';
 import { contextTranscript, isExcludedFromContext } from './lib/context-exclusion.mjs';
+import { plainOracleSystem, plainOracleBackground, recentBodies } from './lib/oracle-context.mjs';
 /**
  * 人生模拟器 — 宿主侧（stage 2a：完整数据层）
  *
@@ -12991,11 +12992,10 @@ reg('rebuildSummaries', async ({ gameId }) => {
   }
 
   /** 正文目录：让模型知道有哪些轮次、大致讲了什么，再决定搜什么 */
-  function transcriptIndex(s, limit) {
+  function transcriptIndex(s, agentOn) {
     const list = contextTranscript(s);
     if (!list.length) return '';
-    const n = limit || 40;
-    const start = Math.max(0, list.length - n);
+    const start = Math.max(0, list.length - 40);
     const rows = [];
     for (let i = start; i < list.length; i++) {
       const t = list[i] || {};
@@ -13006,30 +13006,11 @@ reg('rebuildSummaries', async ({ gameId }) => {
       );
     }
     return (
-      '【正文目录】共 ' + list.length + ' 轮' +
-      (start > 0 ? '（下面只列最近 ' + rows.length + ' 轮，更早的用 search_transcript 找）' : '') +
+      '【正文目录】共 ' + list.length + ' 条消息' +
+      (start > 0 ? '（只列最近 ' + rows.length + ' 条' + (agentOn ? '，更早的用 search_transcript 找' : '') + '）' : '') +
       '\n' + rows.join('\n')
     );
   }
-
-/**
- * 最近几轮的正文原文（不是目录）。
- *
- * 目录只有「每轮前 50 字」，问「刚才那句话怎么说的」根本答不上来。
- * 对话模式没有工具，所以直接把这部分原文带上 —— 有它就能答大部分基础问题。
- */
-function recentBodies(s, rounds) {
-  const list = contextTranscript(s);
-  const n2 = Math.max(1, Number(rounds) || 2) * 2;
-  const take = list.slice(-n2);
-  const parts = [];
-  take.forEach((t) => {
-    const body = String((t && t.body) || '').trim();
-    if (!body) return;
-    parts.push('【第' + t.seq + '轮·' + (t.role === 'user' ? '玩家' : '叙事') + '】\n' + body.slice(0, 3000));
-  });
-  return parts.length ? '\n\n【最近正文】\n' + parts.join('\n\n---\n\n') : '';
-}
 
   /** 执行一个工具。永远返回字符串，不抛 —— 工具出错也要让模型看到发生了什么 */
   /**
@@ -13323,7 +13304,7 @@ function recentBodies(s, rounds) {
   }
 
   /**
-   * 神谕的系统提示词。
+   * 神谕助手模式的系统提示词。
    * 和以前的区别：不再塞「最近 6 条正文」—— 它现在有工具，需要什么自己去查。
    * 塞进去反而会诱导它只依据那几条作答，答不全还编。
    */
@@ -13908,92 +13889,71 @@ reg('importCommit', async ({ gameId }) => {
       th.messages = kept;
     }
 
-    // 历史先过一遍压缩：超阈值就把前段压成摘要，只留最近 3 轮
-    const hist = await compressOracleHistory(
-      s,
-      th.messages.map((m) => ({
-        role: m.role === 'assistant' ? 'assistant' : 'user',
-        content: String(m.content || ''),
-      }))
-    );
+    // 只在发给模型的副本中过滤旧版写入的固定失败提示和对应提问，不改原对话。
+    const failed = m => m?.role === 'assistant' && /^对话模式没有工具，我翻不到正文。要看具体哪一轮[\s\S]*?\n\n---\n\n它刚才想这么做：/.test(m.content);
+    const history = th.messages.filter((m, i, all) => !failed(m) && !(m.role === 'user' && failed(all[i + 1])));
+    const hist = await compressOracleHistory(s, history.map(m => ({
+      role: m.role === 'assistant' ? 'assistant' : 'user',
+      content: String(m.content || ''),
+    })));
 
-    const msgs = [{ role: 'system', content: await buildOracleSystem(s, s.gameId || gameId) }];
+    const agentOn = s.config?.oracleAgent !== false;
+    const system = agentOn ? await buildOracleSystem(s, s.gameId || gameId) : plainOracleSystem;
+    const msgs = [{ role: 'system', content: system }];
     hist.forEach((m) => { if (String(m.content || '').trim()) msgs.push(m); });
-    // 每次提问都带一份正文目录，让模型知道该搜哪里
-    msgs.push({ role: 'user', content: say + '\n\n' + transcriptIndex(s) });
+    const index = transcriptIndex(s, agentOn);
+    const content = agentOn ? say + '\n\n' + index : [
+      index, plainOracleBackground(s), recentBodies(s, recentRounds(s)), '【玩家本次提问】\n' + say,
+    ].filter(Boolean).join('\n\n');
+    msgs.push({ role: 'user', content });
 
-    // 流被中途切断（SSE stream ended without [DONE] / ECONNRESET）不是配置问题，
-    // 重试一次通常就好了。别的错误（401、维护中）照旧直接抛给玩家。
-    // 助手模式：开着走 Agent（能调工具去翻正文、查记忆、按时间线核对）；
-    // 关掉就是纯对话 —— 只凭当前上下文回答，和以前一样。
-    // 默认开着，因为翻正文的能力是这个浮窗存在的理由；关掉是给「只想聊两句」的时候用。
-    let out;
     const rn = beginRun(gameId);
     try {
-    const agentOn = !(s.config && s.config.oracleAgent === false);
-    let plainMsgs = msgs;
-    try {
-      if (agentOn) {
-        out = await runOracleAgent(s, msgs, { gameId, tag: '神谕', shouldStop: () => rn.stop });
-      } else {
-        // 对话式：一次问答就完。不替模型宣布当前供应商是否提供原生检索能力，
-        // 让它自行判断能否检索；插件本身仍不在此模式主动挂载工具。
-        plainMsgs = msgs.concat([{ role: 'user', content: '请直接回答；如果当前请求支持外部检索能力且问题需要最新资料，可以自行使用；否则基于现有信息回答，并明确区分已知与不确定。' + recentBodies(s, 2) }]);
-        const plain = await callSlot(s, 'assistant', plainMsgs, {
-          maxTokens: tokOf(s, 'oracle'),
-          tag: '神谕·对话',
+      // 重试复用同一份资料和模式，普通对话不挂载插件工具。
+      const ask = async retry => {
+        if (agentOn) return runOracleAgent(s, msgs, { gameId, tag: retry ? '神谕·重试' : '神谕', shouldStop: () => rn.stop });
+        const text = await callSlot(s, 'assistant', msgs, {
+          maxTokens: tokOf(s, 'oracle'), tag: retry ? '神谕·对话重试' : '神谕·对话',
         });
-        out = { text: String(plain || ''), think: '', trace: [] };
-      }
-    } catch (e) {
-      const why = String((e && e.message) || e);
-      // 流被中途切断（SSE stream ended without [DONE] / ECONNRESET）不是配置问题，
-      // 重试一次通常就好了。别的错误（401、维护中）照旧直接抛给玩家。
-      if (!/SSE|stream ended|without \[DONE\]|ECONNRESET|socket hang up/i.test(why)) throw e;
-      await turnLog('[神谕] 连接被中途断开，重试一次：' + why.slice(0, 120));
-      if (agentOn) {
-        out = await runOracleAgent(s, msgs, { gameId, tag: '神谕·重试', shouldStop: () => rn.stop });
-      } else {
-        const plain2 = await callSlot(s, 'assistant', plainMsgs, {
-          maxTokens: tokOf(s, 'oracle'),
-          tag: '神谕·对话重试',
-        });
-        out = { text: String(plain2 || ''), think: '', trace: [] };
-      }
-    }
-
-    // 对话模式下模型想调工具（正文被剥空、退回了思考过程）：
-    // 别把那段独白当回答丢给玩家 —— 直接说清楚为什么，以及怎么才能查正文。
-    if (!agentOn && /^（这一轮模型只输出了思考过程/.test(String(out.text || ''))) {
-      out = {
-        text: '对话模式没有工具，我翻不到正文。要看具体哪一轮说了什么，点标题栏的 🧭 切到助手模式 —— 那边能查全文。' +
-          '\n\n---\n\n它刚才想这么做：\n' + String(out.text || '').replace(/^（[^）]*）\n\n/, ''),
-        think: out.think || '',
-        trace: out.trace || [],
+        return { text: String(text || ''), think: '', trace: [] };
       };
-    }
-    th.messages.push({ role: 'user', content: say, at: Date.now() });
-    th.messages.push({
-      role: 'assistant',
-      content: String(out.text || ''),
-      think: String(out.think || ''),
-      trace: Array.isArray(out.trace) ? out.trace : [],
-      at: Date.now(),
-    });
-    if (!th.title) th.title = say.replace(/\s+/g, ' ').slice(0, 24);
-    th.updatedAt = Date.now();
-    db.active = th.id;
-    await writeThreads(gameId, db);
+      let out;
+      try {
+        out = await ask(false);
+      } catch (e) {
+        const why = String((e && e.message) || e);
+        if (!/SSE|stream ended|without \[DONE\]|ECONNRESET|socket hang up/i.test(why)) throw e;
+        await turnLog('[神谕] 连接被中途断开，重试一次：' + why.slice(0, 120));
+        out = await ask(true);
+      }
 
-    endRun(gameId);
+      // 思考兜底不是正式回答。失败走客户端错误分支，既不写历史，也不覆盖重生成前的回复。
+      if (!agentOn && /^（这一轮模型只输出了思考过程/.test(out.text)) {
+        return { ok: false, msg: '本次模型只返回了思考过程，没有给出正式回答。请重试或检查神谕输出上限。' };
+      }
+      if (!agentOn && !out.text.trim()) {
+        return { ok: false, msg: rn.stop ? '已停止生成' : '本次模型未返回有效回答，请重试。' };
+      }
+      th.messages.push({ role: 'user', content: say, at: Date.now() });
+      th.messages.push({
+        role: 'assistant',
+        content: String(out.text || ''),
+        think: String(out.think || ''),
+        trace: Array.isArray(out.trace) ? out.trace : [],
+        at: Date.now(),
+      });
+      if (!th.title) th.title = say.replace(/\s+/g, ' ').slice(0, 24);
+      th.updatedAt = Date.now();
+      db.active = th.id;
+      await writeThreads(gameId, db);
 
-    return {
-      ok: true,
-      reply: String(out.text || ''),
-      think: String(out.think || ''),
-      trace: Array.isArray(out.trace) ? out.trace : [],
-      threadId: th.id,
-    };
+      return {
+        ok: true,
+        reply: String(out.text || ''),
+        think: String(out.think || ''),
+        trace: Array.isArray(out.trace) ? out.trace : [],
+        threadId: th.id,
+      };
     } finally { endRun(gameId); }
   });
 
