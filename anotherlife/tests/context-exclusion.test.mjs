@@ -135,12 +135,34 @@ test('实际App每条AI回复都有开关，关闭样式可见，点击调用真
   } finally { e.cleanup(); }
 });
 
-test('开关变化会改变前端正文指纹', async () => {
+test('开关变化不改变前端正文指纹，避免正文滚动跳到最新轮次', async () => {
   const { e } = await env();
   try {
     const before = e.getState('test'), after = clone(before);
     after.transcript.find(t => t.seq === 1 && t.role === 'assistant').excludeFromContext = true;
     const client = loadClient();
-    assert.notEqual(client.api.txFingerprint(before), client.api.txFingerprint(after));
+    assert.equal(client.api.txFingerprint(before), client.api.txFingerprint(after));
+  } finally { e.cleanup(); }
+});
+
+const textOf = node => Array.isArray(node) ? node.map(textOf).join('') : node && typeof node === 'object' ? textOf(node.kids || []) : typeof node === 'string' ? node : '';
+test('同一回复关闭后正文与恢复入口始终可见，再开启仍显示原文', async () => {
+  const { e, s } = await env();
+  try {
+    const client = loadClient((name, args) => e.handles.get(name)(args));
+    client.render('test').functions.initLoaded(s);
+    const find = () => walk(client.render('test').tree).find(n => n.props?.['data-seq'] === 1 && String(n.props?.className || '').startsWith('sim-msg assistant'));
+    const toggle = n => walk(n).find(x => x.type === 'input' && x.props?.type === 'checkbox');
+    let node = find();
+    assert.ok(node); assert.equal(toggle(node).props.checked, true);
+    await toggle(node).props.onChange();
+    node = find(); assert.ok(node, '关闭不能移除回复');
+    assert.match(textOf(node), new RegExp(BAD));
+    assert.match(textOf(node), /不作为前文/);
+    assert.equal(toggle(node).props.checked, false);
+    await toggle(node).props.onChange();
+    node = find(); assert.ok(node);
+    assert.match(textOf(node), new RegExp(BAD));
+    assert.equal(toggle(node).props.checked, true);
   } finally { e.cleanup(); }
 });

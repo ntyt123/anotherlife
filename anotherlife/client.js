@@ -2268,11 +2268,11 @@ async function receiveStateReply(response, {read, release, timeoutMs = 20000, sa
         function txFingerprint(state) {
           const list = state && Array.isArray(state.transcript) ? state.transcript : [];
           return list.map((entry) => {
-            if (entry.textVersion) return String(entry.seq) + ':' + entry.role + ':' + entry.textVersion + (entry.excludeFromContext ? ':no-context' : '');
+            if (entry.textVersion) return String(entry.seq) + ':' + entry.role + ':' + entry.textVersion;
             const text = String(entry.body || '');
             let hash = 2166136261;
             for (let index = 0; index < text.length; index++) hash = Math.imul(hash ^ text.charCodeAt(index), 16777619);
-            return String(entry.seq) + ':' + entry.role + ':' + text.length + ':' + (hash >>> 0).toString(36) + (entry.excludeFromContext ? ':no-context' : '');
+            return String(entry.seq) + ':' + entry.role + ':' + text.length + ':' + (hash >>> 0).toString(36);
           }).join('|');
         }
 
