@@ -58,6 +58,16 @@ test('普通神谕不再声明没有工具，保留模型自行判断能力的�
     assert.equal(request?.tools, undefined);
   } finally { e.cleanup(); }
 });
+test('剧情策划只读当前剧情，不写神谕记录或存档', async () => {
+  const e = await createHarness(); const s = fixture(e); s.config.assistant = { provider: 'test', model: 'test-model' }; e.seed('test', s);
+  try {
+    const before = e.files.get(e.api.statePath('test'));
+    const result = await e.call('planNextScene', { gameId: 'test' });
+    assert.equal(result.ok, true); assert.match(result.text, /测试正文/);
+    assert.equal(e.files.get(e.api.statePath('test')), before);
+    assert.match(JSON.stringify(e.requests.at(-1)), /下一场剧情策划/);
+  } finally { e.cleanup(); }
+});
 test('助手断流重试可执行，失败也清除运行标记', async () => {
   const e = await createHarness({ stream: () => ({ [Symbol.asyncIterator]() { return { next: async () => { throw Error('SSE stream ended without [DONE]'); }, return: async () => ({ done: true }) }; } }) });
   const s = fixture(e); s.config.oracleAgent = false; s.config.assistant = { provider: 'test', model: 'test-model' }; e.seed('test', s);

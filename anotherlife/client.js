@@ -1548,6 +1548,11 @@ function createCPPanel(React) {
       '.sim-input{display:flex;gap:8px;padding:10px 12px;align-items:flex-start}',
       '.sim-opts-btn{flex:0 0 auto;width:42px;height:44px;border-radius:10px;border:1px solid var(--sim-bd);background:transparent;color:var(--sim-t);font-size:var(--sim-fs-6);cursor:pointer;line-height:1;font-family:inherit}',
       '.sim-opts-btn:hover{border-color:var(--sim-ac)}',
+      '.sim-plan-btn{flex:0 0 auto;width:42px;height:44px;border-radius:10px;border:1px solid var(--sim-bd);background:transparent;color:var(--sim-t);font-size:var(--sim-fs-6);cursor:pointer;line-height:1;font-family:inherit}',
+      '.sim-plan-btn:hover{border-color:var(--sim-ac)}.sim-plan-btn:disabled{opacity:.35;cursor:default}',
+      '.sim-plan-modal{width:min(860px,calc(100vw - 24px));max-height:min(780px,calc(100vh - 24px))}',
+      '.sim-plan-body{min-width:0}.sim-plan-text{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.8;font-size:var(--sim-fs-3);max-height:52vh;overflow:auto;padding:10px 12px;border:1px solid var(--sim-bd);border-radius:9px;background:var(--sim-bg)}',
+      '.sim-plan-empty{padding:28px 12px;text-align:center;color:var(--sim-mut);line-height:1.7}.sim-plan-actions{display:flex;gap:8px;flex-wrap:wrap}',
       '.sim-opts-btn.on{border-color:var(--sim-ac);background:var(--sim-ac);color:var(--sim-acfg)}',
       '.sim-opts-btn:disabled{opacity:.35;cursor:default}',
       '.sim-select{flex:1;min-width:0;max-width:100%;background:var(--sim-bg);border:1px solid var(--sim-bd);border-radius:8px;color:var(--sim-t);padding:7px 10px;font-size:var(--sim-fs-2);font-family:inherit;cursor:pointer}',
@@ -5784,6 +5789,10 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
             return () => document.removeEventListener('keydown', onKey);
           }, [openTip]);
           const [optsOpen, setOptsOpen] = React.useState(false); // 输入框上方的行动选项面板
+          const [planOpen, setPlanOpen] = React.useState(false);
+          const [planBusy, setPlanBusy] = React.useState(false);
+          const [planText, setPlanText] = React.useState('');
+          const [planErr, setPlanErr] = React.useState('');
           const [models, setModels] = React.useState(loadModelCache()); // 各槽位拉到的模型列表（有缓存就先用缓存）
           const assetDetailsGameRef = React.useRef(gameId);
           assetDetailsGameRef.current = gameId;
@@ -16442,6 +16451,33 @@ sysMeta ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, sysMeta) 
             );
           }
 
+          function requestPlan() {
+            if (planBusy || busy) return;
+            setPlanBusy(true); setPlanErr(''); setPlanText('');
+            Promise.resolve(call('planNextScene', {}, gameId)).then((r) => {
+              setPlanText(String(r && r.text || ''));
+            }).catch((e) => { setPlanErr(msg(e)); }).finally(() => setPlanBusy(false));
+          }
+          const planPanel = planOpen ? h(
+            'div',
+            { className: 'sim-mask', onClick: () => setPlanOpen(false) },
+            h('div', { className: 'sim-modal sim-plan-modal', onClick: (e) => e.stopPropagation() },
+              h('div', { className: 'sim-modal-h' },
+                h('div', { className: 'who' }, h('div', { className: 'nm' }, '🧭 剧情策划'), h('div', { className: 'chips' }, h('span', { className: 'sim-mchip' }, '下一场提案'))),
+                h('button', { className: 'sim-modal-x', title: '关闭', onClick: () => setPlanOpen(false) }, '✕')
+              ),
+              h('div', { className: 'sim-modal-b sim-plan-body' },
+                h('div', { className: 'sim-hint' }, '只提供创作草案，不会自动推进剧情；选中后可填入输入框继续修改。'),
+                planBusy ? h('div', { className: 'sim-plan-empty' }, '正在分析近期剧情……') : planErr ? h('div', { className: 'sim-err' }, planErr) : planText ? h('div', { className: 'sim-plan-text' }, planText) : h('div', { className: 'sim-plan-empty' }, '点击下方按钮生成4个下一场提案。'),
+                h('div', { className: 'sim-plan-actions' },
+                  h(Btn, { disabled: planBusy || busy, primary: true, onClick: requestPlan }, planText ? '重新生成' : '生成下一场策划'),
+                  planText ? h(Btn, { disabled: planBusy, onClick: () => { setInput('请参考以下下一场剧情策划，自行取舍后继续，不要机械照抄：\n\n' + planText); setPlanOpen(false); } }, '填入输入框') : null,
+                  h(Btn, { disabled: planBusy, onClick: () => setPlanOpen(false) }, '关闭')
+                )
+              )
+            )
+          ) : null;
+
           const inputBar =
             phase === 'play'
               ? h(
@@ -16449,6 +16485,7 @@ sysMeta ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, sysMeta) 
                   { className: 'sim-input-wrap' },
                   busy || stage ? stageBar() : null,
                   optsPanel,
+                  planPanel,
                   genericPending.length ? h(GenericPending, { key: String(gameId) + ':pending', actions: genericPending, busy, onChange: actions => setGenericPendingGroup({gameId,actions}) }) : null,
                   h(
                     'div',
@@ -16462,6 +16499,11 @@ sysMeta ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, sysMeta) 
                         onClick: () => setOptsOpen((v) => !v),
                       },
                       '🎯'
+                    ),
+                    h(
+                      'button',
+                      { className: 'sim-plan-btn', title: '剧情策划', disabled: busy || planBusy, onClick: () => { setPlanOpen(true); } },
+                      '🧭'
                     ),
                     h('textarea', {
                       value: input,

@@ -12,6 +12,14 @@ test('手机备选项长文本允许收缩换行且不固定行高', () => {
   assert.match(css, /\.sim-opt \.sim-body-text\{[^}]*overflow-wrap:anywhere/);
   assert.match(css, /\.sim-opt \.sim-body-text\{[^}]*line-height:1\.55/);
 });
+test('剧情策划按钮独立于备选项并可填入输入框，不写神谕记录', () => {
+  const client = loadClient();
+  assert.match(client.source, /className: 'sim-plan-btn'/);
+  assert.match(client.source, /call\('planNextScene'/);
+  assert.match(client.source, /className: 'sim-modal sim-plan-modal'/);
+  assert.match(client.source, /填入输入框/);
+  assert.match(client.source, /不会自动推进剧情/);
+});
 test('前端实际 factory/apply 可以加载并完成注册', () => {
   const client = loadClient(); assert.ok(client.registered.includes('registerComposerAction')); assert.ok(client.registered.includes('registerPanel'));
 });

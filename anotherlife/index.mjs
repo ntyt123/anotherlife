@@ -14002,6 +14002,38 @@ reg('importCommit', async ({ gameId }) => {
    * 自动那条（settleMonthly）看的是剧情月份 —— 那取决于模型怎么推进日期，
    * 剧情几天内走完几十轮就永远不跨月。这个按钮用来兜底。
    */
+  reg('planNextScene', async ({ gameId }) => {
+    const s = await loadState(gameId);
+    const gid = String(gameId || '');
+    const run = beginRun(gid);
+    try {
+      const w = s.world || {}, p = s.protagonist || {};
+      const recent = recentSection(s, 6) || '（暂无可用的近期正文）';
+      const prompt = [
+        '你是轻喜剧故事的下一场剧情策划，不是正文作者。',
+        '根据当前故事状态，设计下一场值得写的场景，避免把剧情写成平淡流水账。',
+        '只输出4个彼此明显不同的场景提案，每个提案使用以下格式：',
+        '【场景标题】',
+        '出场人物：',
+        '具体发生的事：',
+        '各自不同的打算：',
+        '轻喜剧冲突来源：',
+        '适合长度：一轮／两三轮／小段落',
+        '不要自动推进：',
+        '要求：至少一个提案不围绕主角；不要每个提案都用误会、吃饭、排练或暧昧；不要安排重大事故，不要替玩家决定最终选择；让笑点来自人物目的错位、具体事务和现实摩擦。',
+        '当前世界：' + String(w.世界名称 || w.时代与年份 || w.描述 || '').slice(0, 500),
+        '当前时间：' + String(w.当前日期时间 || '').slice(0, 80),
+        '主角：' + String(p.姓名 || '') + ' · ' + String(p.身份 || ''),
+        '近期剧情：\\n' + recent,
+      ].join('\\n');
+      const text = await callSlot(s, 'assistant', [
+        { role: 'system', content: prompt },
+        { role: 'user', content: '请提出下一场策划，不要续写正文。' },
+      ], { maxTokens: Math.min(16000, Math.max(6000, tokOf(s, 'oracle'))), tag: '剧情策划' });
+      return { ok: true, text: String(text || '') };
+    } finally { endRun(gid); }
+  });
+
   reg('settleNow', async ({ gameId }) => {
     const s = await loadState(gameId);
     const p = s.protagonist || {};
