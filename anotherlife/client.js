@@ -1550,7 +1550,8 @@ function createCPPanel(React) {
       '.sim-opts-btn:hover{border-color:var(--sim-ac)}',
       '.sim-plan-btn{flex:0 0 auto;width:42px;height:44px;border-radius:10px;border:1px solid var(--sim-bd);background:transparent;color:var(--sim-t);font-size:var(--sim-fs-6);cursor:pointer;line-height:1;font-family:inherit}',
       '.sim-plan-btn:hover{border-color:var(--sim-ac)}.sim-plan-btn:disabled{opacity:.35;cursor:default}',
-      '.sim-plan-modal{width:min(860px,calc(100vw - 24px));max-height:min(780px,calc(100vh - 24px))}',
+      '.sim-plan-mask{position:fixed;inset:0;padding:12px;z-index:100}',
+      '.sim-plan-modal{width:min(860px,calc(100vw - 24px));max-height:calc(100vh - 24px)}',
       '.sim-plan-body{min-width:0}.sim-plan-text{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.8;font-size:var(--sim-fs-3);max-height:52vh;overflow:auto;padding:10px 12px;border:1px solid var(--sim-bd);border-radius:9px;background:var(--sim-bg)}',
       '.sim-plan-empty{padding:28px 12px;text-align:center;color:var(--sim-mut);line-height:1.7}.sim-plan-actions{display:flex;gap:8px;flex-wrap:wrap}',
       '.sim-opts-btn.on{border-color:var(--sim-ac);background:var(--sim-ac);color:var(--sim-acfg)}',
@@ -16460,7 +16461,7 @@ sysMeta ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, sysMeta) 
           }
           const planPanel = planOpen ? h(
             'div',
-            { className: 'sim-mask', onClick: () => setPlanOpen(false) },
+            { className: 'sim-mask sim-plan-mask', onClick: () => setPlanOpen(false) },
             h('div', { className: 'sim-modal sim-plan-modal', onClick: (e) => e.stopPropagation() },
               h('div', { className: 'sim-modal-h' },
                 h('div', { className: 'who' }, h('div', { className: 'nm' }, '🧭 剧情策划'), h('div', { className: 'chips' }, h('span', { className: 'sim-mchip' }, '下一场提案'))),
