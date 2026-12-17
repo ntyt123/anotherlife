@@ -1550,8 +1550,12 @@ function createCPPanel(React) {
       '.sim-opts-btn:hover{border-color:var(--sim-ac)}',
       '.sim-plan-btn{flex:0 0 auto;width:42px;height:44px;border-radius:10px;border:1px solid var(--sim-bd);background:transparent;color:var(--sim-t);font-size:var(--sim-fs-6);cursor:pointer;line-height:1;font-family:inherit}',
       '.sim-plan-btn:hover{border-color:var(--sim-ac)}.sim-plan-btn:disabled{opacity:.35;cursor:default}',
-      '.sim-plan-mask{position:fixed;inset:0;padding:12px;z-index:100}',
-      '.sim-plan-modal{width:min(860px,calc(100vw - 24px));max-height:calc(100vh - 24px)}',
+      '.sim-plan-float{position:fixed;right:18px;bottom:78px;width:min(480px,42vw);max-height:min(64vh,620px);z-index:100;pointer-events:none}',
+      '.sim-plan-panel{pointer-events:auto;width:100%;max-height:100%;border-radius:12px;box-shadow:0 12px 36px rgba(0,0,0,.25)}',
+      '.sim-plan-panel .sim-modal-h{padding:9px 12px;background:var(--sim-bg2);color:var(--sim-t);border-bottom:1px solid var(--sim-bd)}',
+      '.sim-plan-panel .sim-modal-h .nm{font-size:var(--sim-fs-4)}',
+      '.sim-plan-panel .sim-modal-b{padding:10px 12px;gap:8px}',
+      '.sim-plan-text{max-height:42vh}',
       '.sim-plan-body{min-width:0}.sim-plan-text{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.8;font-size:var(--sim-fs-3);max-height:52vh;overflow:auto;padding:10px 12px;border:1px solid var(--sim-bd);border-radius:9px;background:var(--sim-bg)}',
       '.sim-plan-empty{padding:28px 12px;text-align:center;color:var(--sim-mut);line-height:1.7}.sim-plan-actions{display:flex;gap:8px;flex-wrap:wrap}',
       '.sim-opts-btn.on{border-color:var(--sim-ac);background:var(--sim-ac);color:var(--sim-acfg)}',
@@ -2073,6 +2077,7 @@ function createCPPanel(React) {
       '.sim-fz2 .sim-hero .ic{width:72px;height:72px;font-size:42px}',
       '.sim-face{width:118px;height:148px;font-size:52px}',
       '.sim-modal{max-height:92vh}',
+      '.sim-plan-float{right:10px;left:10px;bottom:70px;width:auto;max-height:56vh}',
       '.sim-optbar{max-height:52vh}',
       '.sim-when-row .v{font-size:var(--sim-fs-6)}',
       '.sim-when-row.sub .v{font-size:var(--sim-fs-4)}',
@@ -16461,8 +16466,8 @@ sysMeta ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, sysMeta) 
           }
           const planPanel = planOpen ? h(
             'div',
-            { className: 'sim-mask sim-plan-mask', onClick: () => setPlanOpen(false) },
-            h('div', { className: 'sim-modal sim-plan-modal', onClick: (e) => e.stopPropagation() },
+            { className: 'sim-plan-float' },
+            h('div', { className: 'sim-modal sim-plan-panel', onClick: (e) => e.stopPropagation() },
               h('div', { className: 'sim-modal-h' },
                 h('div', { className: 'who' }, h('div', { className: 'nm' }, '🧭 剧情策划'), h('div', { className: 'chips' }, h('span', { className: 'sim-mchip' }, '下一场提案'))),
                 h('button', { className: 'sim-modal-x', title: '关闭', onClick: () => setPlanOpen(false) }, '✕')

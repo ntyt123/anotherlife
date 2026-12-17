@@ -18,8 +18,9 @@ test('剧情策划按钮独立于备选项并可填入输入框，不写神谕�
   assert.match(client.source, /setPlanOpen\(true\)/);
   assert.match(client.source, /生成下一场策划/);
   assert.match(client.source, /call\('planNextScene'/);
-  assert.match(client.source, /sim-mask sim-plan-mask/);
-  assert.match(client.source, /className: 'sim-modal sim-plan-modal'/);
+  assert.match(client.source, /className: 'sim-plan-float'/);
+  assert.match(client.source, /className: 'sim-modal sim-plan-panel'/);
+  assert.match(client.source, /sim-plan-float\{position:fixed/);
   assert.match(client.source, /填入输入框/);
   assert.match(client.source, /不会自动推进剧情/);
 });
