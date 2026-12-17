@@ -1540,6 +1540,7 @@ function createCPPanel(React) {
       '.sim-tip-rar{font-size:var(--sim-fs-2)}',
       '.sim-opts{display:flex;flex-direction:column;gap:6px;margin-top:6px}',
       '.sim-opt{padding:8px 10px;border-radius:8px;border:1px dashed var(--sim-bd);cursor:pointer;font-size:var(--sim-fs-2);background:transparent;color:var(--sim-t);font-family:inherit;width:100%}',
+      '.sim-opt .sim-body-text{flex:1 1 auto;min-width:0;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;text-align:left}',
       '.sim-input-wrap{position:relative;flex:none;border-top:1px solid var(--sim-bd);display:flex;flex-direction:column}',
       // 进度条贴在输入框上方：去掉外框与圆角，只留一条虚线和底色
       '.sim-input-wrap > .sim-stage{margin:0;padding:7px 12px;border:none;border-bottom:1px dashed var(--sim-bd);border-radius:0;background:var(--sim-bg2);gap:5px}',

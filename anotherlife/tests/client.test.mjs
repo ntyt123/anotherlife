@@ -5,6 +5,13 @@ import { createHarness } from './harness.mjs';
 
 
 
+test('手机备选项长文本允许收缩换行且不固定行高', () => {
+  const css = String(loadClient().api.getCSS());
+  assert.match(css, /\.sim-opt \.sim-body-text\{[^}]*flex:1 1 auto/);
+  assert.match(css, /\.sim-opt \.sim-body-text\{[^}]*min-width:0/);
+  assert.match(css, /\.sim-opt \.sim-body-text\{[^}]*overflow-wrap:anywhere/);
+  assert.match(css, /\.sim-opt \.sim-body-text\{[^}]*line-height:1\.55/);
+});
 test('前端实际 factory/apply 可以加载并完成注册', () => {
   const client = loadClient(); assert.ok(client.registered.includes('registerComposerAction')); assert.ok(client.registered.includes('registerPanel'));
 });
