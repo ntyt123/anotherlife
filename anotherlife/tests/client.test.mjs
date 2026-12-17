@@ -16,12 +16,14 @@ test('剧情策划按钮独立于备选项并可填入输入框，不写神谕�
   const client = loadClient();
   assert.match(client.source, /className: 'sim-plan-btn'/);
   assert.match(client.source, /setPlanOpen\(true\)/);
-  assert.match(client.source, /生成下一场策划/);
+  assert.match(client.source, /根据方向生成4个提案/);
   assert.match(client.source, /call\('planNextScene'/);
   assert.match(client.source, /className: 'sim-plan-float'/);
   assert.match(client.source, /className: 'sim-modal sim-plan-panel'/);
+  assert.match(client.source, /className: 'sim-plan-prompt'/);
+  assert.match(client.source, /planNextScene', \{ direction: planPrompt\.trim\(\) \}/);
+  assert.match(client.source, /填入此提案/);
   assert.match(client.source, /sim-plan-float\{position:fixed/);
-  assert.match(client.source, /填入输入框/);
   assert.match(client.source, /不会自动推进剧情/);
 });
 test('前端实际 factory/apply 可以加载并完成注册', () => {

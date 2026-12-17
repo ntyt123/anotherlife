@@ -62,7 +62,7 @@ test('剧情策划只读当前剧情，不写神谕记录或存档', async () =>
   const e = await createHarness(); const s = fixture(e); s.config.assistant = { provider: 'test', model: 'test-model' }; e.seed('test', s);
   try {
     const before = e.files.get(e.api.statePath('test'));
-    const result = await e.call('planNextScene', { gameId: 'test' });
+    const result = await e.call('planNextScene', { gameId: 'test', direction: '让晚饭后的轻松气氛被一个小麻烦打断' });
     assert.equal(result.ok, true); assert.match(result.text, /测试正文/);
     assert.equal(e.files.get(e.api.statePath('test')), before);
     assert.match(JSON.stringify(e.requests.at(-1)), /下一场剧情策划/);

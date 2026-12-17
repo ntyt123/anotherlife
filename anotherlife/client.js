@@ -1555,6 +1555,11 @@ function createCPPanel(React) {
       '.sim-plan-panel .sim-modal-h{padding:9px 12px;background:var(--sim-bg2);color:var(--sim-t);border-bottom:1px solid var(--sim-bd)}',
       '.sim-plan-panel .sim-modal-h .nm{font-size:var(--sim-fs-4)}',
       '.sim-plan-panel .sim-modal-b{padding:10px 12px;gap:8px}',
+      '.sim-plan-body{min-height:0;overflow:hidden}',
+      '.sim-plan-prompt{width:100%;box-sizing:border-box;min-height:66px;max-height:140px;resize:vertical;padding:8px 10px;border:1px solid var(--sim-bd);border-radius:8px;background:var(--sim-bg);color:var(--sim-t);font:inherit;line-height:1.55}',
+      '.sim-plan-list{min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:8px}',
+      '.sim-plan-card{display:flex;flex-direction:column;gap:7px;padding:9px 10px;border:1px solid var(--sim-bd);border-radius:9px;background:var(--sim-bg)}',
+      '.sim-plan-card-text{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65;font-size:var(--sim-fs-3)}',
       '.sim-plan-text{max-height:42vh}',
       '.sim-plan-body{min-width:0}.sim-plan-text{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.8;font-size:var(--sim-fs-3);max-height:52vh;overflow:auto;padding:10px 12px;border:1px solid var(--sim-bd);border-radius:9px;background:var(--sim-bg)}',
       '.sim-plan-empty{padding:28px 12px;text-align:center;color:var(--sim-mut);line-height:1.7}.sim-plan-actions{display:flex;gap:8px;flex-wrap:wrap}',
@@ -5796,6 +5801,7 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
           }, [openTip]);
           const [optsOpen, setOptsOpen] = React.useState(false); // 输入框上方的行动选项面板
           const [planOpen, setPlanOpen] = React.useState(false);
+          const [planPrompt, setPlanPrompt] = React.useState('');
           const [planBusy, setPlanBusy] = React.useState(false);
           const [planText, setPlanText] = React.useState('');
           const [planErr, setPlanErr] = React.useState('');
@@ -16460,10 +16466,15 @@ sysMeta ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, sysMeta) 
           function requestPlan() {
             if (planBusy || busy) return;
             setPlanBusy(true); setPlanErr(''); setPlanText('');
-            Promise.resolve(call('planNextScene', {}, gameId)).then((r) => {
+            Promise.resolve(call('planNextScene', { direction: planPrompt.trim() }, gameId)).then((r) => {
               setPlanText(String(r && r.text || ''));
             }).catch((e) => { setPlanErr(msg(e)); }).finally(() => setPlanBusy(false));
           }
+          const planParts = planText ? (planText.match(/【提案[1-4][^】]*】[\s\S]*?(?=【提案[1-4][^】]*】|$)/g) || [planText]) : [];
+          const putPlanPart = (part) => {
+            setInput('请参考以下下一场剧情策划，自行取舍后继续，不要机械照抄：\n\n' + String(part || '').trim());
+            setPlanOpen(false);
+          };
           const planPanel = planOpen ? h(
             'div',
             { className: 'sim-plan-float' },
@@ -16473,11 +16484,11 @@ sysMeta ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, sysMeta) 
                 h('button', { className: 'sim-modal-x', title: '关闭', onClick: () => setPlanOpen(false) }, '✕')
               ),
               h('div', { className: 'sim-modal-b sim-plan-body' },
-                h('div', { className: 'sim-hint' }, '只提供创作草案，不会自动推进剧情；选中后可填入输入框继续修改。'),
-                planBusy ? h('div', { className: 'sim-plan-empty' }, '正在分析近期剧情……') : planErr ? h('div', { className: 'sim-err' }, planErr) : planText ? h('div', { className: 'sim-plan-text' }, planText) : h('div', { className: 'sim-plan-empty' }, '点击下方按钮生成4个下一场提案。'),
+                h('div', { className: 'sim-hint' }, '先写你希望接下来往哪里发展，再由策划器提供4个不同走向。不会自动推进剧情。'),
+                h('textarea', { className: 'sim-plan-prompt', value: planPrompt, placeholder: '例如：我想让晚饭后的轻松气氛被一个小麻烦打断，但不要升级成严重冲突……', onChange: (e) => setPlanPrompt(e.target.value) }),
+                planBusy ? h('div', { className: 'sim-plan-empty' }, '正在根据你的方向生成提案……') : planErr ? h('div', { className: 'sim-err' }, planErr) : planText ? h('div', { className: 'sim-plan-list' }, planParts.map((part, i) => h('div', { className: 'sim-plan-card', key: i }, h('div', { className: 'sim-plan-card-text' }, part.trim()), h(Btn, { disabled: planBusy, onClick: () => putPlanPart(part) }, '填入此提案')))) : h('div', { className: 'sim-plan-empty' }, '写好发展方向后，点击下方按钮。'),
                 h('div', { className: 'sim-plan-actions' },
-                  h(Btn, { disabled: planBusy || busy, primary: true, onClick: requestPlan }, planText ? '重新生成' : '生成下一场策划'),
-                  planText ? h(Btn, { disabled: planBusy, onClick: () => { setInput('请参考以下下一场剧情策划，自行取舍后继续，不要机械照抄：\n\n' + planText); setPlanOpen(false); } }, '填入输入框') : null,
+                  h(Btn, { disabled: planBusy || busy || !planPrompt.trim(), primary: true, onClick: requestPlan }, planText ? '重新生成4个提案' : '根据方向生成4个提案'),
                   h(Btn, { disabled: planBusy, onClick: () => setPlanOpen(false) }, '关闭')
                 )
               )
