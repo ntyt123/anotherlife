@@ -13936,10 +13936,9 @@ reg('importCommit', async ({ gameId }) => {
       if (agentOn) {
         out = await runOracleAgent(s, msgs, { gameId, tag: '神谕', shouldStop: () => rn.stop });
       } else {
-        // 对话式：不带工具，一次问答就完
-        // 不这么说的话，模型照样会吐工具标记（它记得自己有工具）。
-        // 那些标记会被剥掉 → 正文空 → 退回思考过程，读起来像「没说完」。
-        plainMsgs = msgs.concat([{ role: 'user', content: '【这一轮没有工具可用】直接用你已经掌握的信息回答，不要写任何工具调用或搜索标记。' + recentBodies(s, 2) }]);
+        // 对话式：一次问答就完。不替模型宣布当前供应商是否提供原生检索能力，
+        // 让它自行判断能否检索；插件本身仍不在此模式主动挂载工具。
+        plainMsgs = msgs.concat([{ role: 'user', content: '请直接回答；如果当前请求支持外部检索能力且问题需要最新资料，可以自行使用；否则基于现有信息回答，并明确区分已知与不确定。' + recentBodies(s, 2) }]);
         const plain = await callSlot(s, 'assistant', plainMsgs, {
           maxTokens: tokOf(s, 'oracle'),
           tag: '神谕·对话',

@@ -45,6 +45,19 @@ test('内容不同但旧指纹相同的头像不再冲突', async () => {
 test('实际日志保留第三参数和正确总结日志文件名', async () => {
   const e = await createHarness(); await e.api.appendLog('summary', 'block', '诊断详情'); assert.ok([...e.files].some(([key, value]) => key.endsWith('simulator-summary.log') && value.includes('诊断详情'))); e.cleanup();
 });
+test('普通神谕不再声明没有工具，保留模型自行判断能力的提示', async () => {
+  const e = await createHarness();
+  const s = fixture(e); s.config.oracleAgent = false; s.config.assistant = { provider: 'deepseek-official', model: 'deepseek-flash' }; e.seed('test', s);
+  try {
+    await e.call('assistantChat', { gameId: 'test', text: '请查一下今天的最新新闻，并说明来源。' });
+    const request = e.requests.at(-1);
+    const prompt = JSON.stringify(request?.messages || request);
+    assert.doesNotMatch(prompt, /这一轮没有工具可用/);
+    assert.doesNotMatch(prompt, /不要写任何工具调用或搜索标记/);
+    assert.match(prompt, /如果当前请求支持外部检索能力/);
+    assert.equal(request?.tools, undefined);
+  } finally { e.cleanup(); }
+});
 test('助手断流重试可执行，失败也清除运行标记', async () => {
   const e = await createHarness({ stream: () => ({ [Symbol.asyncIterator]() { return { next: async () => { throw Error('SSE stream ended without [DONE]'); }, return: async () => ({ done: true }) }; } }) });
   const s = fixture(e); s.config.oracleAgent = false; s.config.assistant = { provider: 'test', model: 'test-model' }; e.seed('test', s);
