@@ -1,3 +1,4 @@
+import { isAdult } from './adulthood.mjs';
 export const APPEARANCE_MIN_LENGTH = 0;
 export const APPEARANCE_RULES = [
  '【外貌描写】主角、名册、新角色及明确补全外貌时，写这个人看得见的形象。篇幅按角色和场景需要，不设字数下限，也不因不够某个字数判为不合格；现有短描写可以直接用，不必为了凑长度扩写，也不要为了长度拆成固定字段或清单。',
@@ -65,7 +66,6 @@ export function appearanceBasis(actor={},year=''){
   if(k==='三围'&&typeof v==='object'&&!Object.values(v).some(x=>Number(x)>0))continue;
   out[k]=v;
  }
- const age=Number(actor.年龄),birth=typeof actor.生日==='string'?Number(actor.生日.slice(0,4)):NaN,at=Number(year);
- if(age>0&&age<10||at>0&&birth>0&&at-birth>=0&&at-birth<10){delete out.三围;delete out.罩杯;}
+ if(!isAdult(actor,year)){delete out.三围;delete out.罩杯;}
  return out;
 }

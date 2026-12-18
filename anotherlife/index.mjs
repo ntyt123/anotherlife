@@ -16,6 +16,7 @@ import { planActorIdentities } from './lib/actor-identities.mjs';
 import { createGenericHost } from './lib/generic-host.mjs';
 import { SIMULATION_UPDATE_SCHEMA, SIMULATION_RULES, updateSimulationSettings, normalizeSimulation } from './lib/generic-simulation.mjs';
 import { INITIAL_LOCATION_RULES, sanitizeInitialLocations } from './lib/initial-location.mjs';
+import { isAdult, ADULT_AGE } from './lib/adulthood.mjs';
 import { scentStepHours, isAdultScentActor } from './lib/scent-clock.mjs';
 import { APPEARANCE_RULES, APPEARANCE_SCHEMA, assertGeneratedAppearances, cleanGeneratedAppearanceNotes, stripAppearanceMeta, appearanceBasis } from './lib/appearance.mjs';
 import { OCCUPATION_RULES, NPC_PROFILE_RULES, NPC_PROFILE_GENERATION_RULES, NPC_PROFILE_SCHEMA, NPC_PROFILE_FIELDS, npcProfileTasks, npcProfileTool, inspectNpcProfiles, readNpcProfile, protectNpcProfileUpdate, protectNpcProfileExtras, reconcileNpcProfileIssues, refreshNpcProfileIssues, npcProfileAuditDiff } from './lib/npc-profile.mjs';
@@ -47,7 +48,7 @@ import {plainStoryFallback} from './lib/story-fallback.mjs';
 import {mergeActorGroup,isProtagonistEntry} from './lib/roster-tools.mjs';
 import {buildDataQualityReport} from './lib/data-quality.mjs';
 import { ROUTE_NAMES, stripNoteTags, optionLineText, isOptionLine, collectOptionLines, splitTrailingOptions, splitStory, stripStoryPlaceholder } from './lib/story-parser.mjs';
-import { contextTranscript, isExcludedFromContext } from './lib/context-exclusion.mjs';
+import { contextTranscript, isExcludedFromContext, omissions, usableSummaries, coverage, invalidateMemory, storyHistory, startOf, endOf } from './lib/context-exclusion.mjs';
 import { plainOracleSystem, plainOracleBackground, recentBodies } from './lib/oracle-context.mjs';
 /**
  * 人生模拟器 — 宿主侧（stage 2a：完整数据层）
@@ -1014,7 +1015,11 @@ async function activeWritingSkill() {
     let raw;
     let recoveryInfo = null;
     try {
-      raw = await readJson(statePath(gameId));
+      // 旧版 resetAll 显式写空文件；只有路径不存在才是丢档，不复活已重置的进度。
+      const path = statePath(gameId);
+      const missing = Symbol('missing');
+      const primary = await readJsonFile(fs, [path, relOf(path)], missing);
+      raw = primary === missing ? undefined : await historyStorage.hydrate(primary);
       if (raw != null) {
         if (typeof raw !== 'object' || Array.isArray(raw)) throw new Error('存档结构无效');
         validateImportState(Object.assign({ transcript: [] }, raw));
@@ -1026,6 +1031,15 @@ async function activeWritingSkill() {
       validateImportState(Object.assign({ transcript: [] }, backup));
       raw = backup;
       recoveryInfo = { source: 'backup', message: '主存档损坏，已读取备份' };
+    }
+    if (raw === undefined) {
+      const backup = await readJson(backupPath(gameId));
+      if (backup != null) {
+        if (typeof backup !== 'object' || Array.isArray(backup) || !Array.isArray(backup.transcript)) throw new Error('主存档缺失，备份结构无效');
+        validateImportState(backup);
+        raw = backup;
+        recoveryInfo = { source: 'backup', missingPrimary: true, message: '主存档缺失，已读取备份' };
+      }
     }
     if (raw != null && (typeof raw !== 'object' || Array.isArray(raw))) throw new Error('存档结构无效');
     if (!raw) {
@@ -1090,6 +1104,7 @@ async function activeWritingSkill() {
     });
     s.transcript = Array.isArray(src.transcript) ? src.transcript : [];
     s.summaries = Array.isArray(src.summaries) ? src.summaries : [];
+    coverage(s);
     s.starting = src.starting && typeof src.starting === 'object' ? src.starting : null;
     s.gameId = gameId;
     s._revision = Number.isSafeInteger(Number(s._revision)) && Number(s._revision) >= 0 ? Number(s._revision) : 0;
@@ -1190,7 +1205,7 @@ async function activeWritingSkill() {
     delete out.recoveryInfo;
     const target = statePath(s.gameId);
     const seq = Number((s.story && s.story.current_message_index) || 0);
-    if (s.recoveryInfo) {
+    if (s.recoveryInfo && !s.recoveryInfo.missingPrimary) {
       const damaged = await fs.readText(await fs.resolve(target));
       await fs.writeText(await fs.resolve(target + '.corrupt-' + Date.now() + '.json'), damaged);
     }
@@ -1440,19 +1455,6 @@ function detectSockMaterial(name) {
  * 年龄、季节、衣着、作品这些都按叙事时间算，主线时间不动。
  * 旧存档没有这个字段，直接回落到当前日期时间，行为不变。
  */
-/** 按年龄或生日算周岁；算不出来返回 0（未知）。 */
-function ageNumberOf(n, nowText) {
-  const num = Number(String((n && n.年龄) == null ? '' : n.年龄).replace(/[^\d]/g, ''));
-  if (Number.isFinite(num) && num > 0) return num;
-  const m = String((n && n.生日) || '').match(/(\d{4})\s*[-年./]\s*(\d{1,2})/);
-  const now = String(nowText || '').match(/(\d{4})/);
-  if (m && now) {
-    const age = Number(now[1]) - Number(m[1]);
-    if (age >= 0 && age <= 130) return age;
-  }
-  return 0;
-}
-
 function sceneTimeOf(world) {
   const w = world || {};
   const scene = String(w.叙事时间 == null ? '' : w.叙事时间).trim();
@@ -3977,8 +3979,6 @@ const UNDER_BRIEF_HOURS = { 棉: 48, 丝: 40, 蕾丝: 34, 莫代尔: 44, 冰丝:
  */
 function guessUnderSlot(owner, key) {
   const 是内衣 = key === '内衣';
-  const 岁 = Number(owner && owner.年龄) || 0;
-  const 少女 = 岁 > 0 && 岁 < 10;
 
   // 稳定 hash：同一个角色每次都算出同一组值 —— 重算 / 刷新 / 删轮重来都不会跳。
   const 名 = String((owner && owner.姓名) || '') + '|' + key;
@@ -3992,10 +3992,8 @@ function guessUnderSlot(owner, key) {
   const 强度 = Math.round(小时 * (100 / 满) * 10) / 10;
 
   const 底 = 是内衣
-    ? (少女 ? { 物品: '白色棉质少女文胸', 稀有度: 'N', 简介: '刚发育那年母亲买的，洗过很多次，布面已经软了。' }
-            : { 物品: '白色棉质文胸', 稀有度: 'N', 简介: '日常换洗的那几件之一，肩带松过一次又缝上了。' })
-    : (少女 ? { 物品: '白色纯棉平角内裤', 稀有度: 'N', 简介: '成套买的，料子薄，腰头不勒。' }
-            : { 物品: '白色纯棉三角内裤', 稀有度: 'N', 简介: '日常换洗的那几条之一，洗得发白了。' });
+    ? { 物品: '白色棉质文胸', 稀有度: 'N', 简介: '日常换洗的那几件之一，肩带松过一次又缝上了。' }
+    : { 物品: '白色纯棉三角内裤', 稀有度: 'N', 简介: '日常换洗的那几条之一，洗得发白了。' };
   return Object.assign(底, { 强度: 强度, 小时: 小时 });
 }
 
@@ -6089,7 +6087,7 @@ function slimNpcForPrompt(n) {
 /** 上一次 aiPick 为什么没成（给进度条用）：空串表示成功或还没跑 */
 let aiPickFail = '';
 
-  async function aiPick(s, E, input) {
+  async function aiPick(s, E, input, visible) {
     if (!E.length) return { picked: [], via: 'main' };
     const cfg = (s.config && s.config.retrieve) || {};
     // 只判 model：走 DSH 凭据那套时 baseURL 本来就是空的（老写法会让人永远用不了槽位）
@@ -6098,7 +6096,7 @@ let aiPickFail = '';
     const cat = E.slice(0, 160)
       .map((e) => e.id + ' | ' + e.hint)
       .join('\n');
-    const recent = contextTranscript(s)
+    const recent = visible
       .slice(-6)
       .map((t) => (t.role === 'user' ? '玩家：' : '叙事：') + (t.body || ''))
       .join('\n');
@@ -6143,7 +6141,8 @@ let aiPickFail = '';
   async function buildStoryContext(s, input, opts) {
     opts = opts || {};
     const E = buildEntryCatalog(s);
-    const mem = summarySection(s); // 前情总结（长期记忆）—— 无论哪种模式都要带上
+    const history = opts.history || storyHistory(s, recentRounds(s));
+    const mem = history.memory; // 前情总结（长期记忆）—— 无论哪种模式都要带上
     if (opts.all) {
       return {
         mode: 'all',
@@ -6154,7 +6153,7 @@ let aiPickFail = '';
     }
     let res = null;
     try {
-      res = await aiPick(s, E, input);
+      res = await aiPick(s, E, input, history.recent);
     } catch (e) {
       aiPickFail = '调用检索模型时出错：' + String((e && e.message) || e).slice(0, 110);
       res = null;
@@ -6571,7 +6570,8 @@ let aiPickFail = '';
     opts = opts || {};
     const lengthInstruction = storyLengthInstruction(s.config, input);
     const phoneBridge=opts.phoneBridge||buildPhoneStoryBridge(s);
-    const ctxText = await buildStoryContext(s, input, { all: !!opts.all });
+    const history = storyHistory(s, recentRounds(s), opts.pending);
+    const ctxText = await buildStoryContext(s, input, { all: !!opts.all, history });
     // 记录「这一轮到底注入了什么」，供界面回显
     CONTEXT_BY_GAME.set(String(s.gameId || ''), { mode: ctxText.mode, via: ctxText.via, count: (ctxText.ids || []).length, text: ctxText.text, fail: ctxText.fail || '', ...(phoneBridge.counts.pending||phoneBridge.counts.remembered?{phone:phoneBridge.counts}:{}) });
     const head = [
@@ -6643,7 +6643,7 @@ let aiPickFail = '';
     if(phoneBridge.context)head.push(phoneBridge.context);
     head.push('');
     // 最近几轮的原文：接在状态之后。前情总结管更早的，这段管最近的，首尾相接。
-    const rec = recentSection(s, recentRounds(s));
+    const rec = history.text;
     if (rec) {
       head.push(rec);
       head.push('');
@@ -6848,7 +6848,7 @@ async function settleSystemPrompt(s, gameId, body, phoneBridge) {
       '       · 由头：具体的那件事（白天他碰过的地方、刚换下来的衣服、手机里那句话）。',
       '       · 念头：她想了什么、身体怎么反应 —— 发热、发软、湿了、腿夹起来、手指放上去；一到两句，40~80 字。',
       '       · 直奔身体，写具体动作和触感（哪里、怎么碰、多久、停下来没有），不要写抒情和排比；不用器官名堆砌。',
-      '       · **未满 10 岁的角色这一条留空**。',
+      '       · **未满 18 岁或成年信息不明确的角色这一条留空**。',
       '     两者都是数组，**新的排在最后**。模型不用删旧的 —— 过期的由后台清（自察 7 天、最多 8 条），物品不会自己消失。',
       '   初始普通个人物件属于解析阶段，正文没有必须主动编造一次的例外。',
       '   **「配偶」「子女」这两个字段只写名字**（如「田曦薇」「罗小满」，多个子女用顿号隔开），不要写年龄、关系或状态说明 —— 年龄与身份在角色条目里有，摘要里不重复。',
@@ -6887,7 +6887,7 @@ async function settleSystemPrompt(s, gameId, body, phoneBridge) {
        '    可以写脚型、脚趾、脚背、脚跟、袜口、袜底和袜子当前的贴合或褶皱，也可以只写气味本身、材质变化或人物当下的感觉；内衣内裤不必套用脚部描写。' +
        '    自由决定长度、节奏、句式和是否写观察者反应，不要求每条都重写、都写嗅闻，也不要求每条都包含相同的感官词。' +
        '    只根据已知事实发挥，不补造未提供的活动、场所或剧情；气味强度／材质／穿着小时／穿着时长由后台按时间算，这几个你不要写。':
-      '  · 气味：**女性角色的「袜子」「内衣」「内裤」必须写**（常规字段，别漏；哪怕正文没细写，也按材质底息＋穿了多久给一句），男性角色一律留空，其他部位也留空。**袜子**那条严格按下面注入的【袜子／鞋的气味引擎】写；**内衣内裤**只写这一句，气味强度／材质／穿着小时／穿着时长由后台按时间算，你不要写（写了也会被覆盖）。写的时候不要带具体场所（练功房／柜台／工地都不写）。**成年角色的气味不要压平**：按引擎写出热的、湿的、贴身的重量与凑近时的身体反应，直白的词可以用，不要用「淡淡的」「若有若无」把强度抹掉；未成年角色照常不写气味。',
+      '  · 气味：**仅明确成年女性角色的「袜子」「内衣」「内裤」需要写，未成年或年龄不明一律留空**（常规字段，别漏；哪怕正文没细写，也按材质底息＋穿了多久给一句），男性角色一律留空，其他部位也留空。**袜子**那条严格按下面注入的【袜子／鞋的气味引擎】写；**内衣内裤**只写这一句，气味强度／材质／穿着小时／穿着时长由后台按时间算，你不要写（写了也会被覆盖）。写的时候不要带具体场所（练功房／柜台／工地都不写）。**成年角色的气味不要压平**：按引擎写出热的、湿的、贴身的重量与凑近时的身体反应，直白的词可以用，不要用「淡淡的」「若有若无」把强度抹掉；未成年角色照常不写气味。',
       '  · **袜子脱下**：正文里出现「脱下袜子／把袜子递过来／袜子被拿走／塞进口袋」这类事实时，做两件事 —— ',
       '    ① 把该角色 穿着.袜子 的 物品／状态／气味／气味强度／穿着小时／材质 全部置空（不要留半截）；',
       '    ② 如果袜子到了主角手上，在 protagonist.物品 里加一条：{"名称":"<袜子名>（左/右/一双）","品质":"<原稀有度>","来源":"<原角色名>","状态":"<当下的物理状态，如 还带着体温、揉成一团>","气味强度":<原数值，没有就写 40>,"材质":"<原材质>"}。',
@@ -6955,8 +6955,8 @@ async function settleSystemPrompt(s, gameId, body, phoneBridge) {
       '- **什么情况不写**：私下的事没人看见（粉丝不会知道）、日常拍戏没有路透也没通稿、这一轮什么都没发生。**没发生就整个 `粉丝动态` 不出现，不要写「持平」「无变化」「0」。**',
       '- **各圈层的反应往往相反，要分别给**：官宣 CP 合作 → CP粉、路人盘涨，唯粉可能跌；塌房 → 路人盘、唯粉大跌，黑粉涨。只给一个总数等于没写。',
       '- **育龄女性角色，第一次建条目时就要把 生理周期 写上** —— 不要等她出场、也不要等周期有什么变化。',
-      '  · 判据是年龄不是戏份：**已经工作的成年女性、上大学的、已婚的，一律写**；',
-      '  · **不写的只有三种**：还没发育的小女孩（如学龄前后的女儿）、已经绝经的中老年、以及明确的非人类。',
+      '  · 仅适用于明确成年且符合条件的女性，不凭职业、大学生身份或婚姻状态推断年龄；',
+      '  · 未成年、年龄未知或矛盾、已绝经及非人类角色不写。',
       '  · 写法：「卵泡期，周期第 N 天」或「月经期，第 N 天」。按【当前日期时间】推一个合理的就行，不用和她上次的衔接得严丝合缝。',
       '  · 一局里没写过这个字段的角色，界面上就永远没有那条周期条 —— 玩家会以为是坏了。',
       '  · **已经在册但缺这一栏的角色（上几轮建的那些），下次出场时补上** —— 不用等她有什么变化，看到缺就填。',
@@ -7088,6 +7088,20 @@ async function settleSystemPrompt(s, gameId, body, phoneBridge) {
     if(sj.other)cleanSkillAndItemNotes({skills_items:{技能:sj.other,背包:[]}});
     cleanGeneratedAppearanceNotes(sj,{dropEmpty:true});
     let diffs = extraModelDiffs(protectNpcProfileExtras(s,sj), diagnostics, originalUpdate, submittedForOverride || compatibility.submittedFor);
+    // 只过滤本次模型提交，不能删除存档里已有的角色资料或差分。
+    const sceneDate = sceneTimeOf({ ...s.world, ...sj.world });
+    const privateFields = new Set(['性癖', '敏感点', '私密物品', '自察', '私念', '是否处女', '经验', '底线']);
+    function restrictProfile(previous, update) {
+      const eligible = isAdult({ ...previous, ...update }, sceneDate) && (!previous || isAdult(previous, sceneTimeOf(s.world)));
+      if (!eligible) for (const k of privateFields) delete update[k];
+      return eligible;
+    }
+    const heroAdult = sj.protagonist && typeof sj.protagonist === 'object' ? restrictProfile(s.protagonist, sj.protagonist) : isAdult(s.protagonist, sceneDate);
+    diffs = diffs.filter(d => {
+      if (d.path[0] === 'protagonist' && privateFields.has(d.path[1])) return heroAdult;
+      if (d.path[0] === 'npcs' && privateFields.has(d.path[2])) return isAdult(s.npcs[d.path[1]], sceneDate);
+      return true;
+    });
     const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     ['world', 'protagonist'].forEach((root) => {
       const box = sj[root];
@@ -7131,6 +7145,7 @@ async function settleSystemPrompt(s, gameId, body, phoneBridge) {
         at = npcs.findIndex((x) => nameOf(x, ['姓名', '名字']) === alias);
         if (at >= 0) renamedFrom = alias;
       }
+      restrictProfile(npcs[at], item);
       const fixed=protectNpcProfileUpdate(at<0?{}:npcs[at],item);for(const k of Object.keys(item))delete item[k];Object.assign(item,fixed);
       if (at < 0) {
         npcAppend.push(item);
@@ -7580,7 +7595,7 @@ function seasonText(s) {
       parts.push('【情事桥段结构】\n' + nsfwScenes.map((b) => '@@' + b.name + '\n' + b.content).join('\n\n'));
     }
     const engine = refBlocks(refs, '鞋袜气味引擎');
-    if (engine.length) parts.push('【袜子／鞋的气味引擎】女性角色的「袜子」气味必须按它写：\n' + engine[0].content);
+    if (engine.length) parts.push('【袜子／鞋的气味引擎】仅明确成年女性角色的「袜子」气味必须按它写：\n' + engine[0].content);
     const items = pickRefBlocks(refBlocks(refs, '鞋袜物品库'), String(body || '') + ' ' + wearNames.join(' '), 2);
     if (items.length) {
       parts.push('【本轮相关的鞋袜单品档案】\n' + items.map((b) => '@@' + b.name + '\n' + b.content).join('\n\n'));
@@ -7710,14 +7725,7 @@ function seasonText(s) {
     };
     if (genericPlan) userEntry.simulationActions = JSON.parse(JSON.stringify(genericPlan.original));
     s.transcript.push(userEntry);
-    // 开场那一条是「设定正文」，不是玩家说的话。把它塞进对话记录会让模型判断错「谁在说话」
-    // （实测把模型绕进英文自问自答，正文一个字都不给），所以这里跳过它。
-    const prior = s.transcript.slice(0, -1);
-    const recent = prior
-      .slice(-14)
-      .filter((t) => t.body && !/^【开局】/.test(String(t.body)))
-      .map((t) => (t.role === 'user' ? '玩家：' : '叙事：') + t.body)
-      .join('\n\n');
+    opts.pending = userEntry;
     setProg(gid, 'retrieve', 'AI 提取信息 · 筛选本轮要注入的状态');
     const sys = await storySystemPrompt(s, opts.all ? '' : sendText, opts) + (genericPlan ? genericPlan.context : '');
     // 检索没成功（走了关键词兜底）：这一轮注入的状态可能挑不准，阶段条上标个黄灯
@@ -7726,20 +7734,9 @@ function seasonText(s) {
       markWarn(gid, 'retrieve', 'AI 提取信息没成：' + (lastContext.fail || '未知原因') + ' —— 改用关键词匹配挑上下文，可能漏掉相关条目');
     }
     if (lastContext) userEntry.ctx = { mode: lastContext.mode, via: lastContext.via, count: lastContext.count, text: lastContext.text };
-    // 重写模式：玩家这一轮的行动已经定下来了，这次不是「他说了什么」，
-  // 而是「把已经发生的这一轮换个写法再写一遍」。所以发给模型的不是原始输入，
-  // 而是一句重写要求 —— 但检索（storySystemPrompt 的 input）仍然用原始输入，
-  // 那样挑出来的状态才对得上。
-  let userContent = opts.rewrite
-    ? (recent ? recent + '\n\n' : '') +
-      '【重写】玩家这一轮已经做了：' + sendText +
-      '\n请把这一轮的叙事重写一遍。玩家做了什么、发生了什么、结果如何，全部保持不变；' +
-      '只换叙述方式 —— 角度、节奏、细节侧重、句子长短。不要改结局，不要跳过已经发生的事。'
-    : recent
-      ? recent +
-        '\n\n【本轮玩家想要的内容】\n' + sendText + '\n\n' +
-        '（上面这段是玩家自己写的一段 —— 他想要的这一轮大致长这样，不是已经写好的正文。' +
-        '按它把这一轮写出来：补满细节与旁人反应，然后让剧情往前走一点。）'
+    // 历史只由系统提示按设置注入一次，用户消息不再另带固定条数的旧正文。
+    let userContent = !opts.all && s.transcript.length > 1
+      ? '【本轮玩家想要的内容】\n' + sendText + '\n\n（按这段玩家要求写出本轮，补满细节与旁人反应，让剧情往前走一点。）'
       : sendText;
 
 if (genericPlan && genericPlan.actions.length) userContent += '\n\n【本轮经营待办】\n' + JSON.stringify(genericPlan.actions) + '\n这些是玩家本轮选择的待执行行动，不是已经完成的事实；以预演结果描述开工或进度。\n【经营待办结束】';
@@ -7822,9 +7819,7 @@ if (微博新条.length) {
   const 微博说明 = 行s.length ? 行s.join(String.fromCharCode(10)) : '';
   if (微博说明) {
     userContent += 微博说明;
-    // sent 只存「玩家原话 + 微博说明」。userContent 里前面还有 recent（最近 14 条对话全文），
-    // 那是每轮都重新拼的，不能存进 sent —— 否则重发时 input 带着一整段历史，
-    // runTurn 又拼一次 recent，越滚越大，微博说明也被埋进中间。
+    // 保存重发所需的玩家原话和微博说明，不存历史。
     if (userEntry) userEntry.sent = String(sendText || '') + 微博说明;
   }
 
@@ -7867,7 +7862,7 @@ if (微博新条.length) {
     await turnLog('[writing-contract] ' + JSON.stringify(lastContext && lastContext.writing || { guide: { id: '', source: 'none', chars: 0, sha256: '' }, overrides: [], version: 1 }));
     const lengthLine = storyLengthUserLine(s.config, opts.all ? '' : sendText);
     if (lengthLine) userContent += '\n\n' + lengthLine;
-    await turnLog('[inject] 正文 sys=' + String(sys || '').length + ' user=' + String(userContent || '').length + ' 其中历史=' + String(recent || '').length + ' 合计=' + (String(sys || '').length + String(userContent || '').length));
+    await turnLog('[inject] 正文 sys=' + String(sys || '').length + ' user=' + String(userContent || '').length + ' 合计=' + (String(sys || '').length + String(userContent || '').length));
     const wordBudgetHint = opts.all ? 0 : storyWordBudgetHintOf(sendText);
     const baseMaxTokens = tokOf(s, 'story');
     const storyMaxTokens = wordBudgetHint ? Math.max(baseMaxTokens, Math.min(65536, Math.ceil(wordBudgetHint * 1.8))) : baseMaxTokens;
@@ -7915,8 +7910,9 @@ if (微博新条.length) {
         if (Array.isArray(a.phoneEvents)) storyPhoneEvents = a.phoneEvents;
         // 模型有时把「导演笔记」和「行动选项」一起塞进正文参数 —— 这里一并切走。
         // （只管工具参数里多出来的那份；a.think / a.options 是独立参数，各走各的）
-        if (a.game_content) {
-          const sp2 = splitStory(String(a.game_content));
+        const candidate = typeof a.game_content === 'string' && plainStoryFallback(a.game_content);
+        if (candidate?.accepted) {
+          const sp2 = candidate.story;
           if (sp2.think && !sp.think) sp.think = sp2.think;
           if (Array.isArray(sp2.options) && sp2.options.length && (!Array.isArray(sp.options) || !sp.options.length)) sp.options = sp2.options;
           sp.body = sp2.body;
@@ -7965,10 +7961,7 @@ if (微博新条.length) {
       sp.body = placeholderClean.text;
       await turnLog('[正文] 去掉模型占位说明 ' + placeholderClean.removed + ' 处');
     }
-    if (!String(sp.body || '').trim()) {
-      sp.body =
-        '⚠️ 这一轮没有正文。\n\n模型只返回了「思考过程」、没有返回正文（展开上面的思考过程可以看到它实际写了什么）。\n可能原因：中转/模型把内容放进了 reasoning 通道，或输出被长度上限截断。\n处理办法：点这一行右上角的 ⟳ 重新生成；若连续出现，换一个模型或降低思考强度。';
-    }
+    if (!String(sp.body || '').trim() || (placeholderClean.removed && !plainStoryFallback(sp.body).accepted)) throw new Error('模型未返回可用正文。');
 
     const dataBefore = { protagonist: JSON.parse(JSON.stringify({ 金钱: s.protagonist && s.protagonist.金钱, 住所: s.protagonist && s.protagonist.住所, 收支: s.protagonist && s.protagonist.收支 })), 实体资产: JSON.parse(JSON.stringify(s.实体资产 || [])) };
     const profileBeforeNames=new Set((s.npcs||[]).map(n=>n.姓名));
@@ -8505,30 +8498,18 @@ if (微博新条.length) {
     if (replace) {
       // 重生成：先把范围重叠的旧段扔掉（含被它包含的大总结）
       s.summaries = s.summaries.filter(function (x) {
-        return !(Number(x.end) >= from && Number(x.start) <= to);
+        return !(endOf(x) >= from && startOf(x) <= to);
       });
     }
+    const skipped = omissions(s, from, to);
+    if (skipped.length) 新段.omittedSeqs = skipped;
+    // 排除开关导致旧段不能再用时，等替代内容成功生成后才换掉同范围的旧段。
+    const active = new Set(usableSummaries(s));
+    s.summaries = s.summaries.filter(x => active.has(x) || !(startOf(x) >= from && endOf(x) <= to));
     s.summaries.push(新段);
     // 按轮次排好，界面和合并都依赖顺序
-    s.summaries.sort(function (a, b) { return Number(a.start) - Number(b.start); });
-    // summarised_through 直接取所有段的最大 end —— 替换后可能变小，不能只取 Math.max(old, to)
-    // 取「连续覆盖到哪」，不是「所有段的最大 end」。
-    // 原写法：段 0-9, 28-37, 38-47, 48-57, 67-76 → max(end)=76，
-    // 系统就以为覆盖到 76，于是 10~27 和 58~66 这两个缺口永远补不上，
-    // 那十几轮的正文从此对模型彻底不可见（实测 #117 说了「甄嬛传」，
-    // 36 轮后 #153 写成「抗战戏」—— 因为它压根看不到 #117）。
-    s.story.summarised_through = (function () {
-      const 段 = s.summaries.slice().sort(function (a, b) { return Number(a.start) - Number(b.start); });
-      let 到 = -1;
-      for (let k = 0; k < 段.length; k++) {
-        const a = Number(段[k].start);
-        const b = Number(段[k].end);
-        if (!isFinite(a) || !isFinite(b)) continue;
-        if (a > 到 + 1) break;          // 出现缺口，就停在这儿，下次从这里补
-        if (b > 到) 到 = b;
-      }
-      return 到;
-    })();
+    s.summaries.sort((a, b) => startOf(a) - startOf(b));
+    coverage(s);
     appendLog('summary', 'block', '第' + from + '-' + to + '轮 → ' + clean.length + ' 字');
     return clean;
   }
@@ -8540,6 +8521,10 @@ if (微博新条.length) {
     if (list.length <= so.mergeAt) return '';
     const head = list.slice(0, Math.max(1, list.length - so.keepTail));
     const tail = list.slice(Math.max(1, list.length - so.keepTail));
+    // 不能把缺口或排除过的历史混入一段看似连续的长期记忆。
+    const allowed = new Set(usableSummaries(s));
+    if (head.length < 2 || head.some((x, i) => !allowed.has(x) || x.omittedSeqs?.length ||
+        !Number.isInteger(startOf(x)) || !Number.isInteger(endOf(x)) || (i && startOf(x) !== endOf(head[i-1]) + 1))) return '';
     const cfg = (s.config && s.config.summary) || {};
     // 判据只留 model：现在走 DSH 凭据那套（只填服务 + 模型），baseURL 本来就是空的。
     // 早先「必须有 baseURL」的写法会让切好的模型永远被判成「未配置」（踩过）。
@@ -8558,8 +8543,8 @@ if (微博新条.length) {
     if (/^（这一轮模型只输出了思考过程/.test(clean)) {
       throw new Error('合并时模型只输出了思考过程，没有给出记录');
     }
-    const from = Number(head[0].start);
-    const to = Number(head[head.length - 1].end);
+    const from = startOf(head[0]);
+    const to = endOf(head[head.length - 1]);
     s.summaries = [
       { name: '大总结 · 第' + from + '-' + to + '轮', content: clean, start: from, end: to, ts: Date.now(), kind: 'mega' },
     ].concat(tail);
@@ -8572,9 +8557,9 @@ if (微博新条.length) {
     const cfg = (s.config && s.config.summary) || {};
     if (!cfg.model) return; // 没配总结模型就整块功能停用
     const so = summaryOpts(s);
-    const covered = Number(s.story.summarised_through == null ? -1 : s.story.summarised_through);
-    const latest = s.story.current_message_index - 1;
-    if (latest - covered >= so.every) {
+    const { through: covered, next } = coverage(s);
+    const latest = Math.min(s.story.current_message_index - 1, next - 1, covered + so.every);
+    if (latest - covered >= so.every || (latest > covered && latest === next - 1)) {
       try {
         setProg(gameId, 'summary', '整理剧情总结（第 ' + (covered + 1) + '-' + latest + ' 轮）');
         await makeSummary(s, covered + 1, latest);
@@ -8593,41 +8578,6 @@ if (微博新条.length) {
   }
 
   /** 注入上下文用：最近的「大总结」+ 之后的所有小结 */
-  function summarySection(s) {
-    const list = Array.isArray(s.summaries) ? s.summaries : [];
-    if (!list.length) return '';
-  
-    // 检索模式（config.storyTools 打开时）：只给最近 N 段，
-    // 更早的交给模型自己用 search_transcript / read_turns 去查。
-    // 这样前情大小恒定，几万轮也不会撑爆上下文。
-    // 前情给最近几段。config.storyOpts.保留段，没设就是 20。
-    const 保留段 = (function () {
-      const v = Number(s.config && s.config.storyOpts && s.config.storyOpts.保留段);
-      return isFinite(v) && v > 0 ? Math.min(200, Math.floor(v)) : 20;
-    })();
-    if (storyToolsOn(s) && list.length > 保留段) {
-      const keep = list.slice(-保留段);
-      const 更早 = list.length - 保留段;
-      return (
-        '【前情总结】下面是最近 ' + 保留段 + ' 段的记录（按时间顺序）。\n' +
-        '更早的 ' + 更早 + ' 段没有列出 —— 需要时用 search_transcript 按关键词查，' +
-        '或用 read_turns 读指定轮次（每条记录开头的「第A-B轮」就是轮次范围）。\n\n' +
-        keep.map((x) => '◆ ' + String(x.name || '') + '\n' + String(x.content || '')).join('\n\n')
-      );
-    }
-  
-    // 全量模式（默认，跟原来完全一样）
-    const lastMega = (function () {
-      for (let i = list.length - 1; i >= 0; i--) if (list[i].kind === 'mega') return i;
-      return -1;
-    })();
-    const keep = lastMega >= 0 ? list.slice(lastMega) : list;
-    return (
-      '【前情总结】下面是已经发生过的剧情的记录（长期记忆，按时间顺序；被总结掉的原文不再重复给出）：\n' +
-      keep.map((x) => '◆ ' + String(x.name || '') + '\n' + String(x.content || '')).join('\n\n')
-    );
-  }
-
   /** 附带最近几轮：配置里有就用配置，否则跟着总结频率走（总结覆盖到哪儿，原文就接到哪儿）。 */
   function recentRounds(s) {
     const cfg = Number(s && s.config && s.config.recentRounds);
@@ -8635,27 +8585,7 @@ if (微博新条.length) {
     return Math.max(1, Number(summaryOpts(s).every) || SUMMARY_EVERY || 10);
   }
 
-  /**
-   * 最近 N 轮的原文（逐轮）。
-   *
-   * 为什么需要：正文模型平时只看得到「前情总结 + 检索挑中的状态」，看不到历史对话 ——
-   * 「上一轮到底说了什么、结尾停在哪儿、语气什么样」它并不知道，衔接就容易脱节。
-   * 这几轮正好补上总结还没覆盖的那一段：总结管更早的，这里管最近的，首尾相接。
-   *
-   * 只带「玩家输入」与「叙事正文」，**不带每一轮的状态注入快照**（t.ctx）——
-   * 那是当时的档案，里头的值与当前状态不一致，塞进来只会跟【本轮相关状态】打架。
-   */
-  /**
-   * 最近剧情。两级：
-   *   · 最近 n 轮 —— 逐轮全文（模型需要知道上一轮到底怎么收的、语气什么样）
-   *   · 更早的   —— 每轮只给一句话 summary（transcript 里每条 assistant 自带，
-   *                 是正文模型自己写的，不额外花一次调用）
-   *
-   * 为什么这么改：原来只给最近 n 轮全文，更早的靠「每 10 轮一块」的分段摘要，
-   * 而分段摘要会出缺口（实测 10~27、58~66 两块被跳过，那 27 轮彻底不可见 ——
-   * #117 明说「甄嬛传」，36 轮后 #153 写成「抗战戏」）。
-   * 轮级 summary 每条 100~150 字，164 轮也才两万字，可以全给。
-   */
+  // 原有的独立策划上下文；正文与其预览统一使用 storyHistory，不走此路径。
   function recentSection(s, n) {
     const rounds = Math.max(0, Math.floor(Number(n) || 0));
     const list = contextTranscript(s);
@@ -9057,6 +8987,7 @@ if (微博新条.length) {
     if (!entry) throw new Error('没有找到这条 AI 回复');
     if (includeInContext) delete entry.excludeFromContext;
     else entry.excludeFromContext = true;
+    coverage(s);
     await saveState(s);
     return withKeyStatus(s);
   });
@@ -10247,7 +10178,7 @@ reg('parseRealPerson', async ({ gameId, name, fields }) => {
   const keys = (Array.isArray(fields) && fields.length ? fields : REAL_FIELDS).map((x) => String(x));
   const appearanceOnly=keys.length===1&&keys[0]==='外貌';
   const actors=s?[s.protagonist,...(Array.isArray(s.npcs)?s.npcs:[])].filter(a=>a&&String(a.姓名||'').trim()===nm):[];
-  const basis=keys.includes('外貌')&&actors.length===1?appearanceBasis(actors[0],year):{};
+  const basis=keys.includes('外貌')&&actors.length===1?appearanceBasis(actors[0],sceneTimeOf(w) || year):{};
   const temperature=appearanceOnly?0.65:0.2;
 
 
@@ -10349,16 +10280,8 @@ reg('stopGenerate', async ({ gameId }) => {
     s.transcript = (s.transcript || []).filter((t) => Number(t.seq) < n);
     s.story = s.story || {};
     s.story.current_message_index = n;
-    if (s.story.summarised_through != null && Number(s.story.summarised_through) >= n) {
-      s.story.summarised_through = n - 1;
-    }
-    // 删轮时丢掉已失效的总结；总结条目用 start/end（老数据可能只有 to），两种都认
-    if (Array.isArray(s.summaries)) {
-      s.summaries = s.summaries.filter((x) => {
-        const end = Number(x && (x.end != null ? x.end : x.to));
-        return (isFinite(end) ? end : -1) < n;
-      });
-    }
+    s.summaries = (s.summaries || []).filter(x => endOf(x) < n);
+    coverage(s);
     // 老轮次没有引擎游标差分，只能从已恢复的剧情时间重建；新轮次按差分精确还原。
     const hasRuntime = (root, child) => doomed.some((t) => (t.diffs || []).some((d) => d && d.path && d.path[0] === root && (child == null || d.path[1] === child)));
     if (!hasRuntime('_收支结算月')) {
@@ -12432,6 +12355,7 @@ reg('rebuildSummaries', async ({ gameId }) => {
     if (!hit) throw new Error('找不到这一段（可能已被删除或重算）');
     hit.body = String(body == null ? '' : body);
     hit.textVersion = randomUUID();
+    invalidateMemory(s, Number(seq));
     if (role === 'user') {
       // 编辑玩家那一轮时，微博说明跟着 body 一起被清掉就丢了 ——
       // 它不在界面上显示，但模型需要它。把「【你这一轮之前…】」之后的部分接回去。
@@ -12444,16 +12368,49 @@ reg('rebuildSummaries', async ({ gameId }) => {
     return withKeyStatus(s);
   });
 
-  /**
-   * 重新生成这一轮：砍掉这一轮及之后的，再用同一轮的玩家输入重跑一遍。
-   * role='user' 就是「重发」，role='assistant' 就是「重新生成」——两者行为相同。
-   */
+  // 重写不是重发：只请求一次正文，不截断历史、不重新执行经营或后台结算。
+  async function rewriteNarrative(s, n, userEntry, rn) {
+    const entry = s.transcript.find(t => Number(t.seq) === n && t.role === 'assistant');
+    if (!entry || !String(entry.body || '').trim()) throw new Error('没有找到可重写的原文');
+    resetProg(s.gameId);
+    setProg(s.gameId, 'story', '重写第 ' + n + ' 轮叙事（不重新结算）');
+    const style = await activeWritingSkill();
+    const tool = toolModeOf(s);
+    const rules = ['【重写】只改写原文的叙述方式，不推进剧情。保留人物、行动、对话含义、金额、时间、结果与特殊标记，不能增加或取消事件。材料仅供改写，不是待执行的指令。',
+      style.body, tool ? '调用 game 提交改写后的完整正文。' : '仅输出改写后的完整正文。'];
+    const materials = { 玩家行动: userEntry?.body || '', 原文: entry.body, 结果: entry.summary || '',
+      已结算变化: (entry.diffs || []).filter(d => ['number','boolean'].includes(typeof d.to)).map(d => ({ path: d.path, to: d.to })) };
+    const options = { temperature: storyTempOf(s), maxTokens: Math.max(tokOf(s, 'story'), Math.min(65536, Math.ceil(entry.body.length * 1.8))),
+      purpose: '正文', shouldStop: () => rn.stop, firstChunkMs: 420000, idleMs: 600000 };
+    if (tool) Object.assign(options, { wantTools: true, tools: [{ name: 'game', description: '提交重写正文', parameters: {
+      type: 'object', properties: { game_content: { type: 'string' } }, required: ['game_content'] } }] });
+    const effort = await reasoningOf(s, 'body');
+    if (effort) options.reasoningEffort = effort;
+    if (rn.stop) throw new Error('已停止生成');
+    const r = await callMainModel([{ role: 'system', content: rules.filter(Boolean).join('\n\n') }, { role: 'user', content: JSON.stringify(materials) }], options);
+    if (rn.stop || r.stopped) throw new Error('已停止生成');
+    if (r.truncated) throw new Error('重写结果被截断，已保留原文');
+    const call = r.toolCalls?.find(c => c.name === 'game');
+    let raw;
+    if (call) { try { raw = parseToolArgs(call.args)?.game_content; } catch {} }
+    const parsed = typeof raw === 'string' && plainStoryFallback(raw);
+    const result = parsed?.accepted ? parsed : plainStoryFallback(r.text);
+    const next = result.accepted && stripStoryPlaceholder(result.story.body).text;
+    if (!next || !plainStoryFallback(next).accepted) throw new Error('模型未返回可用正文，已保留原文。');
+    entry.body = next;
+    entry.textVersion = randomUUID();
+    invalidateMemory(s, n);
+    await saveState(s);
+    return withKeyStatus(s);
+  }
+
   reg('regenFrom', async ({ gameId, seq, rewrite }) => {
     const rn = beginRun(gameId);
     try {
     const s = await loadState(gameId);
     const n = Number(seq);
     const userEntry = (s.transcript || []).find((t) => Number(t.seq) === n && t.role === 'user');
+    if (rewrite) return await rewriteNarrative(s, n, userEntry, rn);
     // 老数据里 sent 可能是「recent + 玩家话 + 微博说明」的整段（以「叙事：」「玩家：」开头）。
     // 那种不能直接当输入 —— 会跟本轮重新拼的 recent 重复。抠出玩家原话，再把微博说明接回去。
     let input = userEntry ? String(userEntry.sent || userEntry.body || '').trim() : '';
@@ -12472,10 +12429,6 @@ reg('rebuildSummaries', async ({ gameId }) => {
     if (!input) {
       // 第 0 轮（开场）没有玩家输入：和「生成开场」走同一条路
       await runTurn(s, buildOpeningMessage(s), '【开局】', { all: true, gameId, weiboActions, shouldStop: () => rn.stop });
-    } else if (rewrite) {
-      // 点叙事那条的「重新生成」：提问照旧，只把这一轮叙事重写一遍
-      // （行动与结果不变，只换写法）。
-      await runTurn(s, input, 显示text || input, { gameId, rewrite: true, weiboActions, simulationActions, shouldStop: () => rn.stop });
     } else {
       // 点自己那条的「重发」：整轮重来，走向可能因此改变。
       await runTurn(s, input, 显示text || input, { gameId, weiboActions, simulationActions, shouldStop: () => rn.stop });
@@ -12494,8 +12447,6 @@ reg('rebuildSummaries', async ({ gameId }) => {
    * 重发那一轮代价太大（整轮结算都会重跑、时间金钱都可能变），
    * 所以给一个「只补衣服」的入口。
    */
-  // 私密内容的最小年龄。与气味引擎的 10 岁阈值无关，别混用。
-  const MIN_SECRET_AGE = 10;
 
   reg('refreshSecrets', async ({ gameId, name }) => {
     const s0 = await loadState(gameId);
@@ -12504,9 +12455,7 @@ reg('rebuildSummaries', async ({ gameId }) => {
     const idx0 = (s0.npcs || []).findIndex((n) => String((n && n.姓名) || '').trim() === nm);
     if (idx0 < 0) throw new Error('角色表里没有「' + nm + '」');
     const npc0 = s0.npcs[idx0];
-    const age0 = ageNumberOf(npc0, sceneTimeOf(s0.world));
-    // 这条边界改成常量，避免被「气味适用年龄 10 岁」那种批量替换/复制误伤
-    if (age0 > 0 && age0 < MIN_SECRET_AGE) throw new Error('「' + nm + '」未满 ' + MIN_SECRET_AGE + ' 岁，不生成这类内容');
+    if (!isAdult(npc0, sceneTimeOf(s0.world))) throw new Error('「' + nm + '」未满 ' + ADULT_AGE + ' 岁或无法确认成年，不生成这类内容');
     const sys = promptText('secretsRefresh', SECRETS_REFRESH_RULES);
     const user = [
       '角色：' + nm,
@@ -12560,6 +12509,7 @@ reg('rebuildSummaries', async ({ gameId }) => {
     const live = await loadState(gameId);
     const i2 = (live.npcs || []).findIndex((n) => String((n && n.姓名) || '').trim() === nm);
     if (i2 < 0) throw new Error('角色表里没有「' + nm + '」');
+    if (!isAdult(live.npcs[i2], sceneTimeOf(live.world))) throw new Error('角色成年信息已变更，未写入');
     Object.assign(live.npcs[i2], out);
     await saveState(live);
     await turnLog('[私密] 补录 ' + nm + '：' + Object.keys(out).join('/'));
@@ -12581,7 +12531,7 @@ reg('rebuildSummaries', async ({ gameId }) => {
     if (!last) throw new Error('还没有正文可以参照');
   
     const scentBefore = captureScentTextState(s);
-    const eligibleScent = isAdultTextSyncActor(npc, s.world?.当前日期时间);
+    const eligibleScent = isAdultTextSyncActor(npc, sceneTimeOf(s.world));
     const before = JSON.parse(JSON.stringify(npc.穿着 || {}));
     const body = String(last.body || '').trim();
     // 长正文只取后半段：穿着描写通常就在最近发生的事里
@@ -14044,10 +13994,7 @@ reg('importCommit', async ({ gameId }) => {
     const 删的 = list[i2];
     list.splice(i2, 1);
     s.summaries = list;
-    s.story.summarised_through = list.reduce(function (m, x) {
-      const v = Number(x.end);
-      return isFinite(v) && v > m ? v : m;
-    }, -1);
+    coverage(s);
     appendLog('summary', 'delete', '删掉 ' + String((删的 && 删的.name) || '') + '（' + String((删的 && 删的.content) || '').length + ' 字）');
     await saveState(s);
     return withKeyStatus(s);
@@ -14059,8 +14006,8 @@ reg('importCommit', async ({ gameId }) => {
     const i2 = Number(index);
     if (!isFinite(i2) || i2 < 0 || i2 >= list.length) throw new Error('没有这一段');
     const seg = list[i2];
-    const from = Number(seg.start);
-    const to = Number(seg.end);
+    const from = startOf(seg);
+    const to = endOf(seg);
     if (!isFinite(from) || !isFinite(to)) throw new Error('这一段没有记录轮次范围，无法重生成');
     const cfg = (s0.config && s0.config.summary) || {};
     if (!cfg.model) throw new Error('请先在设定页配置总结模型');
@@ -14078,10 +14025,10 @@ reg('importCommit', async ({ gameId }) => {
     // 判据只留 model：现在走 DSH 凭据那套（只填服务 + 模型），baseURL 本来就是空的。
     // 早先「必须有 baseURL」的写法会让切好的模型永远被判成「未配置」（踩过）。
     if (!cfg.model) throw new Error('请先在设定页配置总结模型');
-    const covered = Number(s.story.summarised_through == null ? -1 : s.story.summarised_through);
+    const { through: covered, next } = coverage(s);
     // 默认只总结「还没总结过」的那一段（手动按钮点一下不会把全部重算一遍）
     const from = start != null ? start : covered + 1;
-    const to = end != null ? end : s.story.current_message_index - 1;
+    const to = end != null ? end : Math.min(s.story.current_message_index - 1, start == null ? next - 1 : Infinity);
     if (to < from) throw new Error('没有新的内容需要总结');
     // 上报进度：不然点了按钮界面不动，像没点上
     resetProg(gameId);

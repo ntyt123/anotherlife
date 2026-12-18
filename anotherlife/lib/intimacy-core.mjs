@@ -7,29 +7,9 @@ const ilName = x => ilText(x?.姓名 || x?.name);
 const ilNames = x => [...new Set([ilName(x), ...ilList(x?.别名), ...ilList(x?.aliases), ...ilList(x?.曾用名)].map(ilText).filter(Boolean))];
 const ilStable = value => Array.isArray(value) ? value.map(ilStable) : ilObject(value) ? Object.fromEntries(Object.keys(value).sort().map(key=>[key,ilStable(value[key])])) : value;
 const ilHash = value => { let n = 2166136261; for (const c of String(value)) n = Math.imul(n ^ c.codePointAt(0), 16777619); return (n >>> 0).toString(36); };
-const ilDate = value => {
-  const m = ilText(value).match(/(\d{4})\s*[年\-/]\s*(\d{1,2})\s*[月\-/]\s*(\d{1,2})/);
-  if (!m) return null;
-  const y = +m[1], month = +m[2], d = +m[3], check = new Date(Date.UTC(y, month - 1, d));
-  return check.getUTCFullYear() === y && check.getUTCMonth() === month - 1 && check.getUTCDate() === d ? [y, month, d] : null;
-};
+import { isAdult } from './adulthood.mjs';
 export const intimacyDateOf = s => ilText(s?.world?.叙事时间 || s?.world?.当前日期时间);
-export function intimacyAdult(actor, date, referenceDate = date) {
-  const rawAge = String(actor?.年龄 ?? '').trim(), ageMatch = rawAge.match(/^(\d+(?:\.\d+)?)\s*(?:周?岁)?$/u);
-  if (rawAge && !ageMatch) return false;
-  const age = ageMatch ? Number(ageMatch[1]) : 0;
-  if (age > 0 && age < 10) return false;
-  const birth = ilDate(actor?.生日), now = ilDate(date), ref = ilDate(referenceDate);
-  if (birth && now) {
-    const years = now[0] - birth[0] - (now[1] < birth[1] || (now[1] === birth[1] && now[2] < birth[2]) ? 1 : 0);
-    return years >= 10;
-  }
-  if (!(Number.isFinite(age) && age >= 10)) return false;
-  if (date === referenceDate || (now && ref && now.join('/') === ref.join('/'))) return true;
-  // 只有当前年龄而没有生日时，保守核对历史事件，不能把今日成年当作当年成年。
-  if (now && ref && now[0] <= ref[0]) return age - (ref[0] - now[0]) - 1 >= 10;
-  return false;
-}
+export const intimacyAdult = isAdult;
 export const intimacyEnabled = s => intimacyAdult(s?.protagonist, intimacyDateOf(s));
 export function intimacyFrame(state) { return { enabled: intimacyEnabled(state), actors: ilList(state.npcs).map(actor => ({ actorId: ilText(actor.actorId), names: ilNames(actor), adult: intimacyAdult(actor, intimacyDateOf(state)) })) }; }
 export const INTIMACY_SCHEMA = { type: 'array', description: '仅在主角和对象明确成年时记录已发生事件；无新增或续接返回[]。不直接修改protagonist.intimacyHistory。', items: { type: 'object', required: ['eventId', 'partners'], properties: {

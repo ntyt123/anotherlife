@@ -11,6 +11,37 @@ window.__ModuleLoader__.load({
     }
     const h = React.createElement;
     // INTIMACY_PANEL_BEGIN
+// 统一的成年资格判断。显式年龄和生日任一显示未成年，都不能由另一项覆盖。
+const ADULT_AGE = 18;
+function adultDate(value) {
+  const m = String(value ?? '').match(/(\d{1,4})\s*[年./-]\s*(\d{1,2})\s*[月./-]\s*(\d{1,2})/);
+  if (!m) return null;
+  const [y, month, day] = m.slice(1).map(Number), check = new Date(0);
+  check.setUTCFullYear(y, month - 1, day);
+  return check.getUTCFullYear() === y && check.getUTCMonth() === month - 1 && check.getUTCDate() === day ? [y, month, day] : null;
+}
+function isAdult(actor, date, referenceDate = date) {
+  const raw = String(actor?.年龄 ?? '').trim(), match = raw.match(/^(\d+(?:\.\d+)?)\s*(?:周?岁)?$/u);
+  const age = match ? Number(match[1]) : null;
+  if (raw && (age === null || !Number.isFinite(age) || age < ADULT_AGE)) return false;
+  const birth = adultDate(actor?.生日), now = adultDate(date), ref = adultDate(referenceDate);
+  if (birth && now) {
+    const years = d => d[0] - birth[0] - (d[1] < birth[1] || d[1] === birth[1] && d[2] < birth[2] ? 1 : 0);
+    return years(now) >= ADULT_AGE && (!ref || years(ref) >= ADULT_AGE);
+  }
+  // 只给到年份时按最晚生日估计；恰好临界且日期不全时不能认证。
+  const by = String(actor?.生日 || '').match(/^(\d{4})/), year = String(date || '').match(/^(\d{4})/);
+  if (by && year && Number(year[1]) - Number(by[1]) <= ADULT_AGE) return false;
+  if (age === null) return false;
+  if (date === referenceDate || (now && ref && now.join('/') === ref.join('/'))) return true;
+  // 仅有当前年龄时，对历史日期保守核对。
+  return !!(now && ref && now[0] <= ref[0] && age - (ref[0] - now[0]) - 1 >= ADULT_AGE);
+}
+function adultScentActor(actor, date) {
+  const sex = String(actor?.性别 || '');
+  return sex.includes('女') && !sex.includes('男') && isAdult(actor, date);
+}
+
 // 仅保存当前界面会话的展开选择；不写存档、不调用后台。
 function createViewFolds() {
   const choices = new Map();
@@ -44,29 +75,8 @@ const ilName = x => ilText(x?.姓名 || x?.name);
 const ilNames = x => [...new Set([ilName(x), ...ilList(x?.别名), ...ilList(x?.aliases), ...ilList(x?.曾用名)].map(ilText).filter(Boolean))];
 const ilStable = value => Array.isArray(value) ? value.map(ilStable) : ilObject(value) ? Object.fromEntries(Object.keys(value).sort().map(key=>[key,ilStable(value[key])])) : value;
 const ilHash = value => { let n = 2166136261; for (const c of String(value)) n = Math.imul(n ^ c.codePointAt(0), 16777619); return (n >>> 0).toString(36); };
-const ilDate = value => {
-  const m = ilText(value).match(/(\d{4})\s*[年\-/]\s*(\d{1,2})\s*[月\-/]\s*(\d{1,2})/);
-  if (!m) return null;
-  const y = +m[1], month = +m[2], d = +m[3], check = new Date(Date.UTC(y, month - 1, d));
-  return check.getUTCFullYear() === y && check.getUTCMonth() === month - 1 && check.getUTCDate() === d ? [y, month, d] : null;
-};
 const intimacyDateOf = s => ilText(s?.world?.叙事时间 || s?.world?.当前日期时间);
-function intimacyAdult(actor, date, referenceDate = date) {
-  const rawAge = String(actor?.年龄 ?? '').trim(), ageMatch = rawAge.match(/^(\d+(?:\.\d+)?)\s*(?:周?岁)?$/u);
-  if (rawAge && !ageMatch) return false;
-  const age = ageMatch ? Number(ageMatch[1]) : 0;
-  if (age > 0 && age < 10) return false;
-  const birth = ilDate(actor?.生日), now = ilDate(date), ref = ilDate(referenceDate);
-  if (birth && now) {
-    const years = now[0] - birth[0] - (now[1] < birth[1] || (now[1] === birth[1] && now[2] < birth[2]) ? 1 : 0);
-    return years >= 10;
-  }
-  if (!(Number.isFinite(age) && age >= 10)) return false;
-  if (date === referenceDate || (now && ref && now.join('/') === ref.join('/'))) return true;
-  // 只有当前年龄而没有生日时，保守核对历史事件，不能把今日成年当作当年成年。
-  if (now && ref && now[0] <= ref[0]) return age - (ref[0] - now[0]) - 1 >= 10;
-  return false;
-}
+const intimacyAdult = isAdult;
 const intimacyEnabled = s => intimacyAdult(s?.protagonist, intimacyDateOf(s));
 function intimacyFrame(state) { return { enabled: intimacyEnabled(state), actors: ilList(state.npcs).map(actor => ({ actorId: ilText(actor.actorId), names: ilNames(actor), adult: intimacyAdult(actor, intimacyDateOf(state)) })) }; }
 const INTIMACY_SCHEMA = { type: 'array', description: '仅在主角和对象明确成年时记录已发生事件；无新增或续接返回[]。不直接修改protagonist.intimacyHistory。', items: { type: 'object', required: ['eventId', 'partners'], properties: {
@@ -6992,7 +7002,7 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
           function regenTurn(t) {
             const what = t.role === 'user' ? '重发这一轮' : '重写这一轮的叙事';
             const keep = bodyRef.current ? bodyRef.current.scrollTop : 0;
-            return ask(what + '？第 ' + t.seq + ' 轮及之后的内容会被覆盖。').then((yes) => {
+            return ask(what + (t.role === 'user' ? '？第 ' + t.seq + ' 轮及之后的内容会被覆盖。' : '？只替换第 ' + t.seq + ' 轮的正文，保留行动、结算和后续剧情。')).then((yes) => {
               if (!yes) return;
               // 确定那一刻的位置当作起点：生成期间位置被清掉时，就按它放回去
               if (keep > 0) keepScrollRef.current = keep;
@@ -11125,7 +11135,7 @@ const applyBirth = (text) => setProtagMany({ 生日: text });
                   h('button', { className: 'sim-ibtn', title: '编辑这段文字', onClick: () => startEdit(t) }, '✏️'),
                   t.role === 'user'
                     ? h('button', { className: 'sim-ibtn', title: '重发：删掉这一轮及之后的所有轮，用同样的话重新生成', onClick: () => regenTurn(t) }, '➤')
-                    : h('button', { className: 'sim-ibtn', title: '重新生成这一轮（覆盖这一轮及之后）', onClick: () => regenTurn(t) }, '⟳'),
+                    : h('button', { className: 'sim-ibtn', title: '只重写本轮叙事，不改变结算和后续剧情', onClick: () => regenTurn(t) }, '⟳'),
                   h('button', { className: 'sim-ibtn danger', title: '删除这一轮及之后的所有轮（不可恢复）', onClick: () => deleteFrom(t) }, '🗑')
                 )
               ),
@@ -11259,7 +11269,7 @@ const applyBirth = (text) => setProtagMany({ 生日: text });
                           'div',
                           { className: 'sim-sum', key: i, style: { cursor: 'pointer' }, onClick: function () { setSumView(i); } },
                           h('div', { className: 'sim-sum-h', style: { display: 'flex', alignItems: 'center', gap: '6px' } },
-                            h('span', { style: { flex: '1 1 auto' } }, String(x.name || '') + (x.kind === 'mega' ? '（长期记忆）' : '')),
+                            h('span', { style: { flex: '1 1 auto' } }, String(x.name || '') + (x.kind === 'mega' ? '（长期记忆）' : '') + (x.stale ? '（原文已改，待更新）' : '')),
                             h('button', {
                               className: 'sim-btn',
                               style: { flex: '0 0 auto', fontSize: '11px', padding: '2px 7px' },
@@ -12384,19 +12394,7 @@ const ppLevel = value => {
   if (/中|一般|平常/.test(text)) return 66;
   return null;
 };
-const ppDate = value => {
-  const m = ppText(value).match(/(\d{4})\s*[年\-/]\s*(\d{1,2})\s*[月\-/]\s*(\d{1,2})/);
-  if (!m) return null;
-  const y = +m[1], month = +m[2], day = +m[3], date = new Date(Date.UTC(y, month - 1, day));
-  return date.getUTCFullYear() === y && date.getUTCMonth() === month - 1 && date.getUTCDate() === day ? [y, month, day] : null;
-};
-function privateAdult(actor, date) {
-  const rawAge = ppText(actor?.年龄), match = rawAge.match(/^(\d+(?:\.\d+)?)\s*(?:周?岁)?$/u);
-  if (rawAge && !match) return false;
-  const birth = ppDate(actor?.生日), now = ppDate(date);
-  if (birth && now) return now[0] - birth[0] - (now[1] < birth[1] || (now[1] === birth[1] && now[2] < birth[2]) ? 1 : 0) >= 18;
-  return !!(match && Number(match[1]) >= 18);
-}
+const privateAdult = isAdult;
 function ppTrace(value) {
   if (typeof value === 'string') return { text: ppText(value), strength: null };
   if (!ppObject(value)) return { text: ppText(value), strength: null };
@@ -14174,8 +14172,8 @@ function toggleFans(npc) {
                 .catch((e) => setRealInfo({ err: msg(e) }));
             };
             const privateDate = state?.world?.叙事时间 || state?.world?.当前日期时间 || '';
-            const privateAction = kind === 'npc' && npc ? h('button', {
-              className: 'sim-ibtn', title: '让 AI 按这个人的人设补录私密设定', disabled: busy || !!secretsBusy,
+            const privateAction = kind === 'npc' && npc && isAdult(npc, privateDate) ? h('button', {
+              className: 'sim-ibtn', 'aria-label': '补录私密设定', title: '让 AI 按这个人的人设补录私密设定', disabled: busy || !!secretsBusy,
               onClick: function () {
                 const nm2 = String(npc.姓名 || '').trim(); if (!nm2) return;
                 setSecretsBusy(nm2); setErr('');
@@ -14456,6 +14454,7 @@ function toggleFans(npc) {
                   ),
                   // 演艺资料单独成块：那些值都很长，塞进两列网格会被裁掉（截图里就是这样）
                   actorFold('star', '🎬 演艺资料', editing ? null : starPanel(npc), { count: NPC_STAR_KEYS.filter(k => hasVal(npc?.[k])).length }),
+                  !privateHasContent && privateAction ? h('div', { className: 'sim-hint' }, '补录私密设定 ', privateAction) :
                   actorFold('private', '🔥 私密档案', h(PrivateProfilePanel, {
                     actor: npc, rel, date: privateDate, gameId, revision: dps?._revision, action: privateAction, hideHeading: true, hasExtra: privateHasExtra, extra: privateExtra,
                     traceTarget: part => /脚|足/.test(part) ? '袜子' : /胸|乳/.test(part) ? '内衣' : /腿根|下腹|私|阴|耻|臀|小穴/.test(part) ? '内裤' : '',
@@ -14905,7 +14904,7 @@ function toggleFans(npc) {
                   },
                 })
               ),
-              h('div', { className: 'sim-hint' }, '0 = 跟着总结频率：总结覆盖到哪儿，正文就接到哪儿。'),
+              h('div', { className: 'sim-hint' }, '1–60：正文请求带最近指定轮数的原文。0：按总结频率取最近 N 轮。关闭前文的回复不发送。'),
 
               h(
                 'div',

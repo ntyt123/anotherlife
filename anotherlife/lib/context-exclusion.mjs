@@ -7,3 +7,70 @@ export function contextTranscript(state) {
   const list = Array.isArray(state?.transcript) ? state.transcript : [];
   return list.filter(entry => !isExcludedFromContext(entry));
 }
+
+const seqNumber = x => x == null || x === '' ? NaN : Number(x);
+export const startOf = x => seqNumber(x?.start ?? x?.from);
+export const endOf = x => seqNumber(x?.end ?? x?.to);
+const valid = x => Number.isInteger(startOf(x)) && startOf(x) >= 0 && Number.isInteger(endOf(x)) && endOf(x) >= startOf(x);
+
+// 不删除被关掉的回复或历史摘要。只有用同一组排除项生成的摘要才可复用。
+export function omissions(s, start, end) {
+  return (s.transcript || []).filter(isExcludedFromContext).map(t => seqNumber(t.seq))
+    .filter(n => !Number.isFinite(n) || n >= start && n <= end);
+}
+export function usableSummaries(s) {
+  const hidden = omissions(s, 0, Infinity);
+  return (s.summaries || []).filter(x => {
+    if (!x || x.stale || !String(x.content || '').trim()) return false;
+    const previous = Array.isArray(x.omittedSeqs) ? x.omittedSeqs : [];
+    if (!hidden.length) return !previous.length;
+    if (!valid(x) || hidden.some(n => !Number.isFinite(n))) return false;
+    const current = hidden.filter(n => n >= startOf(x) && n <= endOf(x));
+    return previous.length === current.length && current.every((n, i) => previous[i] === n);
+  });
+}
+export function coverage(s) {
+  let through = -1, next = Infinity;
+  for (const x of usableSummaries(s).filter(valid).sort((a,b) => startOf(a) - startOf(b))) {
+    if (startOf(x) > through + 1) { next = startOf(x); break; }
+    through = Math.max(through, endOf(x));
+  }
+  s.story.summarised_through = through;
+  return { through, next };
+}
+export function invalidateMemory(s, seq) {
+  for (const t of s.transcript) if (Number(t.seq) === seq && t.role === 'assistant') t.summary = '';
+  for (const x of s.summaries || []) if (x && (!valid(x) || startOf(x) <= seq && endOf(x) >= seq)) x.stale = true;
+  coverage(s);
+}
+
+// 当前行动由用户消息单独发送。以原始轮号划窗，再过滤回复，避免排除整轮时倒灌更早的正文。
+export function storyHistory(s, rounds, pending) {
+  const list = s.transcript || [];
+  const seqs = [...new Set(list.filter(t => t && t !== pending && t.seq != null).map(t => Number(t.seq)))];
+  const window = new Set(seqs.slice(-rounds));
+  const recent = [], earlier = [];
+  for (const t of list) {
+    if (!t || t === pending || isExcludedFromContext(t) || t.seq == null) continue;
+    if (window.has(Number(t.seq))) {
+      if (t.role === 'user' && /^【开局】/.test(t.body)) continue;
+      if (String(t.body || '').trim()) recent.push(t);
+    } else if (t.role === 'assistant' && String(t.summary || '').trim()) earlier.push(t);
+  }
+  const keep = Math.max(1, Math.min(200, Math.floor(Number(s.config?.storyOpts?.保留段) || 20)));
+  const blocks = usableSummaries(s).filter(x => !valid(x) || !window.has(startOf(x))).slice(-keep);
+  const mini = [];
+  let left = 8000;
+  for (let i = earlier.length - 1; i >= 0 && mini.length < keep; i--) {
+    const t = earlier[i];
+    if (blocks.some(x => startOf(x) <= t.seq && endOf(x) >= t.seq)) continue;
+    const line = '—— 第' + t.seq + '轮 ——\n' + String(t.summary).trim();
+    if (line.length > left) break;
+    mini.unshift(line);
+    left -= line.length + 1;
+  }
+  const memory = blocks.map(x => '◆ ' + (x.name || '') + '\n' + x.content).join('\n\n');
+  const body = recent.map(t => '【第' + t.seq + '轮·' + (t.role === 'user' ? '玩家' : '叙事') + '】' + t.body).join('\n');
+  return { memory: memory && '【前情总结】\n' + memory,
+    text: [mini.length && '【更早的剧情（逐轮小结）】\n' + mini.join('\n'), body && '【最近剧情（逐轮原文）】\n' + body].filter(Boolean).join('\n\n'), recent };
+}

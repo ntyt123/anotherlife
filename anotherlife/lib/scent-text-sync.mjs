@@ -7,27 +7,13 @@ const number = value => value === '' || value == null || !Number.isFinite(Number
 export function scentTextLevel(strength) { return [10, 30, 50, 70, 85].filter(edge => strength > edge).length; }
 const durationBand = hours => [1, 6, 12, 24, 48].filter(edge => hours >= edge).length;
 
-// 独立于历史引擎门槛；本模块仅处理年龄明确且无矛盾的成年女性。
-export function isAdultTextSyncActor(actor, date) {
-  if (!actor || !String(actor.性别 || '').includes('女') || String(actor.性别).includes('男')) return false;
-  let explicit = number(actor.年龄);
-  if (explicit == null && typeof actor.年龄 === 'string' && /^\s*\d+(?:\.\d+)?\s*岁\s*$/.test(actor.年龄)) explicit = Number(actor.年龄.replace(/岁/g, '').trim());
-  if (explicit != null && explicit < 10) return false;
-  const birthday = String(actor.生日 || '').match(/(\d{4})\D+(\d{1,2})\D+(\d{1,2})/);
-  const now = String(date || '').match(/(\d{4})\D+(\d{1,2})\D+(\d{1,2})/);
-  let age = null;
-  if (birthday && now) {
-    age = Number(now[1]) - Number(birthday[1]);
-    if (Number(now[2]) < Number(birthday[2]) || (Number(now[2]) === Number(birthday[2]) && Number(now[3]) < Number(birthday[3]))) age--;
-    if (age < 10) return false;
-  }
-  return age != null ? age >= 10 : explicit != null && explicit >= 10;
-}
+import { adultScentActor as isAdultTextSyncActor } from './adulthood.mjs';
+export { isAdultTextSyncActor };
 function slots(state) {
   const rows = [];
   const actors = [{ actor: state.protagonist, base: ['protagonist'] }, ...(state.npcs || []).map((actor, i) => ({ actor, base: ['npcs', i] }))];
   for (const { actor, base } of actors) {
-    if (!isAdultTextSyncActor(actor, state.world?.当前日期时间)) continue;
+    if (!isAdultTextSyncActor(actor, state.world?.叙事时间 || state.world?.当前日期时间)) continue;
     const actorKey = String(actor.actorId || JSON.stringify([base, actor.姓名 || '']));
     for (const part of PARTS) {
       const slot = actor.穿着?.[part];

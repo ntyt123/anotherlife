@@ -5,7 +5,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const target = path.join(root, 'client.js');
 const normalize = text => text.replace(/\r\n/g, '\n');
 const begin = '// PRIVATE_PROFILE_BEGIN', end = '// PRIVATE_PROFILE_END';
-const moduleText = normalize(fs.readFileSync(path.join(root, 'lib/private-profile.mjs'), 'utf8')).replace(/^export /gm, '');
+const moduleText = normalize(fs.readFileSync(path.join(root, 'lib/private-profile.mjs'), 'utf8')).replace("import { isAdult } from './adulthood.mjs';\n", '').replace(/^export /gm, '');
 const block = begin + '\n' + moduleText + '\nconst PrivateProfilePanel = createPrivateProfilePanel(React);\n      ';
 let source = fs.readFileSync(target, 'utf8');
 let a = source.indexOf(begin), b = source.indexOf(end, a);

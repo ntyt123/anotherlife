@@ -1,4 +1,4 @@
-import { contextTranscript, isExcludedFromContext } from './context-exclusion.mjs';
+import { contextTranscript, usableSummaries } from './context-exclusion.mjs';
 
 export const plainOracleSystem = [
   '你是「故事神谕」，在戏外分析玩家的故事。简明回答，不扮演角色、不续写剧情、不修改游戏数据。',
@@ -40,15 +40,7 @@ function boundedTail(items, budget, render) {
 
 function summaries(s) {
   if (!Array.isArray(s.summaries) || !s.summaries.length) return '';
-  // 旧摘要可能先于「作为前文」开关生成；范围不明时也不能确认它不含被排除的回复。
-  const excluded = (s.transcript || []).filter(isExcludedFromContext).map(t => Number(t.seq ?? NaN));
-  return boundedTail(s.summaries, 8000, item => {
-    if (!item) return;
-    if (excluded.length) {
-      const start = Number(item.start ?? NaN), end = Number(item.end ?? NaN);
-      if (!Number.isFinite(start) || !Number.isFinite(end) || start > end ||
-          excluded.some(seq => !Number.isFinite(seq) || (start <= seq && seq <= end))) return;
-    }
+  return boundedTail(usableSummaries(s), 8000, item => {
     return ['◆ ' + String(item.name || '').slice(0, 80) + '\n', String(item.content || '').trim()];
   });
 }

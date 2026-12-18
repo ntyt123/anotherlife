@@ -27,19 +27,20 @@ test('实际角色列表显示已有私密摘要，不另调模型', () => {
     const tree = client.render().tree, nodes = walk(tree), privateCard = nodes.find(n => n.props?.className === 'sim-npc-private');
     assert.ok(privateCard);
     const text = words(privateCard);
-    assert.match(text, /恋袜/); assert.match(text, /后颈 72/); assert.match(text, /浅粉棉内裤/); assert.match(text, /颈侧/);
+    assert.match(text, /恋袜/); assert.match(text, /后颈 72/); assert.doesNotMatch(text, /浅粉棉内裤|颈侧/);
   });
 });
 
-test('实际角色详情整合六项，并保留补录按钮与私密物品', () => {
+test('实际角色详情将衣物与档案分开，并保留补录按钮与私密物品', () => {
   return fixture().then(({ client }) => {
     client.render().functions.openNpcByActorId('npc:adult');
     const modal = client.render().functions.npcModalView(), nodes = walk(modal);
-    const component = nodes.find(n => typeof n.type === 'function' && n.props?.actor?.actorId === 'npc:adult');
+    const component = nodes.find(n => n.type?.name === 'PrivateProfilePanel' && n.props?.actor?.actorId === 'npc:adult');
     assert.ok(component, '应挂载私密档案组件');
     const tree = component.type(component.props), text = words(tree), all = walk(tree);
-    for (const expected of ['当前欲望', '性癖与兴奋点', '敏感部位', '当前贴身状态', '身体痕迹与余韵', '私密反差', '私密物品', '白棉袜']) assert.ok(text.includes(expected), expected);
-    assert.ok(all.some(n => typeof n.props?.title === 'string' && n.props.title.includes('补录私密设定')));
+    for (const expected of ['当前欲望', '性癖与兴奋点', '敏感部位', '身体痕迹与余韵', '私密反差', '私密物品', '白棉袜']) assert.ok(text.includes(expected), expected);
+    assert.doesNotMatch(text,/当前贴身状态/);
+    assert.ok(nodes.some(n => typeof n.props?.title === 'string' && n.props.title.includes('补录私密设定')));
     assert.doesNotMatch(words(modal), /🩹 身体/);
   });
 });
@@ -50,8 +51,9 @@ test('未成年角色列表和详情不显示私密摘要', () => {
     assert.equal(walk(client.render().tree).some(n => n.props?.className === 'sim-npc-private'), false);
     client.render().functions.openNpcByActorId('npc:adult');
     const modal = client.render().functions.npcModalView();
-    const component = walk(modal).find(n => typeof n.type === 'function' && n.props?.actor?.actorId === 'npc:adult');
+    const component = walk(modal).find(n => n.type?.name === 'PrivateProfilePanel' && n.props?.actor?.actorId === 'npc:adult');
     assert.equal(component ? component.type(component.props) : null, null);
+    assert.equal(walk(modal).some(n => n.props?.title?.includes?.('补录私密设定')), false);
   });
 });
 
@@ -60,10 +62,9 @@ test('旧格式空资料角色不出卡片摘要，详情仅保留补录入口',
     assert.equal(walk(client.render().tree).some(n => n.props?.className === 'sim-npc-private'), false);
     client.render().functions.openNpcByActorId('npc:adult');
     const modal = client.render().functions.npcModalView();
-    const component = walk(modal).find(n => typeof n.type === 'function' && n.props?.actor?.actorId === 'npc:adult');
-    assert.ok(component);
-    const tree = component.type(component.props), nodes = walk(tree);
-    assert.equal(nodes.some(n => n.props?.className === 'sim-private-section'), false);
-    assert.ok(nodes.some(n => typeof n.props?.title === 'string' && n.props.title.includes('补录私密设定')));
+    const component = walk(modal).find(n => n.type?.name === 'PrivateProfilePanel' && n.props?.actor?.actorId === 'npc:adult');
+    assert.equal(component, undefined);
+    assert.doesNotMatch(words(modal), /私密档案/);
+    assert.ok(walk(modal).some(n => typeof n.props?.title === 'string' && n.props.title.includes('补录私密设定')));
   });
 });

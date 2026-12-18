@@ -13,19 +13,8 @@ const ppLevel = value => {
   if (/中|一般|平常/.test(text)) return 66;
   return null;
 };
-const ppDate = value => {
-  const m = ppText(value).match(/(\d{4})\s*[年\-/]\s*(\d{1,2})\s*[月\-/]\s*(\d{1,2})/);
-  if (!m) return null;
-  const y = +m[1], month = +m[2], day = +m[3], date = new Date(Date.UTC(y, month - 1, day));
-  return date.getUTCFullYear() === y && date.getUTCMonth() === month - 1 && date.getUTCDate() === day ? [y, month, day] : null;
-};
-export function privateAdult(actor, date) {
-  const rawAge = ppText(actor?.年龄), match = rawAge.match(/^(\d+(?:\.\d+)?)\s*(?:周?岁)?$/u);
-  if (rawAge && !match) return false;
-  const birth = ppDate(actor?.生日), now = ppDate(date);
-  if (birth && now) return now[0] - birth[0] - (now[1] < birth[1] || (now[1] === birth[1] && now[2] < birth[2]) ? 1 : 0) >= 18;
-  return !!(match && Number(match[1]) >= 18);
-}
+import { isAdult } from './adulthood.mjs';
+export const privateAdult = isAdult;
 function ppTrace(value) {
   if (typeof value === 'string') return { text: ppText(value), strength: null };
   if (!ppObject(value)) return { text: ppText(value), strength: null };

@@ -45,7 +45,7 @@ export function isMissingFileError(error) {
     /\bENOENT\b|\bnot[ -]found\b|does not exist|不存在|找不到/i.test(String(error && error.message || error));
 }
 
-export async function readJsonFile(fs, paths) {
+export async function readJsonFile(fs, paths, missing = null) {
   for (const path of [...new Set(paths)]) {
     let text;
     try {
@@ -65,7 +65,7 @@ export async function readJsonFile(fs, paths) {
       throw new Error('文件内容损坏：' + path + '；' + String(error && error.message || error), { cause: error });
     }
   }
-  return null;
+  return missing;
 }
 
 // 返回值也有 RPC 体积限制。分片不裁剪正文，不改变存档格式。

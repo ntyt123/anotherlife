@@ -13,7 +13,7 @@ test('实际生成通道清理多组笔记及选项后续正文', async () => {
 test('工具 game_content 只有笔记时失败，不把原标签回填', async () => {
   const e = await createHarness({ stream: () => (async function* () { yield { type: 'tool-call-delta', id: 'game-1', name: e.api.STORY_SUBMIT_TOOL.name, index: 0, argumentsDelta: JSON.stringify({ game_content: '<导演笔记>只有笔记</导演笔记>' }) }; yield { type: 'finish', reason: { kind: 'tool-calls' } }; })() });
   const state = stateOf(e); state.config.toolMode = true; assert.equal(e.api.toolModeOf(state), true);
-  await assert.rejects(e.api.runTurn(state, '测试行动', '测试行动', { gameId: 'test' }), /没有返回正文|正文为空|工具/); e.cleanup();
+  await assert.rejects(e.api.runTurn(state, '测试行动', '测试行动', { gameId: 'test' }), /模型未返回可用正文/); e.cleanup();
 });
 test('三工具调用都得到 tool-result，包括超预算的第三个', async () => {
   const e = await createHarness({ stream: (options, count) => count === 1 ? (async function* () { for (let i = 1; i <= 3; i++) yield { type: 'tool-call-delta', index: i - 1, id: 't' + i, name: 'read_turns', argumentsDelta: JSON.stringify({ from: 0, to: 0 }) }; yield { type: 'finish', reason: { kind: 'tool-calls' } }; })() : textStream('最终正文') });
