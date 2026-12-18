@@ -17091,12 +17091,7 @@ sysMeta ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, sysMeta) 
                   ? '⚠ 宿主侧完全没注册上 → index.mjs 没被加载。请彻底退出 DSH 再启动一次；若仍如此，把这条贴给我。'
                   : '';
 
-          const open = () =>
-            ui.openOverlay({
-              gameId,
-              render: ({ gameId: gid, close }) =>
-                h('div', { style: { height: '100%', maxWidth: '100%', overflow: 'hidden' } }, h(App, { gameId: gid, close })),
-            });
+          const open = () => openSimOverlay(gameId);
 
           return h(
             'div',
@@ -17133,14 +17128,30 @@ sysMeta ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, sysMeta) 
 
         // ────────────── 入口 ──────────────
 
+        // 新版 Tavern 的 openOverlay 会自动请求系统全屏；模拟器沿用旧版窗口内显示。
+        // 只退出本次打开触发的全屏，不干预玩家打开模拟器前已有的全屏状态。
+        function openSimOverlay(gameId) {
+          const wasFullscreen = typeof document !== 'undefined' && !!document.fullscreenElement;
+          const handle = ui.openOverlay({
+            gameId,
+            render: ({ gameId: gid, close }) =>
+              h('div', { style: { height: '100%', maxWidth: '100%', overflow: 'hidden' } }, h(App, { gameId: gid, close })),
+          });
+          if (!wasFullscreen && typeof document !== 'undefined' && typeof document.exitFullscreen === 'function') {
+            const release = () => {
+              document.removeEventListener('fullscreenchange', release);
+              if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+            };
+            document.addEventListener('fullscreenchange', release, { once: true });
+            setTimeout(release, 120);
+          }
+          return handle;
+        }
+
         function openSim(gameId) {
           currentGameId = gameId;
           try {
-            ui.openOverlay({
-              gameId,
-              render: ({ gameId: gid, close }) =>
-                h('div', { style: { height: '100%', maxWidth: '100%', overflow: 'hidden' } }, h(App, { gameId: gid, close })),
-            });
+            openSimOverlay(gameId);
           } catch (e) {
             const m = e && e.message ? e.message : String(e);
             console.error('[dsh-tavern-simulator] openOverlay 失败', e);
