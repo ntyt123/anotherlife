@@ -1550,19 +1550,22 @@ function createCPPanel(React) {
       '.sim-opts-btn:hover{border-color:var(--sim-ac)}',
       '.sim-plan-btn{flex:0 0 auto;width:42px;height:44px;border-radius:10px;border:1px solid var(--sim-bd);background:transparent;color:var(--sim-t);font-size:var(--sim-fs-6);cursor:pointer;line-height:1;font-family:inherit}',
       '.sim-plan-btn:hover{border-color:var(--sim-ac)}.sim-plan-btn:disabled{opacity:.35;cursor:default}',
-      '.sim-plan-float{position:fixed;right:18px;bottom:78px;width:min(480px,42vw);max-height:min(64vh,620px);z-index:100;pointer-events:none}',
-      '.sim-plan-panel{pointer-events:auto;width:100%;max-height:100%;border-radius:12px;box-shadow:0 12px 36px rgba(0,0,0,.25)}',
-      '.sim-plan-panel .sim-modal-h{padding:9px 12px;background:var(--sim-bg2);color:var(--sim-t);border-bottom:1px solid var(--sim-bd)}',
+      // 位移的百分比按浮窗实际尺寸计算；生成长提案、缩放或旋转屏幕后自动回到可视范围。
+      '.sim-plan-float{position:fixed;left:0;top:0;width:min(480px,42vw);z-index:100;pointer-events:none;--plan-vh:100vh;--plan-bottom:78px;transform:translate(clamp(6px,var(--plan-x,calc(100vw - 100% - 18px)),calc(100vw - 100% - 6px)),clamp(6px,var(--plan-y,calc(var(--plan-vh) - 100% - var(--plan-bottom))),calc(var(--plan-vh) - 100% - 6px)))}',
+      '@supports(height:100dvh){.sim-plan-float{--plan-vh:100dvh}}',
+      '.sim-modal.sim-plan-panel{pointer-events:auto;width:100%;max-height:min(760px,calc(var(--plan-vh) - 90px));border-radius:12px;box-shadow:0 12px 36px rgba(0,0,0,.25)}',
+      '.sim-plan-panel .sim-modal-h{padding:9px 12px;background:var(--sim-bg2);color:var(--sim-t);border-bottom:1px solid var(--sim-bd);cursor:grab;touch-action:none;user-select:none}',
+      '.sim-plan-panel .sim-modal-h:active{cursor:grabbing}.sim-plan-panel .sim-modal-x{color:var(--sim-t);background:var(--sim-bg)}',
       '.sim-plan-panel .sim-modal-h .nm{font-size:var(--sim-fs-4)}',
-      '.sim-plan-panel .sim-modal-b{padding:10px 12px;gap:8px}',
-      '.sim-plan-body{min-height:0;overflow:hidden}',
+      '.sim-plan-panel .sim-plan-body{flex:1 1 auto;min-height:0;min-width:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;overflow-wrap:anywhere;padding:10px 12px;gap:8px}',
+      '.sim-plan-body>*{flex:none;min-width:0}',
       '.sim-plan-prompt{width:100%;box-sizing:border-box;min-height:66px;max-height:140px;resize:vertical;padding:8px 10px;border:1px solid var(--sim-bd);border-radius:8px;background:var(--sim-bg);color:var(--sim-t);font:inherit;line-height:1.55}',
-      '.sim-plan-list{min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:8px}',
-      '.sim-plan-card{display:flex;flex-direction:column;gap:7px;padding:9px 10px;border:1px solid var(--sim-bd);border-radius:9px;background:var(--sim-bg)}',
+      '.sim-plan-list{display:flex;flex-direction:column;gap:8px}',
+      '.sim-plan-card{flex:none;min-width:0;display:flex;flex-direction:column;gap:7px;padding:9px 10px;border:1px solid var(--sim-bd);border-radius:9px;background:var(--sim-bg)}',
       '.sim-plan-card-text{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65;font-size:var(--sim-fs-3)}',
       '.sim-plan-text{max-height:42vh}',
       '.sim-plan-body{min-width:0}.sim-plan-text{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.8;font-size:var(--sim-fs-3);max-height:52vh;overflow:auto;padding:10px 12px;border:1px solid var(--sim-bd);border-radius:9px;background:var(--sim-bg)}',
-      '.sim-plan-empty{padding:28px 12px;text-align:center;color:var(--sim-mut);line-height:1.7}.sim-plan-actions{display:flex;gap:8px;flex-wrap:wrap}',
+      '.sim-plan-empty{padding:28px 12px;text-align:center;color:var(--sim-mut);line-height:1.7}.sim-plan-actions{flex:none;display:flex;gap:8px;flex-wrap:wrap;padding:10px 12px;border-top:1px solid var(--sim-bd);background:var(--sim-bg2)}',
       '.sim-opts-btn.on{border-color:var(--sim-ac);background:var(--sim-ac);color:var(--sim-acfg)}',
       '.sim-opts-btn:disabled{opacity:.35;cursor:default}',
       '.sim-select{flex:1;min-width:0;max-width:100%;background:var(--sim-bg);border:1px solid var(--sim-bd);border-radius:8px;color:var(--sim-t);padding:7px 10px;font-size:var(--sim-fs-2);font-family:inherit;cursor:pointer}',
@@ -2082,7 +2085,7 @@ function createCPPanel(React) {
       '.sim-fz2 .sim-hero .ic{width:72px;height:72px;font-size:42px}',
       '.sim-face{width:118px;height:148px;font-size:52px}',
       '.sim-modal{max-height:92vh}',
-      '.sim-plan-float{right:10px;left:10px;bottom:70px;width:auto;max-height:56vh}',
+      '.sim-plan-float{width:calc(100vw - 20px);--plan-x:10px;--plan-bottom:70px}.sim-modal.sim-plan-panel{max-height:calc(var(--plan-vh) - 82px)}',
       '.sim-optbar{max-height:52vh}',
       '.sim-when-row .v{font-size:var(--sim-fs-6)}',
       '.sim-when-row.sub .v{font-size:var(--sim-fs-4)}',
@@ -5801,6 +5804,7 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
           }, [openTip]);
           const [optsOpen, setOptsOpen] = React.useState(false); // 输入框上方的行动选项面板
           const [planOpen, setPlanOpen] = React.useState(false);
+          const planDragRef = React.useRef(null);
           const [planPrompt, setPlanPrompt] = React.useState('');
           const [planBusy, setPlanBusy] = React.useState(false);
           const [planText, setPlanText] = React.useState('');
@@ -16463,6 +16467,25 @@ sysMeta ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, sysMeta) 
             );
           }
 
+          // 只在标题栏捕获指针；直接更新浮窗坐标，避免移动时重绘整篇正文。
+          function planDragStart(e) {
+            if (e.button !== 0 || e.isPrimary === false || e.target.closest('button')) return;
+            const panel = e.currentTarget.closest('.sim-plan-float');
+            const box = panel.getBoundingClientRect();
+            e.currentTarget.setPointerCapture(e.pointerId);
+            planDragRef.current = { id: e.pointerId, dx: e.clientX - box.left, dy: e.clientY - box.top };
+            e.preventDefault();
+          }
+          function planDragMove(e) {
+            const drag = planDragRef.current;
+            if (!drag || drag.id !== e.pointerId) return;
+            const panel = e.currentTarget.closest('.sim-plan-float');
+            panel.style.setProperty('--plan-x', Math.round(e.clientX - drag.dx) + 'px');
+            panel.style.setProperty('--plan-y', Math.round(e.clientY - drag.dy) + 'px');
+          }
+          function planDragEnd(e) {
+            if (planDragRef.current?.id === e.pointerId) planDragRef.current = null;
+          }
           function requestPlan() {
             if (planBusy || busy) return;
             setPlanBusy(true); setPlanErr(''); setPlanText('');
@@ -16479,18 +16502,22 @@ sysMeta ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, sysMeta) 
             'div',
             { className: 'sim-plan-float' },
             h('div', { className: 'sim-modal sim-plan-panel', onClick: (e) => e.stopPropagation() },
-              h('div', { className: 'sim-modal-h' },
-                h('div', { className: 'who' }, h('div', { className: 'nm' }, '🧭 剧情策划'), h('div', { className: 'chips' }, h('span', { className: 'sim-mchip' }, '下一场提案'))),
+              h('div', {
+                className: 'sim-modal-h', title: '按住标题栏拖动窗口',
+                onPointerDown: planDragStart, onPointerMove: planDragMove,
+                onPointerUp: planDragEnd, onPointerCancel: planDragEnd, onLostPointerCapture: planDragEnd,
+              },
+                h('div', { className: 'who' }, h('div', { className: 'nm' }, '⠿  🧭 剧情策划')),
                 h('button', { className: 'sim-modal-x', title: '关闭', onClick: () => setPlanOpen(false) }, '✕')
               ),
-              h('div', { className: 'sim-modal-b sim-plan-body' },
+              h('div', { className: 'sim-modal-b sim-plan-body', tabIndex: 0, role: 'region', 'aria-label': '剧情方向与提案' },
                 h('div', { className: 'sim-hint' }, '先写你希望接下来往哪里发展，再由策划器提供4个不同走向。不会自动推进剧情。'),
                 h('textarea', { className: 'sim-plan-prompt', value: planPrompt, placeholder: '例如：我想让晚饭后的轻松气氛被一个小麻烦打断，但不要升级成严重冲突……', onChange: (e) => setPlanPrompt(e.target.value) }),
                 planBusy ? h('div', { className: 'sim-plan-empty' }, '正在根据你的方向生成提案……') : planErr ? h('div', { className: 'sim-err' }, planErr) : planText ? h('div', { className: 'sim-plan-list' }, planParts.map((part, i) => h('div', { className: 'sim-plan-card', key: i }, h('div', { className: 'sim-plan-card-text' }, part.trim()), h(Btn, { disabled: planBusy, onClick: () => putPlanPart(part) }, '填入此提案')))) : h('div', { className: 'sim-plan-empty' }, '写好发展方向后，点击下方按钮。'),
-                h('div', { className: 'sim-plan-actions' },
-                  h(Btn, { disabled: planBusy || busy || !planPrompt.trim(), primary: true, onClick: requestPlan }, planText ? '重新生成4个提案' : '根据方向生成4个提案'),
-                  h(Btn, { disabled: planBusy, onClick: () => setPlanOpen(false) }, '关闭')
-                )
+              ),
+              h('div', { className: 'sim-plan-actions' },
+                h(Btn, { disabled: planBusy || busy || !planPrompt.trim(), primary: true, onClick: requestPlan }, planText ? '重新生成4个提案' : '根据方向生成4个提案'),
+                h(Btn, { disabled: planBusy, onClick: () => setPlanOpen(false) }, '关闭')
               )
             )
           ) : null;

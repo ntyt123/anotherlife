@@ -65,3 +65,58 @@ test('App 拒绝陈旧状态与已离开的世界线回包', () => {
 });
 
 test('世界页隐藏补充展示但保留原始备注数据',async()=>{const {createHarness}=await import('./harness.mjs'),host=await createHarness(),state=host.api.defaultState();host.cleanup();state.gameId='test';state.phase='play';state.extraInfo='原始补充信息保持完整';const client=loadClient();client.render().functions.initLoaded(state);client.render().functions.openGenericTab('world');const view=client.render(),texts=[];function visit(n){if(Array.isArray(n))n.forEach(visit);else if(n&&typeof n==='object')visit(n.kids||[]);else if(typeof n==='string')texts.push(n);}visit(view.tree);assert.equal(texts.includes('补充'),false);assert.equal(texts.some(x=>x.includes('原始补充信息保持完整')),false);assert.equal(view.functions.getState().extraInfo,state.extraInfo);assert.equal(view.functions.getOpeningDraft().extraInfo,state.extraInfo);assert.equal(client.source.includes("block('补充', h(KVView"),false);});
+
+test('剧情策划标题捕获并释放指针，不拦截关闭；四张长提案共用滚动区，底栏独立', async () => {
+  const host = await createHarness();
+  try {
+    const state = host.api.defaultState(); state.gameId = 'test'; state.phase = 'play';
+    const calls = [];
+    const text = [1,2,3,4].map(i => '【提案' + i + '】' + '长内容'.repeat(500) + '末尾' + i).join('\n');
+    const client = loadClient(async (name, args) => {
+      if (name.endsWith('/ping')) return host.handles.get(name)(args);
+      calls.push([name, args]); return { ok: true, text };
+    });
+    client.setViewport(390, 740);
+    client.render().functions.initLoaded(state);
+    const nodes = tree => Array.isArray(tree) ? tree.flatMap(nodes) : tree?.kids ? [tree, ...nodes(tree.kids)] : [];
+    const byClass = (cls, tree = client.render().tree) => nodes(tree).find(n => n.props?.className === cls);
+    byClass('sim-plan-btn').props.onClick();
+    const head = byClass('sim-modal-h', byClass('sim-plan-float')).props;
+    const coords = {}, captured = [];
+    const panel = { getBoundingClientRect: () => ({ left: 10, top: 100 }), style: { setProperty: (k,v) => { coords[k] = v; } } };
+    const event = { pointerId: 7, button: 0, clientX: 40, clientY: 125, preventDefault() {},
+      currentTarget: { closest: () => panel, setPointerCapture: id => captured.push(id) }, target: { closest: () => null } };
+    head.onPointerDown({ ...event, target: { closest: () => ({}) } });
+    assert.deepEqual(captured, []);
+    head.onPointerDown(event); assert.deepEqual(captured, [7]);
+    head.onPointerMove({ ...event, pointerId: 8 }); assert.deepEqual(coords, {});
+    head.onPointerMove({ ...event, clientX: 130, clientY: 225 });
+    assert.deepEqual(coords, { '--plan-x': '100px', '--plan-y': '200px' });
+    for (const finish of [head.onPointerUp, head.onPointerCancel, head.onLostPointerCapture]) {
+      head.onPointerDown(event); finish(event); head.onPointerMove(event);
+      assert.equal(coords['--plan-y'], '200px');
+    }
+    assert.equal(calls.length, 0);
+    byClass('sim-plan-prompt').props.onChange({ target: { value: '去旅行' } });
+    byClass('sim-plan-actions').kids[0].props.onClick();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(calls.length, 1); assert.match(calls[0][0], /plan-next-scene$/);
+    const [header, body, actions] = byClass('sim-modal sim-plan-panel').kids;
+    assert.equal(header.props.className, 'sim-modal-h'); assert.equal(body.props.tabIndex, 0);
+    assert.equal(actions.props.className, 'sim-plan-actions'); assert.equal(actions.kids[0].kids[0], '重新生成4个提案');
+    const cards = nodes(body).filter(n => n.props?.className === 'sim-plan-card');
+    assert.equal(cards.length, 4);
+    cards[3].kids[1].props.onClick();
+    assert.equal(byClass('sim-plan-float'), undefined);
+    const draft = client.render().functions.getInput();
+    assert.match(draft, /末尾4$/); assert.doesNotMatch(draft, /末尾[123]/); assert.equal(calls.length, 1);
+    byClass('sim-plan-btn').props.onClick(); byClass('sim-modal-x', byClass('sim-plan-float')).props.onClick();
+    assert.equal(byClass('sim-plan-float'), undefined);
+    const css = String(client.api.getCSS());
+    assert.match(css, /\.sim-plan-float\{[^}]*transform:translate\(clamp/);
+    assert.match(css, /\.sim-modal\.sim-plan-panel\{[^}]*max-height:[^}]*--plan-vh/);
+    assert.match(css, /\.sim-plan-body\{[^}]*min-height:0[^}]*overflow-y:auto[^}]*overscroll-behavior:contain/);
+    assert.doesNotMatch(css, /\.sim-plan-list\{[^}]*overflow-y:auto/);
+    assert.match(css, /\.sim-plan-float\{width:calc\(100vw - 20px\)/);
+  } finally { host.cleanup(); }
+});
