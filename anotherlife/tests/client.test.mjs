@@ -5,6 +5,17 @@ import { createHarness } from './harness.mjs';
 
 
 
+test('备选项逐条按内容增高，标题不压缩，超出的部分由列表滚动', () => {
+  const css = String(loadClient().api.getCSS());
+  const rules = [...css.matchAll(/\.sim-opt\{([^}]+)\}/g)].map(m => m[1]);
+  assert.ok(rules.some(rule => rule.includes('flex:none') && rule.includes('height:auto')));
+  for (const rule of rules) {
+    assert.doesNotMatch(rule, /(?:^|;)(?:height:(?!auto)|max-height:(?!none)|flex:(?!none)|flex-shrink:(?!0))/);
+  }
+  assert.match(css, /\.sim-optbar-list\{[^}]*min-height:0[^}]*overflow:auto/);
+  assert.match(css, /\.sim-optbar-h\{[^}]*flex:none/);
+  assert.match(css, /\.sim-opt-tag\{[^}]*max-width:\d+%[^}]*overflow-wrap:anywhere/);
+});
 test('手机备选项长文本允许收缩换行且不固定行高', () => {
   const css = String(loadClient().api.getCSS());
   assert.match(css, /\.sim-opt \.sim-body-text\{[^}]*flex:1 1 auto/);
