@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHarness, clone } from './harness.mjs';
+import { createHarness, clone, planningStream } from './harness.mjs';
 
 const fixture = (env) => { const s = env.api.defaultState(); s.gameId = 'test'; s.phase = 'play'; s.story.current_message_index = 1; s.world.当前日期时间 = '2020年1月1日 09:00'; s.protagonist.姓名 = '测试玩家'; s.transcript = [{ seq: 0, role: 'assistant', body: '测试开场。', diffs: [] }]; return s; };
 test('实际宿主完整注册，不会重复接口', async () => { const e = await createHarness(); assert.ok(e.handles.size >= 128); e.cleanup(); });
@@ -58,15 +58,69 @@ test('普通神谕不再声明没有工具，保留模型自行判断能力的�
     assert.equal(request?.tools, undefined);
   } finally { e.cleanup(); }
 });
-test('剧情策划只读当前剧情，不写神谕记录或存档', async () => {
-  const e = await createHarness(); const s = fixture(e); s.config.assistant = { provider: 'test', model: 'test-model' }; e.seed('test', s);
-  try {
-    const before = e.files.get(e.api.statePath('test'));
-    const result = await e.call('planNextScene', { gameId: 'test', direction: '让晚饭后的轻松气氛被一个小麻烦打断' });
-    assert.equal(result.ok, true); assert.match(result.text, /测试正文/);
-    assert.equal(e.files.get(e.api.statePath('test')), before);
-    assert.match(JSON.stringify(e.requests.at(-1)), /下一场剧情策划/);
-  } finally { e.cleanup(); }
+test('独立策划：读变量和前文，多轮讨论与定稿从当下开始，跨局隔离，完成/取消真实删除', async t => {
+  const e = await createHarness({stream:planningStream}); t.after(e.cleanup);
+  const s = fixture(e); s.config.planner={provider:'test',model:'planner-model'}; s.config.reasoning={planner:'medium'};
+  s.summaries=[{content:'重要旧事'}]; s.npcs=[{姓名:'远行者'}]; s.config.secret='绝不外发';
+  e.seed('test',s); e.seed('second',{...s,gameId:'second'});
+  const before = e.files.get(e.api.statePath('test'));
+  const call = (name,args={}) => e.call(name,{gameId:'test',...args});
+  assert.equal((await call('planningGet')).discussion.length,0);
+  await assert.rejects(call('planningFinalize'),/请先讨论/);
+  assert.equal(e.requests.length,0);
+  await call('planningChat',{text:'第一轮想法'});
+  await call('planningChat',{text:'换个方向'});
+  assert.equal((await call('planningGet')).discussion.length,4);
+  const request=e.requests.at(-1), content=JSON.stringify(request);
+  for(const word of ['重要旧事','测试开场','测试玩家','远行者','第一轮想法','讨论答复','换个方向']) assert.ok(content.includes(word),word);
+  assert.doesNotMatch(content,/绝不外发|轻喜剧/); assert.equal(request.tools,undefined);
+  assert.equal(request.model,'planner-model'); assert.equal(request.reasoningEffort,'medium');
+  const r = await call('planningFinalize'); assert.equal(r.arc.stages.length,20); assert.equal(r.lastEvaluatedTurn,0);
+  await assert.rejects(call('planningFinalize'),/已有弧线/);
+  assert.equal((await call('planningEvaluate')).unchanged,true); assert.equal(e.requests.length,3);
+  assert.equal((await call('planningGet',{gameId:'second'})).arc,null);
+  await call('planningChat',{gameId:'second',text:'独立讨论'});
+  const files=()=>[...e.files.keys()].filter(k=>k.includes('anotherlife-planning-'));
+  assert.equal(files().length,2);
+  await call('planningClose',{action:'complete'}); assert.equal(files().length,1);
+  assert.equal((await call('planningGet')).discussion.length,0);
+  await call('planningClose',{gameId:'second',action:'cancel'}); assert.equal(files().length,0);
+  assert.equal(e.files.get(e.api.statePath('test')),before);
+  assert.ok(!e.writes.some(k=>k.includes('threads')||k===e.api.statePath('test')));
+});
+test('手动评估不截断、不重复、不带排除段，重写和回退只在点击后重新评估',async t=>{
+  const e=await createHarness({stream:planningStream}); t.after(e.cleanup);
+  const s=fixture(e), call=(name,args={})=>e.call(name,{gameId:'test',...args}); e.seed('test',s);
+  await call('planningChat',{text:'仅讨论秘密'}); await call('planningFinalize');
+  s.transcript.push({seq:1,role:'user',body:'选择改道'},{seq:1,role:'assistant',body:'首段'+'长'.repeat(65000)},
+    {seq:2,role:'assistant',body:'末段到达'},{seq:3,role:'assistant',body:'排除内容',excludeFromContext:true});
+  e.seed('test',s); const before=e.files.get(e.api.statePath('test'));
+  await call('planningGet'); assert.equal(e.requests.length,2);
+  const first=await call('planningEvaluate',{focus:'只看行程'}); assert.equal(first.lastEvaluatedTurn,3);
+  assert.equal(first.arc.evaluation.statuses[3],'已失效'); assert.equal(e.requests.length,3);
+  const prompt=()=>JSON.stringify(e.requests.at(-1));
+  assert.match(prompt(),/选择改道.*首段.*末段到达.*只看行程/); assert.doesNotMatch(prompt(),/排除内容|仅讨论秘密|测试开场/);
+  assert.equal(e.files.get(e.api.statePath('test')),before);
+  s.transcript.push({seq:4,role:'assistant',body:'新支线'}); e.seed('test',s);
+  await call('planningEvaluate'); assert.match(prompt(),/已出发.*新支线/); assert.doesNotMatch(prompt(),/末段到达/);
+  s.transcript[2].body='已重写'; e.seed('test',s);
+  assert.equal((await call('planningGet')).needsReview,true); assert.equal(e.requests.length,4);
+  await call('planningEvaluate'); assert.match(prompt(),/已重写/); assert.doesNotMatch(prompt(),/已出发|首段/);
+  s.transcript.length=1; e.seed('test',s); assert.equal((await call('planningGet')).needsReview,true);
+  assert.equal((await call('planningEvaluate')).lastEvaluatedTurn,0); assert.equal(e.requests.length,6);
+  assert.equal((await call('planningGet')).needsReview,false);
+  await call('planningClose',{action:'cancel'}); assert.equal((await call('planningGet')).arc,null);
+});
+test('策划不把损坏文件当新档，不自动重试，格式错误不覆盖弧线与进度',async t=>{
+  let fail=false;
+  const e=await createHarness({stream:o=>fail?(async function*(){yield {type:'text-delta',index:0,text:'{}'};})():planningStream(o)});t.after(e.cleanup);
+  const s=fixture(e),call=name=>e.call(name,{gameId:'test',text:'想出发'});e.seed('test',s);
+  await call('planningChat'); fail=true; await assert.rejects(call('planningFinalize'),/完整弧线/);
+  assert.equal((await call('planningGet')).discussion.length,2);fail=false;await call('planningFinalize');
+  const path=[...e.files.keys()].find(k=>k.includes('anotherlife-planning-')), saved=e.files.get(path);
+  s.transcript.push({seq:1,role:'assistant',body:'出发'});e.seed('test',s);fail=true;
+  await assert.rejects(call('planningEvaluate'),/状态不完整/); assert.equal(e.requests.length,4);assert.equal(e.files.get(path),saved);
+  e.files.set(path,'{');await assert.rejects(call('planningChat'),/损坏/);assert.equal(e.files.get(path),'{');
 });
 test('助手断流重试可执行，失败也清除运行标记', async () => {
   const e = await createHarness({ stream: () => ({ [Symbol.asyncIterator]() { return { next: async () => { throw Error('SSE stream ended without [DONE]'); }, return: async () => ({ done: true }) }; } }) });

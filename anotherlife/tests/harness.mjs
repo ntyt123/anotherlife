@@ -4,6 +4,14 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const pluginRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+export function planningStream({system}) {
+  const result = system.includes('16至24步') ? { title:'出发', theme:'自选旅程', boundaries:['不强制终点'],
+    stages:Array.from({length:20},(_,i)=>({title:'节点'+(i+1), purpose:'路线说明'+(i+1)})) } :
+    system.includes('statuses') ? {currentStage:2,statuses:['已达成','进行中','已跳过','已失效',...Array(16).fill('待推进')],
+      progress:['已出发'], deviations:['改乘火车'], validity:'终点可变', next:['考虑转车']} : '讨论答复';
+  return (async function* () { yield {type:'text-delta',index:0,text:typeof result==='string'?result:JSON.stringify(result)};
+    yield {type:'finish',reason:{kind:'stop'}}; })();
+}
 export const clone = (value) => JSON.parse(JSON.stringify(value));
 
 // 实际模块在隔离 VM 中运行；存档和日志只写入 Map，外部进程一律拒绝。
@@ -26,6 +34,11 @@ export async function createHarness({ stream, readFailure, writeFailure, fetchIm
       const key = normalize(target);
       if (writeFailure) { const failure = writeFailure(key); if (failure) throw failure; }
       files.set(key, String(value)); writes.push(key);
+    },
+    deleteFile: async target => {
+      const key = normalize(target);
+      if (!files.delete(key)) throw missing();
+      writes.push(key);
     },
     stat: async (target) => {
       const key = normalize(target);

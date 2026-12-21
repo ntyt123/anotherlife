@@ -1561,7 +1561,7 @@ function createCPPanel(React) {
       '.sim-opts-btn:hover{border-color:var(--sim-ac)}',
       '.sim-plan-btn{flex:0 0 auto;width:42px;height:44px;border-radius:10px;border:1px solid var(--sim-bd);background:transparent;color:var(--sim-t);font-size:var(--sim-fs-6);cursor:pointer;line-height:1;font-family:inherit}',
       '.sim-plan-btn:hover{border-color:var(--sim-ac)}.sim-plan-btn:disabled{opacity:.35;cursor:default}',
-      // 位移的百分比按浮窗实际尺寸计算；生成长提案、缩放或旋转屏幕后自动回到可视范围。
+      // 位移的百分比按浮窗实际尺寸计算；展开长弧线、缩放或旋转屏幕后自动回到可视范围。
       '.sim-plan-float{position:fixed;left:0;top:0;width:min(480px,42vw);z-index:100;pointer-events:none;--plan-vh:100vh;--plan-bottom:78px;transform:translate(clamp(6px,var(--plan-x,calc(100vw - 100% - 18px)),calc(100vw - 100% - 6px)),clamp(6px,var(--plan-y,calc(var(--plan-vh) - 100% - var(--plan-bottom))),calc(var(--plan-vh) - 100% - 6px)))}',
       '@supports(height:100dvh){.sim-plan-float{--plan-vh:100dvh}}',
       '.sim-modal.sim-plan-panel{pointer-events:auto;width:100%;max-height:min(760px,calc(var(--plan-vh) - 90px));border-radius:12px;box-shadow:0 12px 36px rgba(0,0,0,.25)}',
@@ -5815,10 +5815,24 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
           const [optsOpen, setOptsOpen] = React.useState(false); // 输入框上方的行动选项面板
           const [planOpen, setPlanOpen] = React.useState(false);
           const planDragRef = React.useRef(null);
-          const [planPrompt, setPlanPrompt] = React.useState('');
+          const [planMode, setPlanMode] = React.useState('discussion');
+          const [planInput, setPlanInput] = React.useState('');
+          const [planFocus, setPlanFocus] = React.useState('');
           const [planBusy, setPlanBusy] = React.useState(false);
-          const [planText, setPlanText] = React.useState('');
           const [planErr, setPlanErr] = React.useState('');
+          const [planData, setPlanData] = React.useState(null);
+          const [planConfirm, setPlanConfirm] = React.useState('');
+          const planRequest = React.useRef(null);
+          const planBody = React.useRef(null);
+          React.useEffect(() => {
+            planRequest.current = null;
+            setPlanOpen(false); setPlanData(null); setPlanBusy(false); setPlanErr('');
+            setPlanConfirm(''); setPlanInput(''); setPlanFocus('');
+          }, [gameId]);
+          React.useEffect(() => {
+            const node = planBody.current;
+            if (node) node.scrollTop = planMode === 'discussion' ? node.scrollHeight : 0;
+          }, [planMode, planData, planOpen]);
           const [models, setModels] = React.useState(loadModelCache()); // 各槽位拉到的模型列表（有缓存就先用缓存）
           const assetDetailsGameRef = React.useRef(gameId);
           assetDetailsGameRef.current = gameId;
@@ -6245,7 +6259,7 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
           React.useEffect(() => {
               if (tab !== 'settings') return;
               const cfg = (state && state.config) || {};
-              ['retrieve', 'settle', 'summary', 'assistant'].forEach((sl) => {
+              ['retrieve', 'settle', 'summary', 'assistant', 'planner'].forEach((sl) => {
                   const c = cfg[sl] || {};
                   if (!c.provider || !c.model) return;
                   const key = sl + '|' + c.provider + '|' + c.model;
@@ -6269,7 +6283,7 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
               });
               // 进入设定页就把各槽位已保存渠道的模型清单拉回来 —— 以前要等用户切换渠道才请求，
               // 第一次点开模型下拉时清单因此是空的。
-              ['retrieve', 'settle', 'weibo', 'summary', 'assistant', 'phone'].forEach((sl) => {
+              ['retrieve', 'settle', 'weibo', 'summary', 'assistant', 'planner', 'phone'].forEach((sl) => {
                   const p = String(((cfg[sl] || {}).provider) || '').trim();
                   if (!p) return;
                   const mk2 = 'models|' + sl + '|' + p;
@@ -15859,6 +15873,7 @@ function thinkDrifted(t) {
                 ModelCfg({ slot: 'weibo', title: '微博', sub: '打开微博时生成热搜；同一天只生成一次。留空则微博里没热搜。', row: true }),
                 ModelCfg({ slot: 'summary', title: '总结', sub: '每 N 轮把正文压成前情总结。留空则关掉总结。', row: true }),
                 ModelCfg({ slot: 'assistant', title: '神谕', sub: '神谕浮窗用的模型。', row: true }),
+                ModelCfg({ slot: 'planner', title: '剧情策划', sub: '讨论、生成弧线和手动评估。留空使用主模型。', row: true }),
                 ModelCfg({ slot: 'phone', title: '手机', sub: '短信、微信、微博的文字生成。留空则用主模型。', row: true }),
                 // 输出 token 上限：每个用途给模型多少输出预算（思考也算在里面）
                 h(
@@ -15875,6 +15890,7 @@ function thinkDrifted(t) {
                     ['parse', '创角解析', '从描述里拆字段与名册', 8000],
                     ['realInfo', '真人资料', '补全真实人物的公开信息', 4000],
                     ['oracle', '神谕', '助手浮窗追问', 2000],
+                    ['planner', '剧情策划', '讨论、弧线和手动评估', 12000],
                     ['phone', '手机', '短信/微信回复', 2000],
                     ['misc', '其他', '零散调用', 1200],
                   ].map(([key, label, hint, def]) =>
@@ -16476,47 +16492,105 @@ sysMeta ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, sysMeta) 
             e.preventDefault();
           }
           function planDragMove(e) {
-            const drag = planDragRef.current;
-            if (!drag || drag.id !== e.pointerId) return;
+            const drag = planDragRef.current; if (!drag || drag.id !== e.pointerId) return;
             const panel = e.currentTarget.closest('.sim-plan-float');
             panel.style.setProperty('--plan-x', Math.round(e.clientX - drag.dx) + 'px');
             panel.style.setProperty('--plan-y', Math.round(e.clientY - drag.dy) + 'px');
           }
-          function planDragEnd(e) {
-            if (planDragRef.current?.id === e.pointerId) planDragRef.current = null;
+          function planDragEnd(e) { if (planDragRef.current?.id === e.pointerId) planDragRef.current = null; }
+          async function planCall(name, args = {}) {
+            if (planRequest.current || (busy && name !== 'planningClose')) return;
+            const token = {};
+            planRequest.current = token;
+            const current = () => planRequest.current === token && activeGameRef.current === gameId;
+            setPlanBusy(true); setPlanErr(''); setPlanConfirm('');
+            try {
+              const result = await call(name, args, gameId);
+              if (!current()) return;
+              if (name === 'planningClose') {
+                setPlanOpen(false); setPlanData(null); setPlanInput(''); setPlanFocus('');
+                return;
+              }
+              if (!Array.isArray(result?.discussion)) throw Error('请重启 DSH，加载新版剧情策划');
+              setPlanData({ ...result, gameId });
+              setPlanMode(result.arc ? 'arc' : 'discussion');
+              if (name === 'planningChat') setPlanInput('');
+              if (name === 'planningEvaluate' && !result.unchanged) setPlanFocus('');
+            } catch (e) {
+              if (current()) setPlanErr(msg(e));
+            } finally {
+              if (current()) { planRequest.current = null; setPlanBusy(false); }
+            }
           }
-          function requestPlan() {
-            if (planBusy || busy) return;
-            setPlanBusy(true); setPlanErr(''); setPlanText('');
-            Promise.resolve(call('planNextScene', { direction: planPrompt.trim() }, gameId)).then((r) => {
-              setPlanText(String(r && r.text || ''));
-            }).catch((e) => { setPlanErr(msg(e)); }).finally(() => setPlanBusy(false));
+          function openPlanning() {
+            setPlanOpen(true); setPlanData(null); setPlanMode('discussion'); planCall('planningGet');
           }
-          const planParts = planText ? (planText.match(/【提案[1-4][^】]*】[\s\S]*?(?=【提案[1-4][^】]*】|$)/g) || [planText]) : [];
-          const putPlanPart = (part) => {
-            setInput('请参考以下下一场剧情策划，自行取舍后继续，不要机械照抄：\n\n' + String(part || '').trim());
-            setPlanOpen(false);
-          };
-          const planPanel = planOpen ? h(
-            'div',
-            { className: 'sim-plan-float' },
-            h('div', { className: 'sim-modal sim-plan-panel', onClick: (e) => e.stopPropagation() },
-              h('div', {
-                className: 'sim-modal-h', title: '按住标题栏拖动窗口',
-                onPointerDown: planDragStart, onPointerMove: planDragMove,
-                onPointerUp: planDragEnd, onPointerCancel: planDragEnd, onLostPointerCapture: planDragEnd,
-              },
-                h('div', { className: 'who' }, h('div', { className: 'nm' }, '⠿  🧭 剧情策划')),
-                h('button', { className: 'sim-modal-x', title: '关闭', onClick: () => setPlanOpen(false) }, '✕')
+          function planningChat() {
+            const text = planInput.trim();
+            if (text) planCall('planningChat', { text });
+          }
+          const arc = planData?.arc, evaluation = arc?.evaluation;
+          const discussion = planData?.discussion || [];
+          const viewingArc = arc && planMode === 'arc';
+          const planLocked = busy || planBusy;
+          function planLines(label, items) {
+            if (!items?.length) return null;
+            return h('div', { className: 'sim-plan-card' }, h('strong', null, label),
+              items.map((line,i) => h('div', { key:i, className:'sim-plan-card-text' }, line)));
+          }
+          const planPanel = planOpen && (!planData || planData.gameId === gameId) ? h(
+            'div', { className: 'sim-plan-float' },
+            h('div', { className: 'sim-modal sim-plan-panel', onClick: e => e.stopPropagation() },
+              h('div', { className:'sim-modal-h', title:'按住标题栏拖动窗口', onPointerDown:planDragStart, onPointerMove:planDragMove,
+                onPointerUp:planDragEnd, onPointerCancel:planDragEnd, onLostPointerCapture:planDragEnd },
+                h('div', { className:'who' }, h('div', { className:'nm' }, '⠿  🧭 剧情策划')),
+                h('button', { className:'sim-modal-x', title:'关闭并保留策划', onClick:() => setPlanOpen(false) }, '✕')
               ),
-              h('div', { className: 'sim-modal-b sim-plan-body', tabIndex: 0, role: 'region', 'aria-label': '剧情方向与提案' },
-                h('div', { className: 'sim-hint' }, '先写你希望接下来往哪里发展，再由策划器提供4个不同走向。不会自动推进剧情。'),
-                h('textarea', { className: 'sim-plan-prompt', value: planPrompt, placeholder: '例如：我想让晚饭后的轻松气氛被一个小麻烦打断，但不要升级成严重冲突……', onChange: (e) => setPlanPrompt(e.target.value) }),
-                planBusy ? h('div', { className: 'sim-plan-empty' }, '正在根据你的方向生成提案……') : planErr ? h('div', { className: 'sim-err' }, planErr) : planText ? h('div', { className: 'sim-plan-list' }, planParts.map((part, i) => h('div', { className: 'sim-plan-card', key: i }, h('div', { className: 'sim-plan-card-text' }, part.trim()), h(Btn, { disabled: planBusy, onClick: () => putPlanPart(part) }, '填入此提案')))) : h('div', { className: 'sim-plan-empty' }, '写好发展方向后，点击下方按钮。'),
+              h('div', { className:'sim-modal-b sim-plan-body', ref:planBody, tabIndex:0, role:'region', 'aria-label':'剧情讨论与弧线' },
+                h('div', { className:'sim-acts' },
+                  h(Btn, { primary:!viewingArc, disabled:planBusy, onClick:() => setPlanMode('discussion') }, arc ? '讨论记录' : '讨论'),
+                  h(Btn, { primary:!!viewingArc, disabled:planBusy || !arc, onClick:() => setPlanMode('arc') }, '当前弧线')
+                ),
+                !planData ? h('div', { className:'sim-hint' }, planBusy ? '正在读取本局策划…' : '请关闭后重新打开。') :
+                !viewingArc ? h('div', { className:'sim-plan-list' },
+                  h('div', { className:'sim-hint' }, arc ? '定稿前的讨论仅供回看。' : '讨论接下来想探索的事。策划只读近期正文和变量，不会替你行动。'),
+                  discussion.map((m,i) => h('div', { className:'sim-plan-card', key:i },
+                    h('strong', null, m.role === 'assistant' ? '策划' : '你'), h('div', { className:'sim-plan-card-text' }, m.content))),
+                  !arc ? h('textarea', { className:'sim-plan-prompt', value:planInput, disabled:planBusy,
+                    placeholder:'这个阶段，我想重点写……（Ctrl / ⌘ + Enter 发送）', onChange:e => setPlanInput(e.target.value),
+                    onKeyDown:e => { e.stopPropagation(); if (!e.isComposing && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); planningChat(); } } }) : null
+                ) : h('div', { className:'sim-plan-list' },
+                  h('strong', null, arc.title), h('div', { className:'sim-plan-card-text' }, arc.theme),
+                  h('div', { className:'sim-hint' }, '路线可以偏离。只有点击评估才会更新进度，步骤不等于正文轮数。'),
+                  planData.needsReview ? h('div', { className:'sim-err' }, '已评估的正文发生变化，以下是旧记录。请手动重新评估。') : null,
+                  planData.unchanged ? h('div', { className:'sim-hint' }, '没有新增可评估正文，未调用模型。') : null,
+                  h('strong', null, evaluation ? '当前阶段 · '+evaluation.currentStage+' / '+arc.stages.length+' · '+arc.stages[evaluation.currentStage-1].title : '尚未评估'),
+                  h('div', { className:'sim-hint' }, (evaluation ? '上次评估至' : '弧线起点：')+'第 '+planData.lastEvaluatedTurn+' 轮'),
+                  planLines('已确认进展', evaluation?.progress), planLines('偏离与转向', evaluation?.deviations),
+                  planLines('原计划是否仍可行', evaluation && [evaluation.validity]), planLines('后续可选方向', evaluation?.next),
+                  planLines('讨论约定', arc.boundaries),
+                  h('textarea', { className:'sim-plan-prompt', value:planFocus, disabled:planBusy, placeholder:'本次评估重点（可选）',
+                    onChange:e => setPlanFocus(e.target.value), onKeyDown:e => e.stopPropagation() }),
+                  arc.stages.map((st,i) => h('div', { className:'sim-plan-card', key:i,
+                    style:evaluation?.currentStage === i+1 ? { borderColor:'var(--sim-ac)' } : undefined },
+                    h('strong', null, (i+1)+'. '+st.title+' · '+(evaluation?.statuses[i] || '待推进')),
+                    h('div', { className:'sim-plan-card-text' }, st.purpose)))
+                )
               ),
-              h('div', { className: 'sim-plan-actions' },
-                h(Btn, { disabled: planBusy || busy || !planPrompt.trim(), primary: true, onClick: requestPlan }, planText ? '重新生成4个提案' : '根据方向生成4个提案'),
-                h(Btn, { disabled: planBusy, onClick: () => setPlanOpen(false) }, '关闭')
+              h('div', { className:'sim-plan-actions' },
+                planErr ? h('div', { className:'sim-err', style:{width:'100%',maxHeight:'12vh',overflow:'auto',overflowWrap:'anywhere'} }, planErr) : null,
+                planConfirm ? [
+                  h('div', { key:'note', className:'sim-hint' }, '将永久删除本局讨论和弧线，正文与变量不变。'),
+                  h(Btn, { key:'yes', onClick:() => planCall('planningClose',{ action:planConfirm }) }, planConfirm === 'complete' ? '确认完成' : '确认取消'),
+                  h(Btn, { key:'no', onClick:() => setPlanConfirm('') }, '保留策划')
+                ] : [
+                  planData && !arc ? h(Btn, { key:'chat', primary:true, disabled:planLocked || !planInput.trim(), onClick:planningChat }, '发送讨论') : null,
+                  planData && !arc ? h(Btn, { key:'final', disabled:planLocked || !discussion.length || !!planInput.trim(), onClick:() => planCall('planningFinalize') }, '确定为剧情弧线') : null,
+                  viewingArc ? h(Btn, { key:'evaluate', primary:true, disabled:planLocked, onClick:() => planCall('planningEvaluate',{focus:planFocus.trim()}) }, '评估当前进度') : null,
+                  viewingArc ? h(Btn, { key:'complete', disabled:planBusy, onClick:() => setPlanConfirm('complete') }, '完成并删除') : null,
+                  discussion.length ? h(Btn, { key:'cancel', disabled:planBusy, onClick:() => setPlanConfirm('cancel') }, '取消并删除') : null,
+                  h(Btn, { key:'hide', onClick:() => setPlanOpen(false) }, planBusy ? '处理中 · 收起' : '关闭')
+                ]
               )
             )
           ) : null;
@@ -16545,7 +16619,7 @@ sysMeta ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, sysMeta) 
                     ),
                     h(
                       'button',
-                      { className: 'sim-plan-btn', title: '剧情策划', disabled: busy || planBusy, onClick: () => { setPlanOpen(true); } },
+                      { className: 'sim-plan-btn', title: '剧情策划', disabled: busy || planBusy, onClick: openPlanning },
                       '🧭'
                     ),
                     h('textarea', {

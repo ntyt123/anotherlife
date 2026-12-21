@@ -1,7 +1,7 @@
 import { loadClient } from './client-harness.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHarness } from './harness.mjs';
+import { createHarness, planningStream } from './harness.mjs';
 
 
 
@@ -23,19 +23,16 @@ test('手机备选项长文本允许收缩换行且不固定行高', () => {
   assert.match(css, /\.sim-opt \.sim-body-text\{[^}]*overflow-wrap:anywhere/);
   assert.match(css, /\.sim-opt \.sim-body-text\{[^}]*line-height:1\.55/);
 });
-test('剧情策划按钮独立于备选项并可填入输入框，不写神谕记录', () => {
+test('新剧情策划界面使用讨论、弧线和手动评估接口', () => {
   const client = loadClient();
   assert.match(client.source, /className: 'sim-plan-btn'/);
-  assert.match(client.source, /setPlanOpen\(true\)/);
-  assert.match(client.source, /根据方向生成4个提案/);
-  assert.match(client.source, /call\('planNextScene'/);
-  assert.match(client.source, /className: 'sim-plan-float'/);
-  assert.match(client.source, /className: 'sim-modal sim-plan-panel'/);
-  assert.match(client.source, /className: 'sim-plan-prompt'/);
-  assert.match(client.source, /planNextScene', \{ direction: planPrompt\.trim\(\) \}/);
-  assert.match(client.source, /填入此提案/);
-  assert.match(client.source, /sim-plan-float\{position:fixed/);
-  assert.match(client.source, /不会自动推进剧情/);
+  assert.match(client.source, /onClick: openPlanning/);
+  assert.match(client.source, /planCall\('planningChat'/);
+  assert.match(client.source, /planCall\('planningFinalize'/);
+  assert.match(client.source, /planCall\('planningEvaluate'/);
+  assert.match(client.source, /完成并删除/);
+  assert.match(client.source, /取消并删除/);
+  assert.doesNotMatch(client.source, /call\('planNextScene'/);
 });
 test('前端实际 factory/apply 可以加载并完成注册', () => {
   const client = loadClient(); assert.ok(client.registered.includes('registerComposerAction')); assert.ok(client.registered.includes('registerPanel'));
@@ -77,16 +74,12 @@ test('App 拒绝陈旧状态与已离开的世界线回包', () => {
 
 test('世界页隐藏补充展示但保留原始备注数据',async()=>{const {createHarness}=await import('./harness.mjs'),host=await createHarness(),state=host.api.defaultState();host.cleanup();state.gameId='test';state.phase='play';state.extraInfo='原始补充信息保持完整';const client=loadClient();client.render().functions.initLoaded(state);client.render().functions.openGenericTab('world');const view=client.render(),texts=[];function visit(n){if(Array.isArray(n))n.forEach(visit);else if(n&&typeof n==='object')visit(n.kids||[]);else if(typeof n==='string')texts.push(n);}visit(view.tree);assert.equal(texts.includes('补充'),false);assert.equal(texts.some(x=>x.includes('原始补充信息保持完整')),false);assert.equal(view.functions.getState().extraInfo,state.extraInfo);assert.equal(view.functions.getOpeningDraft().extraInfo,state.extraInfo);assert.equal(client.source.includes("block('补充', h(KVView"),false);});
 
-test('剧情策划标题捕获并释放指针，不拦截关闭；四张长提案共用滚动区，底栏独立', async () => {
-  const host = await createHarness();
+test('剧情策划支持拖动、关闭恢复、手动评估、确认删除且从不填入玩家草稿', async () => {
+  const host = await createHarness({stream:planningStream});
   try {
     const state = host.api.defaultState(); state.gameId = 'test'; state.phase = 'play';
-    const calls = [];
-    const text = [1,2,3,4].map(i => '【提案' + i + '】' + '长内容'.repeat(500) + '末尾' + i).join('\n');
-    const client = loadClient(async (name, args) => {
-      if (name.endsWith('/ping')) return host.handles.get(name)(args);
-      calls.push([name, args]); return { ok: true, text };
-    });
+    state.transcript=[{seq:0,role:'assistant',body:'开场'}];host.seed('test',state);
+    const client = loadClient((name,args)=>host.handles.get(name)(args));
     client.setViewport(390, 740);
     client.render().functions.initLoaded(state);
     const nodes = tree => Array.isArray(tree) ? tree.flatMap(nodes) : tree?.kids ? [tree, ...nodes(tree.kids)] : [];
@@ -107,22 +100,29 @@ test('剧情策划标题捕获并释放指针，不拦截关闭；四张长提�
       head.onPointerDown(event); finish(event); head.onPointerMove(event);
       assert.equal(coords['--plan-y'], '200px');
     }
-    assert.equal(calls.length, 0);
-    byClass('sim-plan-prompt').props.onChange({ target: { value: '去旅行' } });
-    byClass('sim-plan-actions').kids[0].props.onClick();
     await new Promise(resolve => setImmediate(resolve));
-    assert.equal(calls.length, 1); assert.match(calls[0][0], /plan-next-scene$/);
-    const [header, body, actions] = byClass('sim-modal sim-plan-panel').kids;
-    assert.equal(header.props.className, 'sim-modal-h'); assert.equal(body.props.tabIndex, 0);
-    assert.equal(actions.props.className, 'sim-plan-actions'); assert.equal(actions.kids[0].kids[0], '重新生成4个提案');
-    const cards = nodes(body).filter(n => n.props?.className === 'sim-plan-card');
-    assert.equal(cards.length, 4);
-    cards[3].kids[1].props.onClick();
-    assert.equal(byClass('sim-plan-float'), undefined);
-    const draft = client.render().functions.getInput();
-    assert.match(draft, /末尾4$/); assert.doesNotMatch(draft, /末尾[123]/); assert.equal(calls.length, 1);
-    byClass('sim-plan-btn').props.onClick(); byClass('sim-modal-x', byClass('sim-plan-float')).props.onClick();
-    assert.equal(byClass('sim-plan-float'), undefined);
+    assert.equal(host.requests.length,0);
+    const button = title => nodes(byClass('sim-plan-float')).find(n=>n.kids[0]===title);
+    const click = async title => {
+      const b=button(title); assert.ok(b,title);assert.ok(!b.props.disabled,title);
+      await b.props.onClick(); await new Promise(resolve=>setImmediate(resolve));
+    };
+    client.render().functions.setInput('原有玩家草稿');
+    byClass('sim-plan-prompt').props.onChange({target:{value:'去旅行'}});
+    await click('发送讨论'); await click('确定为剧情弧线');
+    assert.equal(host.requests.length,2);
+    const [header,body,actions]=byClass('sim-modal sim-plan-panel').kids;
+    assert.equal(header.props.className,'sim-modal-h');assert.equal(body.props.tabIndex,0);
+    assert.equal(actions.props.className,'sim-plan-actions');assert.ok(button('路线说明20'));
+    await click('关闭');assert.equal(byClass('sim-plan-float'),undefined);
+    state.transcript.push({seq:1,role:'assistant',body:'坐火车出发'});host.seed('test',state);
+    byClass('sim-plan-btn').props.onClick();await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(host.requests.length,2);await click('评估当前进度');
+    for(const item of ['已出发','改乘火车','终点可变','考虑转车','4. 节点4 · 已失效']) assert.ok(button(item),item);
+    await click('完成并删除');await click('保留策划');await click('取消并删除');await click('确认取消');
+    assert.equal(byClass('sim-plan-float'),undefined);assert.equal(host.requests.length,3);
+    assert.equal(client.render().functions.getInput(),'原有玩家草稿');
+    assert.equal((await host.call('planningGet',{gameId:'test'})).discussion.length,0);
     const css = String(client.api.getCSS());
     assert.match(css, /\.sim-plan-float\{[^}]*transform:translate\(clamp/);
     assert.match(css, /\.sim-modal\.sim-plan-panel\{[^}]*max-height:[^}]*--plan-vh/);

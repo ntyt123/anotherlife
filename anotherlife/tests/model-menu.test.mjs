@@ -35,7 +35,7 @@ test('三处模型候选不再依赖输入框筛选项的 datalist', () => {
 });
 test('进入设定页预载各槽位已保存渠道的模型清单', () => {
   assert.match(src, /const modelFetchedRef = React\.useRef\(\{\}\);/);
-  assert.match(src, /\['retrieve', 'settle', 'weibo', 'summary', 'assistant', 'phone'\]\.forEach\(\(sl\) => \{/);
+  assert.match(src, /\['retrieve', 'settle', 'weibo', 'summary', 'assistant', 'planner', 'phone'\]\.forEach\(\(sl\) => \{/);
   assert.match(src, /const mk2 = 'models\|' \+ sl \+ '\|' \+ p;/);
   assert.match(src, /call\('modelsOf', \{ provider: p \}, gameId\)/);
   assert.match(src, /setModels\(\(all\) => Object\.assign\(\{\}, all, \{ \[sl\]: \{ loading: false, list: list2, error: '', url: '' \} \}\)\)/);

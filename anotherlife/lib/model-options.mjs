@@ -1,5 +1,5 @@
 // 剧情由模型判断；此模块只统一传参，不替换模型，也不写死思考档。
-export const REASONING_SLOTS = ['body', 'settle', 'retrieve', 'summary', 'weibo', 'phone', 'assistant', 'misc', 'writingStyle'];
+export const REASONING_SLOTS = ['body', 'settle', 'retrieve', 'summary', 'weibo', 'phone', 'assistant', 'planner', 'misc', 'writingStyle'];
 const own = (value, key) => Object.prototype.hasOwnProperty.call(value || {}, key);
 const effort = value => typeof value === 'string' && value.trim() !== '__inherit__' ? value.trim() : '';
 export function reasoningFor(state, slot = 'body') {

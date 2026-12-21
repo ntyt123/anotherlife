@@ -8,12 +8,13 @@
 
 ## 当前状态
 
-- 当前版本：`1.3.165`
-- 本次维护：主档恢复、正文有效性、重写不重算、前文轮数、摘要补缺与成年判断；独立剧情策划仍待讨论。
+- 当前版本：`1.3.166`
+- 本次维护：剧情策划改为独立讨论、弧线与手动评估；保留窗口化浮层。
 - 主分支：`origin/main`
 - 源码目录：`anotherlife/`
-- 安装目录：`C:\\Users\\yidan_zhou\\AppData\\Local\\DSH-Tavern\\data\\harness\\profile-data\\tavern\\data\\plugins\\anotherlife`
-- 1.3.165：源码全量隔离测试 1813 通过、12 跳过、0 失败；源码和安装版定向测试均 `122/122`，两边 `npm run check` 通过。
+- 当前安装目录：`~/.dsh/profile-data/tavern/data/plugins/anotherlife`
+- 旧版安装目录：`C:\\Users\\yidan_zhou\\AppData\\Local\\DSH-Tavern\\data\\harness\\profile-data\\tavern\\data\\plugins\\anotherlife`
+- 1.3.166：源码全量隔离测试 1815 通过、12 跳过、0 失败。源码与两处安装版均通过 host、client、model-menu 定向测试 `41/41` 和 `npm run check`。
 - 最近验证主要是 Node/VM、MapFS、模型桩和 React 树，不等于真实浏览器视觉验收或真实付费模型验收。
 
 ## 重要架构
@@ -45,10 +46,10 @@
 
 ## 模型槽位
 
-常用槽位包括：`story`、`settle`、`retrieve`、`summary`、`assistant`、`phone`、`weibo`。当前主线项目曾使用 `deepseek-official/deepseek-flash`。
+常用槽位包括：`story`、`settle`、`retrieve`、`summary`、`assistant`、`planner`、`phone`、`weibo`。当前主线项目曾使用 `deepseek-official/deepseek-flash`。
 
 - 正文、结算、检索、摘要各有独立预算/思考设置。
-- `assistant` 槽位用于神谕和独立剧情策划。
+- `assistant` 用于神谕；`planner` 用于剧情策划，留空使用主模型。
 - 神谕助手模式可使用插件工具；普通模式不主动挂载插件工具，但不能在提示词里硬告诉模型“没有工具”。
 - 手动消费 `llm.stream()` 必须在 `finally` 调用迭代器 `return()`，避免一次失败拖垮整个 DSH 的模型连接。
 
@@ -66,7 +67,7 @@
 
 ### 正文与记忆
 - 主档路径缺失时检查同局备份；显式重置留下的空文件仍表示已重置。无效正文不能推进轮次、执行经营待办或触发结算。
-- 正文请求只从 storyHistory 取历史，最近原文按 recentRounds 指定的 1–60 轮；0 跟随总结频率。当前输入另发一次，不再拼固定 14 条。前情保留段数也适用于无检索工具模式；未覆盖的逐轮小结另受 8000 字限制。策划继续使用独立旧路径。
+- 正文请求只从 storyHistory 取历史，最近原文按 recentRounds 指定的 1–60 轮；0 跟随总结频率。当前输入另发一次，不再拼固定 14 条。前情保留段数也适用于无检索工具模式；未覆盖的逐轮小结另受 8000 字限制。
 - 点玩家消息重发才截断并重算；点叙事重写仅改写目标段，不重新结算、不删除后续轮次。原文发生变化时旧小结失效，长期摘要从连续覆盖的第一个缺口接续。
 - 成年资格统一走 lib/adulthood.mjs 的 isAdult，不在各功能分别设置年龄。仅明确满 18 岁才进入成年机制，历史事件按发生日期复核。嵌入版本由 build-intimacy-client.mjs 生成，空档案只在详情提供成年角色补录入口。
 - 开局资料缺项提示而非阻断；衣物简介长度是建议而非硬门槛；已有经营余额不被重复初始化覆盖，推荐和新闻各自独立请求。
@@ -77,16 +78,12 @@
 
 ### 独立剧情策划
 
-输入区在🎯行动选项旁有🧭剧情策划：
+输入区的 🧭 独立于 🎯。宿主 lib/planning.mjs 注册以下接口：
 
-1. 点击🧭只打开非阻塞浮动面板；不自动调用模型。
-2. 玩家先输入“希望接下来往哪里发展”。
-3. 点击“根据方向生成4个提案”。
-4. 结果拆成提案卡，每张有独立“填入此提案”。
-5. 填入的是玩家输入草稿，玩家仍可编辑并决定是否发送。
-6. 策划不写神谕历史、不写存档、不自动推进剧情。
-
-宿主接口为 `planNextScene({ gameId, direction })`，只读当前剧情并调用 `assistant` 槽位。
+1. planningGet 只读，关窗保留；planningChat 多轮讨论，读取当前变量节选、可用前情、近期正文和独立讨论记录。历史讨论超过 24000 字时保留首尾。
+2. planningFinalize 一次生成约 20 步弧线，以定稿时的正文轮号为起点。讨论记录可回看，不再生成四提案或改玩家草稿。
+3. planningEvaluate 仅由按钮触发，发送上次评估后的可用完整正文和上次判断；没有新增且未变更时不请求。显示阶段、每步状态、进展、偏离、可行性和下一步。回退、重写、排除项变化用正文指纹识别，手动重评不沿用旧结论。失败不推进游标，不自动重试。
+4. planningClose 的 complete / cancel 都删除本局独立文件。位置为 STORE_DIR/anotherlife-planning-<gameId 的 SHA256>.json，不进入主档、快照、神谕或正文请求。两套安装若使用相同 STORE_DIR 和同一 gameId 则共用记录，未迁移目录。
 
 ## 用户长期界面/玩法约束
 

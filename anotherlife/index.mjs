@@ -48,6 +48,7 @@ import {plainStoryFallback} from './lib/story-fallback.mjs';
 import {mergeActorGroup,isProtagonistEntry} from './lib/roster-tools.mjs';
 import {buildDataQualityReport} from './lib/data-quality.mjs';
 import { ROUTE_NAMES, stripNoteTags, optionLineText, isOptionLine, collectOptionLines, splitTrailingOptions, splitStory, stripStoryPlaceholder } from './lib/story-parser.mjs';
+import { registerPlanning } from './lib/planning.mjs';
 import { contextTranscript, isExcludedFromContext, omissions, usableSummaries, coverage, invalidateMemory, storyHistory, startOf, endOf } from './lib/context-exclusion.mjs';
 import { plainOracleSystem, plainOracleBackground, recentBodies } from './lib/oracle-context.mjs';
 /**
@@ -73,14 +74,14 @@ import { execFile } from 'node:child_process';
 const P = 'dsh-tavern-simulator/';
   // phone：手机里的短信／微信／微博文字生成。单独一档 —— 它便宜、量大，
   // 不该跟结算抢同一个模型。留空则退回主模型。
-  const KEY_SLOTS = ['retrieve', 'settle', 'summary', 'assistant', 'phone', 'weibo'];
+  const KEY_SLOTS = ['retrieve', 'settle', 'summary', 'assistant', 'planner', 'phone', 'weibo'];
 
 /** 每次改动宿主侧都改一下这个版本号：ping 会回报它，用来确认 Tavern 到底加载的是哪一版 */
 const REV = (() => {
   try {
     const version = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version;
     const hash = createHash('sha256');
-    for (const name of ['index.mjs', 'lib/runtime-core.mjs', 'lib/story-parser.mjs', 'lib/weibo-core.mjs', 'lib/state-transactions.mjs', 'lib/data-integrity.mjs', 'lib/phone-core.mjs', 'lib/initial-data.mjs', 'lib/feed-core.mjs', 'lib/wardrobe-repair.mjs', 'lib/writing-style-core.mjs', 'lib/writing-style-host.mjs', 'lib/scent-text-sync.mjs']) hash.update(readFileSync(new URL('./' + name, import.meta.url), 'utf8').replace(/\r\n/g, '\n'));
+    for (const name of ['index.mjs', 'lib/planning.mjs', 'lib/runtime-core.mjs', 'lib/story-parser.mjs', 'lib/weibo-core.mjs', 'lib/state-transactions.mjs', 'lib/data-integrity.mjs', 'lib/phone-core.mjs', 'lib/initial-data.mjs', 'lib/feed-core.mjs', 'lib/wardrobe-repair.mjs', 'lib/writing-style-core.mjs', 'lib/writing-style-host.mjs', 'lib/scent-text-sync.mjs']) hash.update(readFileSync(new URL('./' + name, import.meta.url), 'utf8').replace(/\r\n/g, '\n'));
     return 'host-v71-' + version + '-' + hash.digest('hex').slice(0, 12);
   } catch { return 'host-v71-source-unavailable'; }
 })();
@@ -392,6 +393,7 @@ const WEAR_KEYS = ['头部', '上衣', '内衣', '内裤', '下衣', '袜子', '
         summary: { baseURL: '', model: '' },
     // 微博热搜：打开微博时按游戏内日期生成（一天一次），独立槽位便于配便宜模型
     weibo: { baseURL: '', model: '' },
+    planner: { baseURL: '', model: '' },
         // 基线：无论检索结果如何都会注入的字段。
         // 出生地放在这里 —— 它是「随时可能被聊到」的常识性信息（口音、老家、过节去哪儿），
         // 靠检索挑的话，玩家这轮没提家乡就永远轮不到它，AI 等于不知道。
@@ -5596,6 +5598,7 @@ const TOKEN_DEFAULTS = {
   parse: 8000,         // 创角解析（主角＋名册）
   realInfo: 8000,      // 真人资料补全
   oracle: 16000,        // 神谕类追问
+  planner: 12000,       // 剧情讨论、弧线整理与手动评估
   misc: 4000,          // 其他零散调用
 };
 
@@ -5772,7 +5775,7 @@ const STYLE_NOTES_DEFAULT = [
   async function callSlotRecord(s, slot, messages, opts) {
     opts = modelRequestOptions(s, slot, opts || {});
     let cfg = (s.config && s.config[slot]) || {};
-    if (!cfg.model && !cfg.baseURL && ['phone', 'assistant'].includes(slot)) {
+    if (!cfg.model && !cfg.baseURL && ['phone', 'assistant', 'planner'].includes(slot)) {
       const main = adm && adm.currentSelection();
       if (main && main.provider && main.model) cfg = Object.assign({}, cfg, { provider: main.provider, model: main.model });
     }
@@ -5803,7 +5806,7 @@ const STYLE_NOTES_DEFAULT = [
           r = await callMainModel(messages, Object.assign({}, noTools, { provider: cfg.provider, model: cfg.model }));
         }
         if ((r?.stopped || (typeof opts.shouldStop === 'function' && opts.shouldStop())) && !['story','assistant'].includes(slot)) throw new Error('已停止生成');
-        if (opts.wantTools) {
+        if (opts.wantTools || slot === 'planner') {
           await apiLog(
             '[槽位·' + tag + '] ' + who + ' → 工具 ' + ((r && r.toolCalls) || []).length + ' 次 / 正文 ' + String((r && r.text) || '').length + ' 字' + '（思考 ' + String((r && r.reasoning) || '').length + '）思考档=' + String(opts.reasoningEffort || '未设') + ' 耗时=' + (Date.now() - t0) + 'ms',
             t0
@@ -13907,44 +13910,29 @@ reg('importCommit', async ({ gameId }) => {
     } finally { endRun(gameId); }
   });
 
+  registerPlanning({ reg, fs, directory: STORE_DIR,
+    // 不走 loadState 的辅助事务恢复、旧档迁移和全局状态更新分支。
+    async load(gameId) {
+      const raw = await readJson(statePath(gameId));
+      if (!Array.isArray(raw?.transcript)) throw Error('没有可读取的本局正文，请先载入有效主档');
+      let config = mergeConfig(raw.config);
+      if (configIsBlank(config)) config = mergeConfig((await readJson(SETTINGS_FILE))?.config || raw.config);
+      return { ...raw, gameId, config };
+    },
+    async ask(s, label, system, content, json) {
+      const purpose = '剧情策划·' + label;
+      const result = await callSlot(s, 'planner', [{role:'system',content:system},{role:'user',content}],
+        { json, tag:purpose, purpose, maxTokens:tokOf(s,'planner') });
+      if (result?.truncated) throw Error('策划输出被截断，请调整输出上限');
+      return typeof result === 'string' ? result : result?.text;
+    },
+  });
+
   /**
    * 手动结一次固定收支：不管剧情日期走到哪，就按当前这个月结一笔。
    * 自动那条（settleMonthly）看的是剧情月份 —— 那取决于模型怎么推进日期，
    * 剧情几天内走完几十轮就永远不跨月。这个按钮用来兜底。
    */
-  reg('planNextScene', async ({ gameId, direction }) => {
-    const s = await loadState(gameId);
-    const gid = String(gameId || '');
-    const run = beginRun(gid);
-    try {
-      const w = s.world || {}, p = s.protagonist || {};
-      const recent = recentSection(s, 6) || '（暂无可用的近期正文）';
-      const prompt = [
-        '你是轻喜剧故事的下一场剧情策划，不是正文作者。',
-        '根据当前故事状态，设计下一场值得写的场景，避免把剧情写成平淡流水账。',
-        '玩家希望下一场往这个方向发展：' + String(direction || '').trim().slice(0, 2000),
-        '只输出4个彼此明显不同的场景提案，每个提案必须以【提案1】、【提案2】、【提案3】、【提案4】之一开头，每个提案使用以下格式：',
-        '【提案编号】场景标题',
-        '出场人物：',
-        '具体发生的事：',
-        '各自不同的打算：',
-        '轻喜剧冲突来源：',
-        '适合长度：一轮／两三轮／小段落',
-        '不要自动推进：',
-        '要求：至少一个提案不围绕主角；不要每个提案都用误会、吃饭、排练或暧昧；不要安排重大事故，不要替玩家决定最终选择；让笑点来自人物目的错位、具体事务和现实摩擦。',
-        '当前世界：' + String(w.世界名称 || w.时代与年份 || w.描述 || '').slice(0, 500),
-        '当前时间：' + String(w.当前日期时间 || '').slice(0, 80),
-        '主角：' + String(p.姓名 || '') + ' · ' + String(p.身份 || ''),
-        '近期剧情：\\n' + recent,
-      ].join('\\n');
-      const text = await callSlot(s, 'assistant', [
-        { role: 'system', content: prompt },
-        { role: 'user', content: '我的发展方向是：\n' + String(direction || '').trim() + '\n\n请据此提出下一场策划，不要续写正文。' },
-      ], { maxTokens: Math.min(16000, Math.max(6000, tokOf(s, 'oracle'))), tag: '剧情策划' });
-      return { ok: true, text: String(text || '') };
-    } finally { endRun(gid); }
-  });
-
   reg('settleNow', async ({ gameId }) => {
     const s = await loadState(gameId);
     const p = s.protagonist || {};
