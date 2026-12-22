@@ -126,3 +126,46 @@ test('旧版工具无有效输出时不会发起第二次付费请求',async t=>
   const result=await e.call('rebuildSummaries',{gameId});assert.equal(result.失败批,1);
   assert.equal(e.requests.length,2);assert.equal(e.getState(gameId).transcript[0].summary,'旧小结');
 });
+
+test('固定栏铃铛在正文、笔记和设置都可点；与原开关双向同步且只提交 sound',async t=>{
+  const {e,s,c,nodes,calls}=await rig(t);
+  s.config.sound={on:true,vol:0.35};e.seed(gameId,s);
+  const loaded=await e.call('getState',{gameId});c.render().functions.initLoaded(loaded);
+  c.setViewport(360,740);c.render().functions.openGenericTab('play');
+  const quick=()=>nodes().find(n=>n.props?.['aria-label']==='正文提示音');
+  const nav=nodes().find(n=>n.props?.className==='sim-rail-nav');
+  assert.equal(nav.kids[0].props['aria-label'],'正文提示音');assert.match(text(nav),/🔔.*↑.*↓.*⇩/);
+  assert.ok(!walk(nodes().find(n=>n.props?.className==='sim-rail-tabs')).some(n=>n.props?.['aria-label']==='正文提示音'));
+  assert.equal(quick().props['aria-pressed'],true);assert.match(c.api.getCSS(),/sim-rail-tab\.sim-sound-toggle\{min-height:44px/);
+  const before=c.api.txFingerprint(loaded);await quick().props.onClick();
+  assert.equal(quick().props['aria-pressed'],false);assert.match(text(quick()),/🔕/);
+  assert.deepEqual(clone(calls.find(([api])=>api==='saveConfig')[1].config),{sound:{on:false,vol:0.35}});
+  assert.equal(e.getState(gameId).config.sound.on,false);assert.equal(c.api.txFingerprint(c.render().functions.getState()),before);
+  c.render().functions.openGenericTab('notes');assert.equal(quick().props['aria-pressed'],false);
+  c.render().functions.openSettings();const settings=nodes().find(n=>n.type?.name==='SoundCfg');
+  const previous=walk(settings.type()).find(n=>text(n)==='🔕 关'&&n.props?.onClick);assert.ok(previous);
+  await previous.props.onClick();assert.equal(quick().props['aria-pressed'],true);
+  assert.deepEqual(clone(e.getState(gameId).config.sound),{on:true,vol:0.35});assert.equal(e.requests.length,0);
+});
+
+test('生成中可随时静音，保存不解除忙碌、不清输入，失败恢复开关',async t=>{
+  let reject;
+  const {c,nodes}=await rig(t,{},api=>api==='saveConfig'?new Promise((_,fail)=>{reject=fail}):undefined);
+  const f=c.render().functions;f.openGenericTab('play');f.setOpeningBusy(true);f.setInput('还没有发出的行动');
+  const quick=()=>nodes().find(n=>n.props?.['aria-label']==='正文提示音');
+  assert.equal(quick().props['aria-pressed'],true);assert.ok(!quick().props.disabled);
+  const save=quick().props.onClick();assert.equal(quick().props['aria-pressed'],false);await flush();
+  assert.equal(c.render().functions.getBusy(),true);reject(new Error('测试拒绝写盘'));await save;
+  assert.equal(quick().props['aria-pressed'],true);assert.equal(c.render().functions.getBusy(),true);
+  assert.equal(c.render().functions.getInput(),'还没有发出的行动');assert.match(text(nodes()),/提示音设置保存失败/);
+});
+
+test('连续点击两次以前一次保存确认值为回退基准，不丢失后一次切换',async t=>{
+  const pending=[];
+  const {s,nodes,calls}=await rig(t,{},api=>api==='saveConfig'?new Promise((resolve,reject)=>pending.push({resolve,reject})):undefined);
+  const quick=()=>nodes().find(n=>n.props?.['aria-label']==='正文提示音');
+  const first=quick().props.onClick(),second=quick().props.onClick();await flush();
+  assert.deepEqual(calls.filter(([api])=>api==='saveConfig').map(([,a])=>a.config.sound.on),[false,true]);
+  pending[0].resolve({...s,config:{...s.config,sound:{on:false}}});await first;assert.equal(quick().props['aria-pressed'],true);
+  pending[1].reject(new Error('存盘失败'));await second;assert.equal(quick().props['aria-pressed'],false);
+});

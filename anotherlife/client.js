@@ -953,6 +953,8 @@ return {...createLyricViews(React),css:LYRIC_CSS,useLyrics,mark:lyricMark};
       '.sim-rail-tab.on{color:var(--sim-ac);border-left-color:var(--sim-ac);background:rgba(128,128,128,.08);font-weight:700}',
       '.sim-rail-nav{flex:0 0 auto;display:flex;flex-direction:column;gap:2px;margin-top:6px;padding-top:6px;border-top:1px solid var(--sim-bd)}',
       '.sim-rail-tab.nav{padding:6px 0}',
+      '.sim-rail-tab.sim-sound-toggle{min-height:44px;justify-content:center;padding:5px 0;touch-action:manipulation}',
+      '.sim-sound-toggle[aria-pressed=true]{color:var(--sim-ac)}',
       '.sim-rail-tab.nav .ic{font-family:ui-monospace,monospace;font-weight:700}',
       '.sim-rail-tab[disabled]{opacity:.35;cursor:default}',
       '.sim-rail-tab[disabled]:hover{background:transparent;color:var(--sim-t2)}',
@@ -6460,6 +6462,7 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
           // 缩放手柄的尺寸与最小可用尺寸
           const AS_MIN_W = 300;
           const AS_MIN_H = 260;
+          const pendingSound = React.useRef(null);
           const lastAssistRef = React.useRef(null); // 上一轮已提示过的正文序号（提示音用）
           const dingRef = React.useRef(false); // 这一轮生成完成后要响一声（重新生成这种「序号没变但正文换了」的情况靠它）
           const [editingKey, setEditingKey] = React.useState(''); // 正在编辑哪一段：role-seq
@@ -10676,6 +10679,30 @@ phoneApp('🔥', '微博', () => { setPhoneView('weibo'); phoneLoadHot(false); }
                   ['settings', '设定', '⚙️'],
                 ];
 
+          const soundOn = dcfg.sound?.on !== false;
+          // 切换立即影响本轮完成提示；保存只提交 sound，不触碰生成的 busy/停止标志或其它设置草稿。
+          async function toggleSound() {
+            const pending = pendingSound.current;
+            const prior = pending?.gameId === gameId ? pending : null;
+            const sound = { ...dcfg.sound, on: !(prior ? prior.on : soundOn) };
+            const ticket = { gameId, on: sound.on, confirmed: prior?.confirmed || { on: soundOn } };
+            pendingSound.current = ticket;
+            upd({ config: { ...dcfg, sound } });
+            if (sound.on) playDing(sound.vol);
+            try {
+              const next = await call('saveConfig', { config: { sound } }, gameId);
+              if (activeGameRef.current !== gameId) return;
+              if (next?.config?.sound?.on !== sound.on) throw Error('未收到提示音保存确认');
+              ticket.confirmed.on = sound.on;
+              if (next?.config && next.world && next.protagonist) setState(next);
+            } catch (e) {
+              if (activeGameRef.current !== gameId || pendingSound.current !== ticket) return;
+              setDraft(d => d && ({ ...d, config: { ...d.config, sound: { ...d.config?.sound, on: ticket.confirmed.on } } }));
+              setErr('提示音设置保存失败：' + msg(e));
+            } finally {
+              if (pendingSound.current === ticket) pendingSound.current = null;
+            }
+          }
           const rail = h(
             'div',
             { className: 'sim-rail' },
@@ -10757,6 +10784,12 @@ onDoubleClick: () => {
             h(
               'div',
               { className: 'sim-rail-nav' },
+              h('button', {
+                type: 'button', className: 'sim-rail-tab sim-sound-toggle',
+                title: soundOn ? '关闭正文提示音' : '开启正文提示音',
+                'aria-label': '正文提示音', 'aria-pressed': soundOn, onClick: toggleSound,
+              }, h('span', { className: 'ic', 'aria-hidden': true }, soundOn ? '🔔' : '🔕'),
+                h('span', { className: 'lb' }, soundOn ? '提示音' : '已静音')),
               h('button', {
                     className: 'sim-rail-tab nav',
                     title: tab === 'play' ? '上一段' : '只在正文页可用',
@@ -15347,24 +15380,19 @@ function toggleFans(npc) {
         function SoundCfg() {
           const so = Object.assign({ on: true, vol: 1 }, liftOldVol((dcfg && dcfg.sound) || {}));
           const on = so.on !== false;
-          const set = (f, v, save) => {
-            const cfg = Object.assign({}, dcfg);
-            cfg.sound = Object.assign({}, so, { [f]: v });
-            upd({ config: cfg });
-            if (save) run(call("saveConfig", { config: cfg }, gameId));
-          };
+          const setVolume = vol => upd({ config: { ...dcfg, sound: { ...so, vol } } });
           return h(
             'div',
             { className: 'sim-card' },
             h('div', { style: { fontWeight: 600, marginBottom: 4 } }, '提示音'),
             h('div', { className: 'sim-hint' }, '正文生成好并显示之后响一声叮；切到别的页签也听得见。'),
             h('div', { className: 'sim-acts', style: { marginTop: 8 } },
-              h(Btn, { primary: on, onClick: () => { set('on', !on, true); if (!on) playDing(so.vol); } }, on ? '🔔 开' : '🔕 关'),
+              h(Btn, { primary: on, onClick: toggleSound }, on ? '🔔 开' : '🔕 关'),
               h(Btn, { onClick: () => playDing(so.vol) }, '试听')
             ),
             h('div', { className: 'sim-field' },
               h('label', null, '音量'),
-              h('input', { type: 'range', min: 0, max: 1, step: 0.05, value: so.vol, style: { width: 220 }, onChange: (e) => set('vol', Number(e.target.value), false), onMouseUp: () => run(call('saveConfig', { config: dcfg }, gameId)) })
+              h('input', { type: 'range', min: 0, max: 1, step: 0.05, value: so.vol, style: { width: 220 }, onChange: (e) => setVolume(Number(e.target.value)), onMouseUp: () => run(call('saveConfig', { config: dcfg }, gameId)) })
             )
           );
         }
