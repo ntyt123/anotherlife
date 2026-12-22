@@ -9,6 +9,29 @@ const qTime = value => {
   return match ? Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]), Number(match[4] || 0), Number(match[5] || 0)) : null;
 };
 
+// 只在手动体检时统计。以还原后的紧凑 JSON 为准，不序列化整本历史，不泄露动态键名或正文。
+export function storageBreakdown(raw) {
+  const size = v => Buffer.byteLength(JSON.stringify(v) ?? '');
+  const modules = { transcript:'历史消息', summaries:'剧情总结', npcs:'人物档案', 手机:'手机', simulation:'模拟系统', protagonist:'主角', relationships:'关系', config:'本局配置' };
+  const fields = { diffs:'回退记录', body:'正文与玩家输入', ctx:'上下文记录', options:'行动选项', summary:'逐轮小结' };
+  const rows = [], details = Object.fromEntries(Object.values(fields).map(k=>[k,0]));
+  const list = Array.isArray(raw.transcript) ? raw.transcript : [];
+  let history = 2 + Math.max(0,list.length-1), other = 0, total = 2 + Math.max(0,Object.keys(raw).length-1);
+  for (const t of list) {
+    history += size(t);
+    for (const [key,label] of Object.entries(fields)) if (t?.[key] !== undefined) details[label] += size(t[key]);
+  }
+  for (const [key,value] of Object.entries(raw)) {
+    const bytes = key === 'transcript' && Array.isArray(value) ? history : size(value);
+    total += size(key) + 1 + bytes;
+    if (Object.hasOwn(modules,key)) rows.push([modules[key],bytes]);
+    else other += bytes;
+  }
+  if (other) rows.push(['其余资料',other]);
+  const largest = (a,b) => b[1]-a[1];
+  return { total, messages:list.length, rows:rows.sort(largest), history:Object.entries(details).filter(([,n])=>n).sort(largest) };
+}
+
 export function buildDataQualityReport(state, { missingAvatars = [] } = {}) {
   const issues = [], counts = new Map(), truncated = new Set();
   let serial = 0;

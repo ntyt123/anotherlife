@@ -48,7 +48,7 @@ import { createSerialQueue, createReplyStore, readJsonFile, assertSafePath, isSa
 import {plainStoryFallback} from './lib/story-fallback.mjs';
 import {mergeActorGroup,isProtagonistEntry} from './lib/roster-tools.mjs';
 import {promptState,settlementRoster,routeFields,carePlan} from './lib/save-care.mjs';
-import {buildDataQualityReport} from './lib/data-quality.mjs';
+import {buildDataQualityReport, storageBreakdown} from './lib/data-quality.mjs';
 import { ROUTE_NAMES, stripNoteTags, optionLineText, isOptionLine, collectOptionLines, splitTrailingOptions, splitStory, stripStoryPlaceholder } from './lib/story-parser.mjs';
 import { registerPlanning } from './lib/planning.mjs';
 import { contextTranscript, isExcludedFromContext, omissions, usableSummaries, coverage, invalidateMemory, storyHistory, startOf, endOf } from './lib/context-exclusion.mjs';
@@ -83,7 +83,7 @@ const REV = (() => {
   try {
     const version = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version;
     const hash = createHash('sha256');
-    for (const name of ['index.mjs', 'lib/lyrics.mjs', 'lib/planning.mjs', 'lib/save-care.mjs', 'lib/runtime-core.mjs', 'lib/story-parser.mjs', 'lib/weibo-core.mjs', 'lib/state-transactions.mjs', 'lib/data-integrity.mjs', 'lib/phone-core.mjs', 'lib/initial-data.mjs', 'lib/feed-core.mjs', 'lib/wardrobe-repair.mjs', 'lib/writing-style-core.mjs', 'lib/writing-style-host.mjs', 'lib/scent-text-sync.mjs']) hash.update(readFileSync(new URL('./' + name, import.meta.url), 'utf8').replace(/\r\n/g, '\n'));
+    for (const name of ['index.mjs', 'lib/data-quality.mjs', 'lib/lyrics.mjs', 'lib/planning.mjs', 'lib/save-care.mjs', 'lib/runtime-core.mjs', 'lib/story-parser.mjs', 'lib/weibo-core.mjs', 'lib/state-transactions.mjs', 'lib/data-integrity.mjs', 'lib/phone-core.mjs', 'lib/initial-data.mjs', 'lib/feed-core.mjs', 'lib/wardrobe-repair.mjs', 'lib/writing-style-core.mjs', 'lib/writing-style-host.mjs', 'lib/scent-text-sync.mjs']) hash.update(readFileSync(new URL('./' + name, import.meta.url), 'utf8').replace(/\r\n/g, '\n'));
     return 'host-v71-' + version + '-' + hash.digest('hex').slice(0, 12);
   } catch { return 'host-v71-source-unavailable'; }
 })();
@@ -8838,6 +8838,7 @@ if (微博新条.length) {
     ok: true,
     resetBackup: true,
     tokenReceipt: 1,
+    settingsReceipt: 1,
     rev: REV,
     plugin: name,
     apiVersion: ctx.tavern.apiVersion,
@@ -9004,6 +9005,7 @@ if (微博新条.length) {
       } catch { missingAvatars.push({ key, file }); }
     }
     const report = buildDataQualityReport(s, { missingAvatars });
+    if (raw && !s.recoveryInfo) report.storage = storageBreakdown(raw);
     report.revision = s._revision || 0;
     if (s.phase === 'play' && !s.recoveryInfo && raw) {
       const plan = carePlan(raw);
@@ -9081,9 +9083,20 @@ if (微博新条.length) {
 
   // 这个模型支持哪些思考强度档位。DSH 的 llm.resolveModelInfo 会给出 id+name 列表；
   // 不支持思考的模型返回空数组，前端就只显示「不设置」。
+  // 只改变响应形状，不改变存档格式、备份、事务、旧客户端及设置继承方式。
+  function settingsReply(s, args, kind) {
+    if (args.settingsReceipt !== 1) return () => withKeyStatus(s);
+    const previousRevision = s._revision, base = captureTurnBase(s, args.syncBasis);
+    return () => ({ settingsReceipt: 1, kind, gameId:s.gameId, previousRevision, revision:s._revision,
+      unchanged: !!base && base.entries.length === s.transcript.length && turnReply(s,base).transcript.changes.length === 0,
+      ...(kind === 'setSkin' ? {skin:s.skin} : {config:s.config}) });
+  }
+
   // 存某局的思考强度（三个槽位各自一档）。空串 = 不传，用模型默认。
-  reg('saveReasoning', async ({ gameId, reasoning }) => {
+  reg('saveReasoning', async (args) => {
+    const { gameId, reasoning } = args;
     const s = await loadState(gameId);
+    const reply = settingsReply(s, args, 'saveReasoning');
     if (!s.config || typeof s.config !== 'object') s.config = {};
     const r = reasoning && typeof reasoning === 'object' ? reasoning : {};
     s.config.reasoning = normalizeReasoning(r, s.config.reasoning);
@@ -9093,7 +9106,7 @@ if (微博新条.length) {
       g.config = { ...(g.config || {}), reasoning: s.config.reasoning };
       await writeJson(SETTINGS_FILE, g);
     } catch (error) { console.error('[模拟器] 思考设置写入共用配置失败', error); }
-    return withKeyStatus(s);
+    return reply();
   });
 
 /** 输出 token 上限：config.tokens 存这里，读的时候用 tokOf(s, key) */
@@ -9138,12 +9151,14 @@ reg('dismissIssues', async ({ gameId, seq }) => {
 });
 
 /** 神谕的助手模式开关：开着能调工具翻正文，关掉就是纯对话 */
-reg('saveOracleAgent', async ({ gameId, on }) => {
+reg('saveOracleAgent', async (args) => {
+  const { gameId, on } = args;
   const s = await loadState(gameId);
+  const reply = settingsReply(s, args, 'saveOracleAgent');
   if (!s.config || typeof s.config !== 'object') s.config = {};
   s.config.oracleAgent = on !== false;
   await saveState(s);
-  return withKeyStatus(s);
+  return reply();
 });
 
   reg('reasoningOptions', async ({ provider, model }) => {
@@ -9178,8 +9193,10 @@ reg('saveOracleAgent', async ({ gameId, on }) => {
     return { state: await withKeyStatus(s), note: result.issues.map(x => x.why).join('；') || (result.total ? '已同步' + result.changed + '项文案，未改变数值。' : '没有可同步的成年角色衣物资料。') };
   });
 
-  reg('saveConfig', async ({ gameId, config }) => {
+  reg('saveConfig', async (args) => {
+    const { gameId, config } = args;
     const s = await loadState(gameId);
+    const reply = settingsReply(s, args, 'saveConfig');
     s.config = mergeConfig(Object.assign({}, s.config, config || {}));
     await saveState(s);
     // 同时写进全局设置：新开一局（新的 gameId）也能直接用上这套配置
@@ -9191,7 +9208,7 @@ reg('saveOracleAgent', async ({ gameId, on }) => {
     } catch (e) {
       console.error('[dsh-tavern-simulator] 全局设置写入失败', e);
     }
-    return withKeyStatus(s);
+    return reply();
   });
 
   // ────────────────────────── 更新与提交（git 同步）──────────────────────────
@@ -9460,11 +9477,13 @@ reg('saveOracleAgent', async ({ gameId, on }) => {
     return { ok: true, id: g.writingSkillId };
   });
 
-  reg('setSkin', async ({ gameId, skin }) => {
+  reg('setSkin', async (args) => {
+    const { gameId, skin } = args;
     const s = await loadState(gameId);
+    const reply = settingsReply(s, args, 'setSkin');
     s.skin = skin || 'paper';
     await saveState(s);
-    return withKeyStatus(s);
+    return reply();
   });
 
   reg('setPhase', async ({ gameId, phase }) => {

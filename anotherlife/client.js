@@ -2545,19 +2545,30 @@ async function receiveStateReply(response, {read, release, timeoutMs = 20000, sa
               return host;
             }).catch((error) => { hostCompatibility = null; throw error; });
             const host = await hostCompatibility;
+            if (host.settingsReceipt === 1 && ['saveConfig','saveReasoning','saveOracleAgent','setSkin'].includes(name)) payload.settingsReceipt = 1;
             if (name === 'saveTokens' && payload.tokenKey !== undefined && host.tokenReceipt !== 1) throw Error('请完整重启服务端 DSH 后再修改输出上限');
           }
-          if ((name === 'generateStory' || (name === 'saveTokens' && payload.tokenKey !== undefined)) && synchronizedStates.has(String(payload.gameId))) payload.syncBasis = stateBasis(synchronizedStates.get(String(payload.gameId)));
+          if ((name === 'generateStory' || payload.settingsReceipt === 1 || (name === 'saveTokens' && payload.tokenKey !== undefined)) && synchronizedStates.has(String(payload.gameId))) payload.syncBasis = stateBasis(synchronizedStates.get(String(payload.gameId)));
           const response = await ui.callHost(NS + toApi(name), payload);
           let value = await receiveStateReply(response, {
             read: (id, index) => ui.callHost(NS + 'reply-chunk', {gameId: payload.gameId, id, index}),
             release: id => ui.callHost(NS + 'release-reply', {gameId: payload.gameId, id}),
             saved: name === 'generateStory',
           });
+          const legacySettings = payload.settingsReceipt === 1 && value?.settingsReceipt === undefined && value?.gameId === payload.gameId &&
+            value.config && value.world && value.protagonist && Array.isArray(value.transcript);
+          if (payload.settingsReceipt === 1 && !legacySettings) {
+            const valid = name === 'setSkin' ? value?.skin === (payload.skin || 'paper') : value?.config && typeof value.config === 'object' && !Array.isArray(value.config);
+            if (!valid || value.settingsReceipt !== 1 || value.gameId !== payload.gameId || value.kind !== name ||
+                !Number.isSafeInteger(value.previousRevision) || !Number.isSafeInteger(value.revision) || value.revision <= value.previousRevision)
+              throw Error('设置保存未确认，请刷新页面核对');
+          }
           if (name === 'saveTokens' && payload.tokenKey !== undefined) {
             if (value?.tokenReceipt !== 1 || value.gameId !== payload.gameId || value.tokenKey !== payload.tokenKey ||
                 !Number.isSafeInteger(value.previousRevision) || !Number.isSafeInteger(value.revision) || value.revision <= value.previousRevision ||
                 !value.tokens || (value.tokens[payload.tokenKey] ?? null) !== payload.tokens[payload.tokenKey]) throw Error('未收到有效保存确认，请刷新页面核对');
+          }
+          if (payload.settingsReceipt === 1 || (name === 'saveTokens' && payload.tokenKey !== undefined)) {
             const cached = synchronizedStates.get(String(payload.gameId));
             if (value.unchanged === true && cached && sameStateBasis(stateBasis(cached), payload.syncBasis) && value.previousRevision === payload.syncBasis.revision) cached._revision = value.revision;
           }
@@ -7136,6 +7147,20 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
               return result;
             }).catch(error => { stopRequestRef.current=false; setStopping(false); setErr(msg(error)); });
           }
+          // 只合并已确认的设置；其它端已推进剧情时，不能把当前旧正文标为最新版本。
+          function applySettingsReply(reply) {
+            if (reply.gameId !== activeGameRef.current) return;
+            const patch = (old, draftOnly = false) => {
+              if (!old || (old.gameId && old.gameId !== reply.gameId) || Number(old._revision || 0) >= reply.revision) return old;
+              const next = { ...old };
+              if (Number(old._revision || 0) === reply.previousRevision) next._revision = reply.revision;
+              if (reply.kind === 'setSkin') next.skin = reply.skin;
+              else if (!draftOnly) next.config = reply.config;
+              else if (reply.kind === 'saveOracleAgent') next.config = { ...old.config, oracleAgent:reply.config.oracleAgent };
+              return next;
+            };
+            setState(old => patch(old)); setDps(old => patch(old)); setDraft(old => patch(old,true));
+          }
           function run(p, reload) {
             setStopping(false); stopRequestRef.current=false;
             setBusy(true);
@@ -7147,7 +7172,8 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
                 // 之前直接当状态吸收，把 dcfg 写成了 undefined → 渲染时
                 // 读 draft.config.baseline 直接崩。
                 const isState = !!s && typeof s === 'object' && !!s.config && !!s.world && !!s.protagonist;
-                if (isState) {
+                if (s?.settingsReceipt === 1) applySettingsReply(s);
+                else if (isState) {
                   setState(s);
                   setDps(JSON.parse(JSON.stringify(s)));
                   setDraft((d) => {
@@ -10706,7 +10732,8 @@ phoneApp('🔥', '微博', () => { setPhoneView('weibo'); phoneLoadHot(false); }
               if (activeGameRef.current !== gameId) return;
               if (next?.config?.sound?.on !== sound.on) throw Error('未收到提示音保存确认');
               ticket.confirmed.on = sound.on;
-              if (next?.config && next.world && next.protagonist) setState(next);
+              if (next.settingsReceipt === 1) applySettingsReply(next);
+              else if (next.world && next.protagonist) setState(next);
             } catch (e) {
               if (activeGameRef.current !== gameId || pendingSound.current !== ticket) return;
               setDraft(d => d && ({ ...d, config: { ...d.config, sound: { ...d.config?.sound, on: ticket.confirmed.on } } }));
@@ -15495,9 +15522,7 @@ function toggleFans(npc) {
                 baseURL: '',
               });
               upd({ config: cfg });
-              // 用 run 而不是 call：saveConfig 会把完整状态返回，
-              // run 会把它吸收进 state —— 界面各处（比如正文里那句
-              // 「没配结算模型」的提示）读的是 state.config，不吸收就永远是旧的。
+              // run 兼容旧版整档与新版轻量回执，及时更新正文读取的 state.config。
               return run(call('saveConfig', { config: cfg }, gameId))
                 .then(() => {
                   setSlotBusy('');
@@ -15759,6 +15784,16 @@ function thinkDrifted(t) {
           };
           const qualityRows = (qualityReport?.issues || []).filter(issue => (qualitySeverity === 'all' || issue.severity === qualitySeverity) && (qualityCategory === 'all' || issue.category === qualityCategory));
           const qualityCategories = [...new Set((qualityReport?.issues || []).map(issue => issue.category))];
+          function storageView(data) {
+            if (!data?.total) return null;
+            const bytes = n => n >= 1e6 ? (n/1e6).toFixed(2)+' MB' : n >= 1000 ? (n/1000).toFixed(1)+' KB' : n+' B';
+            const list = items => items.map(([label,n]) => h('div',{key:label,style:{display:'flex',justifyContent:'space-between',gap:8,flexWrap:'wrap',padding:'3px 0'}},
+              h('span',null,label),h('span',null,bytes(n)+' · '+(100*n/data.total).toFixed(1)+'%')));
+            return h('details',{className:'sim-setting-help'},
+              h('summary',null,'存档体积 · '+bytes(data.total)+' · '+data.messages+' 条消息'),
+              h('div',{className:'sim-hint'},'按还原后未压缩的主档 JSON 统计，不含独立附件、笔记和快照。占比以整档为准。'),
+              list(data.rows),data.history.length ? h('div',null,h('strong',null,'历史消息明细（已计入上方）'),list(data.history)) : null);
+          }
           const severityLabel = { error: '异常', review: '待核对', info: '提示' };
           const qualityView = h('details', { className: 'sim-group sim-quality', open: isOpen('quality'), onToggle: event => { if (event.target && event.target!==event.currentTarget) return; setOpen('quality', event.currentTarget.open); if (event.currentTarget.open && !qualityReport) loadQuality(); } },
             h('summary', null, '资料检查 · 存档体检与修复', h('span', { className: 'sum' }, qualityReport ? '异常 ' + qualityReport.summary.error + ' · 待核对 ' + qualityReport.summary.review + ' · 提示 ' + qualityReport.summary.info : '本局 · 只读检查')),
@@ -15766,6 +15801,7 @@ function thinkDrifted(t) {
               h('style', null, '.sim-quality-summary{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;margin-bottom:9px}.sim-quality-count{padding:8px;border-radius:8px;text-align:center;border:1px solid var(--sim-bd);background:rgba(102,137,165,.05);cursor:pointer}.sim-quality-count strong{display:block;font-size:var(--sim-fs-5)}.sim-quality-filters{display:flex;gap:7px;flex-wrap:wrap;margin:8px 0}.sim-quality-filters select{padding:5px 8px}.sim-quality-list{display:flex;flex-direction:column;gap:6px}.sim-quality-row{padding:9px 10px;border:1px solid rgba(102,137,165,.14);border-radius:9px;background:rgba(102,137,165,.035)}.sim-quality-row-head{display:flex;align-items:center;gap:7px;flex-wrap:wrap}.sim-quality-severity{padding:1px 6px;border-radius:99px;font-size:10px;font-weight:700}.sim-quality-error{color:#9a4b43;background:rgba(154,75,67,.09)}.sim-quality-review{color:#8a6b32;background:rgba(138,107,50,.1)}.sim-quality-info{color:#52768f;background:rgba(82,118,143,.1)}.sim-quality-detail{margin-top:5px;line-height:1.65;color:var(--sim-t2);overflow-wrap:anywhere}.sim-quality-path{margin-top:4px;font-size:11px;opacity:.6;overflow-wrap:anywhere}.sim-quality-actions{margin-top:6px;display:flex;gap:6px}@media(max-width:520px){.sim-quality-summary{grid-template-columns:1fr 1fr 1fr}.sim-quality-row{padding:8px}}'),
               h('div', { className: 'sim-acts', style: { marginBottom: 8 } }, h('button', { className: 'sim-ibtn', disabled: qualityBusy, onClick: loadQuality }, qualityBusy ? '检查中…' : qualityReport ? '重新检查' : '开始检查')),
               h('p',{className:'sim-hint'},'检查不写档、不调用模型。旧版工具仅在检查发现对应缺项时显示。'),
+              storageView(qualityReport?.storage),
               repair?.rows.length ? h('div',{className:'sim-quality-row',style:{marginBottom:10,minWidth:0,overflowWrap:'anywhere'}},
                 h('div',{className:'sim-repair-actions'}, h('strong',null,'修复预览 · '+repair.rows.length+' 项'),
                   h('button',{className:'sim-btn primary',disabled:busy||qualityBusy||legacyBusy||!repairPicks.length,onClick:applyRepair},'备份并修复所选（'+repairPicks.length+'）')),
@@ -15830,7 +15866,8 @@ function thinkDrifted(t) {
               const result = await call('saveConfig',{config:change},gameId);
               if (activeGameRef.current!==gameId) return;
               if (!result?.config) throw Error('未收到保存结果');
-              setState(result); setDps(result);
+              if (result.settingsReceipt === 1) applySettingsReply(result);
+              else { setState(result); setDps(result); }
               setDraft(prev=>({...prev,config:{...prev.config,baseline:result.config.baseline,retrieveMax:result.config.retrieveMax}}));
               setPendingRules(prev=>Object.fromEntries(Object.entries(prev).filter(([k,v])=>v!==pendingRules[k])));
               setRulesSaved(true);

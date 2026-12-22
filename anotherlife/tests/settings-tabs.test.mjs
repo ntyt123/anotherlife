@@ -222,3 +222,60 @@ test('旧宿主不能接收新版单项提交；写盘失败、错局确认不�
     assert.equal(calls.filter(([api])=>api==='saveTokens').length,failure==='old'?0:1);assert.equal(e.requests.length,0);
   }
 });
+
+test('无版本单文件旧档：只读体检不迁移，四类设置回执不回传正文，重开留住旧字段和回退记录',async t=>{
+  const {e,s,c,calls,page,panel,button}=await rig(t);
+  delete s._revision;delete s.gameId;
+  s.旧字段={保留:'只在旧档中出现的内容'};s.transcript[0].excludeFromContext=true;
+  s.transcript[0].diffs=[{path:['world','天气'],from:'晴',to:'阴'}];
+  s.config.extraOption='keep';s.config.tokens={news:24576};e.seed(gameId,s);
+  const before=e.getState(gameId),report=await e.call('dataQualityReport',{gameId});
+  assert.equal(report.storage.total,Buffer.byteLength(JSON.stringify(before)));
+  assert.equal(report.storage.messages,1);assert.equal(report.storage.history.find(x=>x[0]==='回退记录')[1],Buffer.byteLength(JSON.stringify(s.transcript[0].diffs)));
+  assert.doesNotMatch(JSON.stringify(report.storage),/旧字段|普通的下午|天气|只在旧档/);
+  page('存档');await button('开始检查').props.onClick();assert.match(text(panel()),/存档体积.*历史消息明细.*回退记录/);
+  assert.deepEqual(e.getState(gameId),before);const loaded=await c.api.call('getState',{},gameId);let rev=loaded._revision;
+  for(const [kind,args] of [['saveConfig',{config:{sound:{on:false}}}],['saveReasoning',{reasoning:{body:'high'}}],['setSkin',{skin:'neon'}],['saveOracleAgent',{on:false}]]){
+    const receipt=await c.api.call(kind,args,gameId);
+    assert.equal(receipt.kind,kind);assert.equal(receipt.settingsReceipt,1);assert.equal(receipt.previousRevision,rev);
+    assert.equal(receipt.unchanged,true);assert.equal(receipt.transcript,undefined);assert.equal(receipt.world,undefined);rev=receipt.revision;
+  }
+  const after=await c.api.call('getState',{},gameId);
+  assert.deepEqual(clone(after.transcript),clone(loaded.transcript));assert.deepEqual(clone(after.旧字段),s.旧字段);
+  assert.equal(after.skin,'neon');assert.equal(after.config.extraOption,'keep');assert.equal(after.config.tokens.news,24576);
+  assert.equal(after.config.oracleAgent,false);assert.equal(after.config.sound.on,false);assert.equal(after.config.reasoning.body,'high');
+  assert.equal(after._revision,rev);assert.equal(e.getState(gameId)._historyArchive,undefined);assert.equal(e.requests.length,0);
+  assert.ok(!calls.some(([api])=>api==='replyChunk'));
+  const legacy=await e.call('setSkin',{gameId,skin:'paper'});assert.equal(legacy.transcript.length,1);assert.ok(legacy.world);
+});
+
+test('分块旧档：多兆历史不随设置回传，皮肤与提示音不替换本地历史，不丢其它设置草稿',async t=>{
+  const {e,s,c,calls,page,button,field,nodes}=await rig(t);
+  s.story.current_message_index=70;s.transcript=Array.from({length:141},(_,seq)=>({role:'assistant',seq,body:'历史'.repeat(2600),diffs:[{path:['world','旧字段'],from:seq,to:seq+1}]}));e.seed(gameId,s);
+  const legacy=await e.call('saveConfig',{gameId,config:{retrieveMax:27}});assert.ok(legacy.__simulatorReply.parts>1);
+  const stored=e.getState(gameId);assert.ok(stored._historyArchive.chunks.length>0);
+  const loaded=await c.api.call('getState',{},gameId);c.render().functions.initLoaded(loaded);page('记忆');field('最小基线字段').props.onChange('暂不提交');
+  const history=c.render().functions.getState().transcript;calls.length=0;
+  page('常规');await button('霓虹玻璃').props.onClick();assert.equal(c.render().functions.getState().skin,'neon');
+  await nodes().find(n=>n.props?.['aria-label']==='正文提示音').props.onClick();
+  const next=c.render().functions.getState();assert.equal(next.config.sound.on,false);assert.equal(next.transcript,history);
+  assert.equal(next._revision,e.getState(gameId)._revision);assert.deepEqual(calls.map(x=>x[0]),['setSkin','saveConfig']);
+  assert.equal(calls[1][1].settingsReceipt,1);assert.ok(calls[1][1].syncBasis.revision>loaded._revision);
+  page('记忆');assert.equal(field('最小基线字段').props.value,'暂不提交');assert.notEqual(e.getState(gameId).config.baseline,'暂不提交');
+  assert.deepEqual(e.getState(gameId)._historyArchive,stored._historyArchive);
+  const report=await e.call('dataQualityReport',{gameId});assert.equal(report.storage.messages,141);
+  assert.ok(report.storage.total>2*1024*1024);assert.equal(report.__simulatorReply,undefined);
+  const reopened=await c.api.call('getState',{},gameId);assert.deepEqual(clone(reopened.transcript),clone(history));assert.equal(e.requests.length,0);
+});
+
+test('旧端整档回退、新端错局拒绝、跨端剧情更新不推进本地历史基线',async t=>{
+  const old=await rig(t,{},api=>api==='ping'?{protocol:16}:undefined);
+  const whole=await old.c.api.call('saveConfig',{config:{retrieveMax:32}},gameId);
+  assert.ok(whole.transcript);assert.equal(old.calls.at(-1)[1].settingsReceipt,undefined);
+  const invalid=await rig(t,{},api=>api==='saveConfig'?{settingsReceipt:1,kind:'saveConfig',gameId:'other',config:{},previousRevision:7,revision:8}:undefined);
+  await assert.rejects(invalid.c.api.call('saveConfig',{config:{}},gameId),/保存未确认/);
+  const {e,s,c,calls}=await rig(t);const loaded=await c.api.call('getState',{},gameId);s._revision=10;s.transcript[0].body='另一设备修改了正文。';e.seed(gameId,s);
+  const changed=await c.api.call('setSkin',{skin:'neon'},gameId);assert.equal(changed.unchanged,false);
+  await c.api.call('saveReasoning',{reasoning:{body:'low'}},gameId);
+  assert.equal(calls.at(-1)[1].syncBasis.revision,loaded._revision);assert.equal(e.getState(gameId).transcript[0].body,s.transcript[0].body);
+});
