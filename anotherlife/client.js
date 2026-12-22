@@ -785,12 +785,16 @@ function lyricInfo(it){
 // 单句不确定时交还原文，既不猜缺失的音，也不截断其余段落。
 const scaleSteps=[0,2,4,5,7,9,11];
 const scoreSign=x=>x==='#'||x==='♯'?1:x==='b'||x==='♭'?-1:0;
+// 只在读谱副本上折叠全角 ASCII。逗号表示低八度，不能当作音符分隔符删除。
+const scoreASCII=s=>s.replace(/[！-～]/g,c=>String.fromCharCode(c.charCodeAt(0)-0xfee0));
 function scoreKey(info){
- const key=info.match(/(?:^|[^0-9])1\s*[=＝]\s*([A-Ga-g])([#b♯♭]?)([2-6]?)(?![A-Za-z0-9])/);
- const meter=info.match(/(?:^|[^\d])(\d{1,2})\s*[/／]\s*(2|4|8|16)(?!\d)/);
+ const text=scoreASCII(info).replaceAll('降','♭').replaceAll('升','♯');
+ // 优先旧写法，保留 b（B 自然音）、Bb、b4 等已有调名；前后不能同时带变音号。
+ const key=text.match(/(?:^|[^0-9])1\s*=\s*(?:([A-Ga-g])([#b♯♭]?)|([#b♯♭])\s*([A-Ga-g]))([2-6]?)(?![A-Za-z0-9#♯♭])/);
+ const meter=text.match(/(?:^|[^\d])(\d{1,2})\s*[/⁄∕]\s*(2|4|8|16)(?!\d)/);
  if(!key||!meter||!+meter[1])return null;
- const root='CDEFGAB'.indexOf(key[1].toUpperCase());
- return {root,octave:+(key[3]||4),alter:scoreSign(key[2]),top:+meter[1],bottom:+meter[2]};
+ const root='CDEFGAB'.indexOf((key[1]||key[4]).toUpperCase());
+ return {root,octave:+(key[5]||4),alter:scoreSign(key[2]||key[3]),top:+meter[1],bottom:+meter[2]};
 }
 function scoreWords(line){
  // 汉字逐字、外语按词及连字符分组；标点附着原字，不占音符。
@@ -820,48 +824,62 @@ function scorePitch(token,key){
  return {degree,up,shift,step,acc,units:m[4]===undefined?null:Number(m[4])};
 }
 function scorePhrase(line,raw,key,legacy=false){
- if(!key||!raw||raw.length>1800||line.length>600)return null;
+ const result=readScorePhrase(line,raw,key,legacy);
+ return Array.isArray(result)?result:null;
+}
+// 返回小节或失败原因，供视图就地解释；对外 scorePhrase 仍只返回小节或 null。
+function readScorePhrase(line,raw,key,legacy){
+ if(!key)return '未识别调号或拍号';
+ if(!raw)return '谱行为空';
+ if(raw.length>1800||line.length>600)return '乐句过长';
  const words=scoreWords(line),bars=[];let used=0,canExtend=false;
  const unit=4/key.bottom,span=key.top*unit;
  // 两端显式省略号表示不完整小节；缺拍而未标记的整小节不擅自补休止。
- const source=raw.trim().replaceAll('｜','|').replaceAll('：',':').replaceAll('...','…');
+ const source=scoreASCII(raw.trim()).replace(/[│∣ǀ]/g,'|').replaceAll('″','′′').replaceAll('‘','′')
+  .replace(/\s*:\s*/g,':').replaceAll('...','…');
  const pickup=source.startsWith('…'),tail=source.endsWith('…');
  const parts=source.replace(/^…|…$/g,'').trim().replace(/^\||\|$/g,'').split('|');
  for(const [j,part] of parts.entries()){
   const bar=[];let beats=0;
+  const rhythm='本句第'+(j+1)+'小节拍数与 '+key.top+'/'+key.bottom+' 不符';
   const tokens=part.replace(/[（(]/g,' ( ').replace(/[）)]/g,' ) ').replace(/[／/]/g,' ').trim().split(/\s+/);
   let group=0;
   for(const [i,t] of tokens.entries()){
    if(t==='('){
-    const end=tokens.indexOf(')',i);if(group||end!==i+3)return null;
+    const end=tokens.indexOf(')',i);if(group||end!==i+3)return '分拍括号格式不符';
     group=2;continue;
    }
-   if(t===')'){if(!group)return null;group=0;continue;}
+   if(t===')'){if(!group)return '分拍括号格式不符';group=0;continue;}
    if(/^[-—–]+$/.test(t)){
-    const prev=bar.at(-1);if(!prev||group)return null;
+    const prev=bar.at(-1);if(!prev||group)return '延音线位置不符';
     prev.d+=t.length*unit;beats+=t.length*unit;continue;
    }
    const extend=t[0]==='~'||t[0]==='～';
    const pitch=scorePitch(extend?t.slice(1):t,key);
-   if(!pitch||group&&pitch.units!==null||extend&&(!canExtend||!pitch.degree))return null;
+   if(!pitch)return '音符或时值写法暂不支持';
+   if(group&&pitch.units!==null)return '分拍组内含独立时值';
+   if(extend&&(!canExtend||!pitch.degree))return '续音缺少可接续的音节';
    const d=(pitch.units??1)*(legacy?unit:1)/(group||1);
-   if(!d||beats+d>span)return null;
+   if(!d)return '音符时值不能为零';
+   if(beats+d>span)return rhythm;
    const word=pitch.degree&&!extend?words[used++]:'';
    canExtend=!!pitch.degree;
-   if(word===undefined||word.length>18)return null;
+   if(word===undefined)return '歌词音节少于需配词的音符';
+   if(word.length>18)return '单个音节过长';
    bar.push({...pitch,d,word,extend});beats+=d;
   }
-  if(group||beats>span||beats<span&&!(pickup&&j===0||tail&&j===parts.length-1))return null;
+  if(group)return '分拍括号未闭合';
+  if(beats>span||beats<span&&!(pickup&&j===0||tail&&j===parts.length-1))return rhythm;
   const alterations=new Map();
   for(const n of bar){
-   const value=scoreValue(n.d);if(!value)return null;
+   const value=scoreValue(n.d);if(!value)return '暂不支持此音符时值';
    Object.assign(n,value);
    // 使用临时变音记号，不依赖调号；同小节同音位自动还原。
    if(n.degree){if((alterations.get(n.step)||0)!==n.acc)n.sign=['♭','♮','♯'][n.acc+1];alterations.set(n.step,n.acc);}
   }
   bars.push(bar);
  }
- return used&&used===words.length?bars:null;
+ return used&&used===words.length?bars:'歌词音节与需配词的音符数量不符';
 }
 function scoreRows(lines){
  const out=[];let key=null;
@@ -869,17 +887,23 @@ function scoreRows(lines){
   const line=lines[i],s=line.trim(),kind=s.match(lyricGuide)?.[1],heading=lyricSection(s);
   if(kind==='拍感')key=scoreKey(s);
   const m=!kind&&!heading&&s&&lines[i+1]?.trim().match(/^〔(乐谱|哼唱)〕\s*(.*)$/);
-  const bars=m&&scorePhrase(line,m[2],key,m[1]==='哼唱');
-  if(bars){out.push({line,bars,key});i++;continue;}
+  if(m){
+   const result=readScorePhrase(line,m[2],key,m[1]==='哼唱');
+   if(Array.isArray(result))out.push({line,bars:result,key});
+   else out.push({line,heading},{line:lines[i+1],kind:m[1],reason:result});
+   i++;continue;
+  }
   if(kind==='配器'){
    const fields=s.slice(4).trim().split(/[|｜]/).map(x=>x.trim());
    const prev=out.at(-1);if(prev?.arr)prev.arr.push(fields);else out.push({arr:[fields]});
-  }else out.push({line,kind,heading});
+  }else if(kind==='乐谱'||kind==='哼唱')out.push({line,kind,reason:'未找到紧邻的歌词行'});
+  else out.push({line,kind,heading});
  }
  return out;
 }
 
 const SCORE_CSS=`
+.sim-score-reason{display:block;color:var(--sim-ac);font-size:max(.85em,13px);line-height:1.55;white-space:normal;overflow-wrap:anywhere;margin-bottom:.6em}
 .sim-score{min-width:0;white-space:normal;letter-spacing:normal;text-indent:0;overflow-wrap:anywhere}
 .sim-score-tabs{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 .75em}.sim-score-tabs button{background:transparent;color:inherit;border:1px solid var(--sim-bd);border-radius:9px;padding:5px 13px;font:inherit;font-size:.86em;cursor:pointer;min-height:36px}.sim-score-tabs button[aria-pressed=true]{background:var(--sim-bg2);color:var(--sim-ac);border-color:currentColor;font-weight:700}
 .sim-score-arr{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,13em),1fr));gap:6px;margin:.5em 0 1em;line-height:1.65;font-size:.88em}.sim-score-arr>div{padding:.6em .9em;background:color-mix(in srgb,var(--sim-ac) 8%,transparent);border-radius:9px;border-left:2px solid var(--sim-bd)}.sim-score-arr b{color:var(--sim-ac);margin-right:.7em}.sim-score-arr small{font-size:.95em;margin-right:.7em;font-variant-numeric:tabular-nums}
@@ -1048,7 +1072,7 @@ function createLyricViews(React){
   const content=!formatted||plain?(plain?lyricPlain(song.body).split('\n'):lines).map((line,i,all)=>{
    const heading=lyricSection(line.trim());if(heading)chorus=/副歌|chorus/i.test(line);
    return h('span',{key:i},h('span',{className:heading?'sim-song-section':chorus?'sim-song-chorus':''},line),i<all.length-1?'\n':'');
-  }):rows.map(({line,bars,key,kind,heading,arr},i)=>{
+  }):rows.map(({line,bars,key,kind,heading,arr,reason},i)=>{
    if(arr)return h('div',{key:i,className:'sim-score-arr'},arr.map((fields,j)=>{
     const [range,instrument,...detail]=fields;
     return h('div',{key:j},fields.length>=3?h('span',null,h('small',null,range),h('b',null,instrument)):null,fields.length>=3?detail.join(' · '):fields.join(' · '));
@@ -1056,7 +1080,7 @@ function createLyricViews(React){
    if(bars)return h('div',{key:i,className:'sim-score-phrase','aria-label':line},bars.map((bar,j)=>scoreBar(h,bar,key,j,mode==='简谱',width)));
    if(heading)chorus=/副歌|chorus/i.test(line);
    if(kind==='拍感')return h('div',{key:i,className:'sim-score-caption'},line.trim().slice(4).trim());
-   if(kind)return h('div',{key:i,className:'sim-score-raw'},line);
+   if(kind)return h('div',{key:i,className:'sim-score-raw'},line,reason?h('small',{className:'sim-score-reason'},reason+'，已保留原谱。'):null);
    return h('div',{key:i,className:heading?'sim-song-section':chorus?'sim-score-text sim-song-chorus':'sim-score-text'},line);
   });
   return h('div',{ref,className:'sim-song-lines'+(formatted?' sim-score':'')},tabs,content);

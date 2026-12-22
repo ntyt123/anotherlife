@@ -275,3 +275,49 @@ test('窄屏正文与阅读弹层分别测宽，旋转重排，关闭断开监�
  by(render(),'收起').props.onClick();render();assert.equal(live.size,0);
  assert.match(LYRIC_CSS,/safe-area-inset-bottom/);assert.match(LYRIC_CSS,/min-height:44px/);assert.match(LYRIC_CSS,/overscroll-behavior:contain/);
 });
+
+const afterShow=`〔拍感〕1=bE · 4/4 · 78 BPM
+〔配器〕前奏4小节｜Fender Rhodes电钢、磁带底噪｜复古电子管饱和，微拖拍和弦铺底
+[主歌一]
+〔配器〕第1小节｜原声鼓组（鼓边轻叩与细踩镲）、电贝斯｜低频收紧，留出人声气口
+掌声退在／遮阳帘／外头
+〔乐谱〕0:0.5 3,:0.5 5,:0.5 6,:0.5 1:0.5 6,:0.5 5,:0.5 3,:0.5 ｜ 5, 3, 0:2
+脚跟悄悄／松开／鞋后帮
+〔乐谱〕0:0.5 3,:0.5 5,:0.5 6,:0.5 2:0.5 1:0.5 6,:0.5 5,:0.5 ｜ 6,:1.5 5,:0.5 0:2
+〔配器〕第5小节｜清音Fender电吉他｜乐句空当处轻扫蓝调滑音过门
+亮片卸掉／眼尾还／发涩
+〔乐谱〕0:0.5 6,:0.5 1:0.5 2:0.5 3:0.5 2:0.5 1:0.5 6,:0.5 ｜ 5, 6, 0:2`;
+test('降 E 旧稿可直接绘制三句六小节，词谱、配器与收藏正文不变',()=>{
+ const rows=scoreRows(afterShow.split('\n')).filter(r=>r.bars);assert.equal(rows.length,3);
+ for(const {line,key,bars} of rows){
+  assert.deepEqual(key,{root:2,octave:4,alter:-1,top:4,bottom:4});
+  assert.deepEqual(bars.map(bar=>bar.reduce((v,n)=>v+n.d,0)),[4,4]);
+  assert.equal(bars.flat().filter(n=>n.word).length,9);
+  assert.equal(bars.flatMap(bar=>scoreWrap(bar,key,false,230)).flat().map(n=>n.word).join(''),line);
+ }
+ assert.equal(rows[0].bars[0][4].sign,'♭');assert.equal(rows[0].bars[0][1].up,-1);
+ for(const note of [false,true]){
+  const song=Object.freeze({body:afterShow}),view=mount('Card',{song,note});const tree=view();
+  assert.ok(by(tree,'五线谱').props['aria-pressed']);assert.equal(walk(tree).filter(n=>n.type==='svg').length,6);
+  assert.match(text(tree),/Fender Rhodes/);assert.doesNotMatch(text(tree),/〔乐谱〕|已保留原谱/);
+  by(tree,'简谱').props.onClick();assert.equal(walk(view()).filter(n=>n.type==='svg').length,6);
+  if(!note){by(view(),'阅读模式').props.onClick();assert.equal(walk(view()).filter(n=>n.type==='svg').length,12);by(view(),'关闭').props.onClick();}
+  by(view(),'纯歌词').props.onClick();assert.match(text(view()),/掌声退在遮阳帘外头/);assert.equal(song.body,afterShow);
+ }
+});
+test('前后置升降号、中文调名、全角谱号和时值仅在读谱时等价，保留旧 B 音和低八度逗号',()=>{
+ for(const [expected,names] of [['Eb',['bE','♭E','E♭','降E','Ｅｂ']],['F#',['#F','♯F','F♯','升F','＃Ｆ']],['Bb',['bB','♭B','降B']],['B',['b','B']]]){
+  for(const name of names)assert.deepEqual(scoreKey('１＝'+name+'３ · ４／４'),scoreKey('1='+expected+'3 4/4'),name);
+ }
+ for(const name of ['bE#','♭E♭','C##','H','bH','降降E','F#7','bEm'])assert.equal(scoreKey('1='+name+' 4/4'),null,name);
+ const k=scoreKey('1=bE 4⁄4');assert.ok(k);
+ const plain=scorePhrase('明日再见','3,:0.5 5,:0.5 6,:3 | 1:4',k);
+ assert.ok(plain);assert.deepEqual(scorePhrase('明日再见','３，：０．５ ５， ： ．５ ６，：３ │ １：４',k),plain);
+});
+test('逐句显示回退原因，原谱仍可读；恢复拍感后正常出谱，纯歌词和未谱稿不显示诊断',()=>{
+ const body='〔拍感〕散板\n月光\n〔乐谱〕1 2\n〔拍感〕1=♭E 4/4\n灯火\n〔乐谱〕1 2\n岸边\n〔乐谱〕1:4\n回声\n〔乐谱〕x 2\n风起\n〔乐谱〕1:2 2:2';
+ const view=mount('Card',{song:{body}}),tree=view();assert.equal(walk(tree).filter(n=>n.type==='svg').length,1);
+ for(const term of ['未识别调号或拍号','第1小节拍数','歌词音节','音符或时值','〔乐谱〕x 2'])assert.ok(text(tree).includes(term),term);
+ by(tree,'纯歌词').props.onClick();assert.doesNotMatch(text(view()),/已保留原谱|〔乐谱〕/);
+ const unsung=mount('Card',{song:{body:'〔拍感〕散板\n还没谱曲'}})();assert.doesNotMatch(text(unsung),/已保留原谱/);
+});

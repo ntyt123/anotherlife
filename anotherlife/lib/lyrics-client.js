@@ -75,7 +75,7 @@ export function createLyricViews(React){
   const content=!formatted||plain?(plain?lyricPlain(song.body).split('\n'):lines).map((line,i,all)=>{
    const heading=lyricSection(line.trim());if(heading)chorus=/副歌|chorus/i.test(line);
    return h('span',{key:i},h('span',{className:heading?'sim-song-section':chorus?'sim-song-chorus':''},line),i<all.length-1?'\n':'');
-  }):rows.map(({line,bars,key,kind,heading,arr},i)=>{
+  }):rows.map(({line,bars,key,kind,heading,arr,reason},i)=>{
    if(arr)return h('div',{key:i,className:'sim-score-arr'},arr.map((fields,j)=>{
     const [range,instrument,...detail]=fields;
     return h('div',{key:j},fields.length>=3?h('span',null,h('small',null,range),h('b',null,instrument)):null,fields.length>=3?detail.join(' · '):fields.join(' · '));
@@ -83,7 +83,7 @@ export function createLyricViews(React){
    if(bars)return h('div',{key:i,className:'sim-score-phrase','aria-label':line},bars.map((bar,j)=>scoreBar(h,bar,key,j,mode==='简谱',width)));
    if(heading)chorus=/副歌|chorus/i.test(line);
    if(kind==='拍感')return h('div',{key:i,className:'sim-score-caption'},line.trim().slice(4).trim());
-   if(kind)return h('div',{key:i,className:'sim-score-raw'},line);
+   if(kind)return h('div',{key:i,className:'sim-score-raw'},line,reason?h('small',{className:'sim-score-reason'},reason+'，已保留原谱。'):null);
    return h('div',{key:i,className:heading?'sim-song-section':chorus?'sim-score-text sim-song-chorus':'sim-score-text'},line);
   });
   return h('div',{ref,className:'sim-song-lines'+(formatted?' sim-score':'')},tabs,content);
