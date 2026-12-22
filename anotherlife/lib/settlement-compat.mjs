@@ -5,7 +5,7 @@ const own=(o,k)=>!!o&&Object.prototype.hasOwnProperty.call(o,k),obj=v=>!!v&&type
 export const COMPAT_DAILY_FIELDS=['疾病与伤病','婚姻状况','配偶','子女','私人关系','隐患','收支','债务','凭证','事业','住所','交通'];
 const currentLocationAliases={current_location:'当前地点',currentLocation:'当前地点',当前位置:'当前地点'};
 const worldLocationField=key=>own(currentLocationAliases,key)?currentLocationAliases[key]:key;
-const daily=new Set([...COMPAT_DAILY_FIELDS,'物品']);
+const daily=new Set([...COMPAT_DAILY_FIELDS,'物品','健康状态','健康与伤病']);
 const pathRoots={主角:'protagonist',玩家:'protagonist',世界:'world',世界状态:'world',角色:'npcs',人物:'npcs',chars:'npcs',NPC:'npcs',人物关系:'relationships',关系:'relationships',rels:'relationships'};
 const boxes={主角:'protagonist',玩家:'protagonist',世界:'world',世界状态:'world'};
 const lists={角色:'chars',人物:'chars',npcs:'chars',NPC:'chars',人物关系:'relationships',关系:'relationships',rels:'relationships'};

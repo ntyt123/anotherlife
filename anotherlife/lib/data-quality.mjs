@@ -28,8 +28,15 @@ export function buildDataQualityReport(state, { missingAvatars = [] } = {}) {
       if (diff?._had === true && diff._prev === undefined && diff.from === undefined) add('error', '存档与历史', '差分缺回退依据', '第 ' + turn.seq + ' 轮的 ' + JSON.stringify(diff.path || []) + ' 标记为已有值，但没有旧值。', { path: diff.path || [], seq: turn.seq, action: { tab: 'play' } });
     }
   }
-  const summaries = (Array.isArray(state?.summaries) ? state.summaries : []).filter(item => qNumber(item?.start) != null && qNumber(item?.end) != null).slice().sort((a, b) => a.start - b.start);
-  for (let i = 1; i < summaries.length; i++) if (summaries[i].start > summaries[i - 1].end + 1) add('review', '存档与历史', '摘要覆盖存在间隔', '第 ' + (summaries[i - 1].end + 1) + ' 至 ' + (summaries[i].start - 1) + ' 轮没有摘要覆盖；需结合正文确认是否有意跳过。', { seq: summaries[i].start, action: { tab: 'play' } });
+  const summaries = (Array.isArray(state?.summaries) ? state.summaries : []).filter(item => item && !item.stale).map(item=>({start:qNumber(item.start ?? item.from),end:qNumber(item.end ?? item.to)})).filter(item=>item.start!=null && item.end!=null).sort((a, b) => a.start - b.start || b.end - a.end);
+  let through = null;
+  for (const item of summaries) {
+    const first = Number(item.start), last = Number(item.end);
+    if (last < first) continue;
+    if (through != null && first > through+1) add('review','存档与历史','摘要覆盖存在间隔','第 '+(through+1)+' 至 '+(first-1)+' 轮没有摘要覆盖；需结合正文确认是否有意跳过。',{seq:first,action:{tab:'play'}});
+    if (through != null && first <= through) add('info','存档与历史','摘要范围重叠','第 '+first+' 至 '+last+' 轮与早前摘要重叠。前文只跳过被完整覆盖的可用段，历史原件保留。',{seq:first,action:{tab:'play'}});
+    through = Math.max(through ?? last,last);
+  }
 
   const world = state?.world || {};
   if (!qText(world.当前日期时间)) add('info', '世界与时间', '当前日期时间缺失', '世界资料没有当前日期时间。', { path: ['world', '当前日期时间'], action: { tab: 'world' } });
@@ -123,7 +130,7 @@ export function buildDataQualityReport(state, { missingAvatars = [] } = {}) {
   for (const missing of missingAvatars) add('error', '资源与附件', '头像文件缺失', '「' + missing.key + '」引用的文件不存在：' + missing.file, { path: ['avatars', missing.key] });
   for (const turn of assistants.slice(-20)) for (const issue of Array.isArray(turn.issues) ? turn.issues : []) {
     const step = qText(issue.step || issue.kind || '变量更新'), why = qText(issue.why || issue.message || issue.error);
-    if (!why) continue;
+    if (!why || (step==='星途' && why.includes('到「星途模拟」页打开开关'))) continue;
     add(step === 'settle' ? 'error' : 'info', '最近结算', '第 ' + turn.seq + ' 轮 · ' + step, why, { path: ['transcript', turn.seq, 'issues'], seq: turn.seq, action: { tab: 'play' } }, 40);
   }
 

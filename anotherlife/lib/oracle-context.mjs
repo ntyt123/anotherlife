@@ -1,4 +1,4 @@
-import { contextTranscript, usableSummaries } from './context-exclusion.mjs';
+import { contextTranscript, memoryBlocks } from './context-exclusion.mjs';
 
 export const plainOracleSystem = [
   '你是「故事神谕」，在戏外分析玩家的故事。简明回答，不扮演角色、不续写剧情、不修改游戏数据。',
@@ -40,7 +40,7 @@ function boundedTail(items, budget, render) {
 
 function summaries(s) {
   if (!Array.isArray(s.summaries) || !s.summaries.length) return '';
-  return boundedTail(usableSummaries(s), 8000, item => {
+  return boundedTail(memoryBlocks(s), 8000, item => {
     return ['◆ ' + String(item.name || '').slice(0, 80) + '\n', String(item.content || '').trim()];
   });
 }

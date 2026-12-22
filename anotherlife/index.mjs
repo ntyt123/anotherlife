@@ -46,6 +46,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { createSerialQueue, createReplyStore, readJsonFile, assertSafePath, isSafePath, assertSafeValue, waitForStreamStep, closeStreamIterator } from './lib/runtime-core.mjs';
 import {plainStoryFallback} from './lib/story-fallback.mjs';
 import {mergeActorGroup,isProtagonistEntry} from './lib/roster-tools.mjs';
+import {promptState,settlementRoster,routeFields,carePlan} from './lib/save-care.mjs';
 import {buildDataQualityReport} from './lib/data-quality.mjs';
 import { ROUTE_NAMES, stripNoteTags, optionLineText, isOptionLine, collectOptionLines, splitTrailingOptions, splitStory, stripStoryPlaceholder } from './lib/story-parser.mjs';
 import { registerPlanning } from './lib/planning.mjs';
@@ -81,7 +82,7 @@ const REV = (() => {
   try {
     const version = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version;
     const hash = createHash('sha256');
-    for (const name of ['index.mjs', 'lib/planning.mjs', 'lib/runtime-core.mjs', 'lib/story-parser.mjs', 'lib/weibo-core.mjs', 'lib/state-transactions.mjs', 'lib/data-integrity.mjs', 'lib/phone-core.mjs', 'lib/initial-data.mjs', 'lib/feed-core.mjs', 'lib/wardrobe-repair.mjs', 'lib/writing-style-core.mjs', 'lib/writing-style-host.mjs', 'lib/scent-text-sync.mjs']) hash.update(readFileSync(new URL('./' + name, import.meta.url), 'utf8').replace(/\r\n/g, '\n'));
+    for (const name of ['index.mjs', 'lib/planning.mjs', 'lib/save-care.mjs', 'lib/runtime-core.mjs', 'lib/story-parser.mjs', 'lib/weibo-core.mjs', 'lib/state-transactions.mjs', 'lib/data-integrity.mjs', 'lib/phone-core.mjs', 'lib/initial-data.mjs', 'lib/feed-core.mjs', 'lib/wardrobe-repair.mjs', 'lib/writing-style-core.mjs', 'lib/writing-style-host.mjs', 'lib/scent-text-sync.mjs']) hash.update(readFileSync(new URL('./' + name, import.meta.url), 'utf8').replace(/\r\n/g, '\n'));
     return 'host-v71-' + version + '-' + hash.digest('hex').slice(0, 12);
   } catch { return 'host-v71-source-unavailable'; }
 })();
@@ -1222,16 +1223,17 @@ async function activeWritingSkill() {
         }
       }
     }
-    const extras = stagedExtras.get(s);
-    try {
-      const stored = await historyStorage.prepare(out, s.gameId);
-      await transactions.commit(s.gameId, out, extras, () => writeJson(target, stored));
-      revisions.set(String(s.gameId), s._revision);
-    } finally { stagedExtras.delete(s); }
+    try { await publishState(s.gameId,out,stagedExtras.get(s)); }
+    finally { stagedExtras.delete(s); }
     delete s.recoveryInfo;
     return s;
   }
 
+  async function publishState(gameId,out,extras) {
+    const stored = await historyStorage.prepare(out, gameId);
+    await transactions.commit(gameId, out, extras, () => writeJson(statePath(gameId), stored));
+    revisions.set(String(gameId), out._revision);
+  }
   async function saveState(s) {
     const started = Date.now();
     try { return await saveStateRecord(s); }
@@ -5938,6 +5940,7 @@ function slimNpcForPrompt(n) {
 }
 
   function buildEntryCatalog(s) {
+    s = promptState(s);
     const E = [];
     const world = s.world || {};
     Object.keys(world).forEach((k) => {
@@ -6282,7 +6285,9 @@ let aiPickFail = '';
     return { ...cpWeiboFacts(s, { cache, pending, body, seq, includeReplyCards }), enabled: true, epoch: s.protagonist.cpEpoch || 0 };
   }
 
-  function settleSnapshot(s) {
+  function settleSnapshot(s, body = '') {
+    s = promptState(s);
+    const roster = settlementRoster(s,body);
     const p = Object.assign({}, s.protagonist || {});
     PANEL_ONLY.forEach((k) => {
       delete p[k];
@@ -6293,12 +6298,12 @@ let aiPickFail = '';
     const cur = Number((s.story || {}).current_message_index) || 0;
     const slimNpc = (Array.isArray(s.npcs) ? s.npcs : []).map((n) => {
       if (!n || typeof n !== 'object') return n;
-      if (n.重要 === true) return n;
+      if (n.重要 === true || roster.full.has(n.姓名)) return n;
       const last = Number(n.最近出场);
       // 老数据没有这个字段：当作刚出场，绝不瘦身
       if (!Number.isFinite(last)) return n;
       if (cur - last <= archiveAfter) return n;
-      return { 姓名: n.姓名, 当前状态: n.当前状态 || '' };
+      return { 姓名:n.姓名, 当前状态:n.当前状态 || '', 好感度:n.好感度, 信任度:n.信任度, 欲望:n.欲望 };
     });
 
     // 男性不该有内衣内裤。数据里可能出现空壳（性别后来改过、或者早期补的），
@@ -6317,7 +6322,7 @@ let aiPickFail = '';
     };
 
     // ② 长清单截断（只在快照里截，存档不动）
-    const CAP = { 物品: 40, 实体资产: 20, 虚拟资产: 20, 私人关系: 40 };
+    const CAP = { 物品: 40, 实体资产: 20, 虚拟资产: 20 };
     const notes = [];
     const capList = (arr, name) => {
       if (!Array.isArray(arr)) return arr;
@@ -6328,7 +6333,7 @@ let aiPickFail = '';
     };
     const bag = capList(p.物品, '物品');
     if (bag !== p.物品) p.物品 = bag;
-    const rels = capList(s.relationships, '私人关系');
+    const rels = roster.relationships;
     const assets = capList(s.实体资产, '实体资产');
     const vassets = capList(s.虚拟资产, '虚拟资产');
 
@@ -6337,6 +6342,7 @@ let aiPickFail = '';
       protagonist: p,
       relationships: rels,
       npcs: slimNpc.map(stripMaleUnder),
+      重点人物资料待核实: roster.tasks,
       skills_items: s.skills_items,
       实体资产: assets,
       虚拟资产: vassets,
@@ -6834,7 +6840,9 @@ async function settleSystemPrompt(s, gameId, body, phoneBridge) {
 '  · **回忆、闪回、倒叙不推进主线时间**：正文若在回想过去（「那年」「2004年」「十三岁那年」「多年前」），`当前日期时间` 保持上一轮的值不动，把回忆所处的时间写进 `world.叙事时间`（格式同上一行）；这一轮的角色年龄、季节、衣着、当年的作品都以叙事时间为准。回到当下时把 `叙事时间` 写回空字符串。',
       '',
       '【当前状态变量】',
-      settleSnapshot(s),
+      '【资料归属】重点人物资料待核实仅在本轮正文或既有资料有明确依据时用 chars 补空缺的身份、与主角关系；不从姓名猜测，不给路人编关系，不覆盖已有事实。关系数值以人物档案为准，relationships 记关系描述。健康状况写文字，疾病与伤病写数组。',
+      '镜头地点与主角所在地可不同。主角位置记录待核实仅为旧线索；主角随镜头移动时清空 protagonist.当前地点，明确分镜时才另记主角实际位置。不把待核实字段写回。',
+      settleSnapshot(s, body),
       phoneBridge.context,
       '',
       '【第一步：写检查清单】先在一个 <think> 块里逐项过一遍（总共不超过 300 字，四节）：',
@@ -6902,7 +6910,7 @@ async function settleSystemPrompt(s, gameId, body, phoneBridge) {
       '    ② 如果袜子到了主角手上，在 protagonist.物品 里加一条：{"名称":"<袜子名>（左/右/一双）","品质":"<原稀有度>","来源":"<原角色名>","状态":"<当下的物理状态，如 还带着体温、揉成一团>","气味强度":<原数值，没有就写 40>,"材质":"<原材质>"}。',
       '    只记事实，不要替玩家决定收藏还是归还。没写到脱下就不要清空。',
       '- 角色一出现就必须有「穿着」——人不会不穿衣服：按身份／场景／季节／天气给一套合理常规衣着，**8 个部位都要过一遍**（头部／上衣／内衣／内裤／下衣／袜子／鞋子／饰品），**只有「这个人身上根本不会有这个部位」才留空**（男性没有内衣内裤），别的部位一律给——「正文没写到」不是留空的理由，按身份／年龄／场合给一个平常款就行，人不会不穿衣服。**「内衣」「内裤」是贴身那一层（胸罩／内裤），不是衬衫、不是打底衣、不是外穿衣**：女性角色必须给（**「内衣.物品」是空字符串、或那个部位是空对象 `{}`，都算还没填 —— 女性角色一律补上，不许照抄上一轮的空值**），写「白色棉质背心式文胸」「纯棉三角内裤」这种平常款就行；男性角色这两处留空。衣着风格照下面注入的衣柜参考来（现代题材用「衣柜·现代」，古代/仙侠题材用「衣柜·古风」）。',
-      '- 角色也可以有「物品」（名字/品质/获取时间/简介/来历/属性提升），与剧情相关时才记。好感度／信任度／欲望／依据／关系写在角色条目里或 relationships 里都认。',
+      '- 角色也可以有「物品」（名字/品质/获取时间/简介/来历/属性提升），与剧情相关时才记。好感度／信任度／欲望数值统一写在 chars，relationships 只写关系、依据、当前状况和备注，不重复提交数值。',
       '  · **「来历」和「简介」分工**：简介写「它是干什么用的、现在什么样」（10~25 字）；来历写「它和谁有关」——谁给的、什么时候、什么场合、为的什么（一句话，20 字以内）。',
       '  · 来历只在**这件东西跟某个人或者某件事有关**时才写；路边买的一把伞没什么来历就留空，不要硬凑。',
       ...promptBlock('secrets', SECRETS_RULES.split('\n')),
@@ -7207,13 +7215,14 @@ async function settleSystemPrompt(s, gameId, body, phoneBridge) {
       Object.keys(item).forEach((k) => {
         if (k === '对象') return;
         const v = k === '当前状况' ? trimRelLine(item[k]) : item[k];
-        if (same(rels[at][k], v)) return;
+        if (same(rels[at][k], v) && !['好感度','信任度','欲望'].includes(k)) return;
         diffs.push({ path: ['relationships', at, k], to: v });
       });
     });
     relAppend.forEach(function (x, k) {
       diffs.push({ path: ['relationships', rels.length + k], to: x });
     });
+    diffs = routeFields(s, dedupeModelDiffs(diffs,diagnostics), sj);
     const reviewed = wardrobeReviewDiff(s, sj);
     if (reviewed) diffs.push(reviewed);
     if (s.simulation?.enabled) {
@@ -8251,13 +8260,6 @@ if (微博新条.length) {
         if (placeholderClean.removed) {
           out.push({ step: '正文', why: '这一轮模型写了「后续将…」这类占位说明，已从正文移除；建议重新生成这一轮。' });
         }
-               // 出道检测：主角还不是艺人，但剧情里刚出道了 —— 提示一下，别自动改开关
-        if (s.protagonist && s.protagonist.是否艺人 !== true) {
-          const 词 = 疑似出道(sp.body);
-          if (词) {
-            out.push({ step: '星途', why: '这一轮主角「' + 词 + '」了。到「星途模拟」页打开开关，演艺资料才会开始生成。' });
-          }
-        }
         return out;
       })(),
       ts: Date.now(),
@@ -8709,30 +8711,6 @@ if (微博新条.length) {
    * （比如检索模型没成功、只能关键词兜底；结算失败、这一轮变量没更新）。
    * 只标在阶段条上，不打断流程。
    */
-  /**
-  * 这一轮的正文里，主角是不是刚出道了。
-  *
-  * 只用来提示，不自动开开关 —— 开关是界面的东西，自动改会误判
-  * （比如描述里一句「他是顶流」就能把开关点开）。
-  */
-  function 疑似出道(body) {
-  const t = String(body || '');
-  if (!t) return '';
-  const 词表 = [
-  ['出道', '刚出道'],
-  ['签约唱片', '签约唱片公司'],
-  ['首张专辑', '发行首张专辑'],
-  ['首支单曲', '发行首支单曲'],
-  ['正式签约经纪', '签约经纪公司'],
-  ['签了经纪公司', '签了经纪公司'],
-  ['发片', '发片'],
-  ];
-  for (let i2 = 0; i2 < 词表.length; i2++) {
-  if (t.indexOf(词表[i2][0]) >= 0) return 词表[i2][1];
-  }
-  return '';
-  }
-
   function markWarn(gameId, step, why) {
 
 
@@ -9012,7 +8990,37 @@ if (微博新条.length) {
         if (!content) missingAvatars.push({ key, file });
       } catch { missingAvatars.push({ key, file }); }
     }
-    return buildDataQualityReport(s, { missingAvatars });
+    const report = buildDataQualityReport(s, { missingAvatars });
+    if (s.phase === 'play' && !s.recoveryInfo && raw) {
+      const plan = carePlan(raw);
+      report.repair = { token:careToken(gameId,raw,plan), tasks:plan.tasks, rows:plan.rows.map(({label,detail,manual})=>({label,detail,manual})) };
+    }
+    return report;
+  });
+
+  function careToken(gameId,raw,plan) {
+    return createHash('sha256').update(JSON.stringify([gameId,raw._revision,raw.story?.current_message_index,plan])).digest('hex');
+  }
+  reg('repairSave', async ({gameId,token,selected,confirm}) => {
+    if (confirm !== true || !gameId || RUNNING.has(String(gameId))) throw Error('请等待生成结束并确认修复');
+    const s = await loadState(gameId);
+    // 不把 loadState 补的默认配置和兼容字段一并落盘；以重新读取的主档生成白名单。
+    const raw = await readJson(statePath(gameId));
+    validateImportState(raw);
+    const plan = carePlan(raw);
+    if (s.phase !== 'play' || s.recoveryInfo || token !== careToken(gameId,raw,plan)) throw Error('存档或方案已变化，请重新检查');
+    if (!Array.isArray(selected) || !selected.length || new Set(selected).size!==selected.length || selected.some(i=>!Number.isInteger(i)||!plan.rows[i])) throw Error('请选择有效的修复项');
+    const last = raw.transcript.findLast(t=>t.role==='assistant');
+    if (!last || !Array.isArray(last.diffs)) throw Error('缺少历史差分，未修复');
+    const id = await saveSnapshot(gameId,raw,'修复前 · 第'+last.seq+'轮');
+    const backup = await readJson(snapFile(gameId,id));
+    if (backup?.id!==id || JSON.stringify(backup.state)!==JSON.stringify(persistentStateOf(raw))) throw Error('修复前快照校验失败，未改存档');
+    const diffs = selected.flatMap(i=>plan.rows[i].changes);
+    applyDiffs(raw,diffs);
+    last.diffs.push(...diffs);
+    raw._revision = Math.max(Date.now(), (revisions.get(String(gameId)) || 0) + 1, (Number(raw._revision)||0)+1);
+    await publishState(gameId,raw);
+    return withKeyStatus(await loadState(gameId));
   });
 
   reg('removeProtagonistCopies', async ({ gameId }) => {
@@ -13556,7 +13564,9 @@ reg('snapList', async ({ gameId }) => {
 
 /** 存一份快照：当前 state 的完整副本 */
 reg('snapSave', async ({ gameId, name }) => {
-  const s = await loadState(gameId);
+  return {ok:true,id:await saveSnapshot(gameId,await loadState(gameId),name)};
+});
+async function saveSnapshot(gameId,s,name) {
   const list = await listSnaps(gameId);
   if (list.length >= SNAP_MAX) {
     throw new Error('快照最多 ' + SNAP_MAX + ' 份，先删掉一些');
@@ -13577,8 +13587,8 @@ reg('snapSave', async ({ gameId, name }) => {
     _v: 2,
     extras: await readBundleExtras(gameId),
   });
-  return { ok: true, id: id };
-});
+  return id;
+}
 
 /** 恢复：先把当前存档另存一份，再整份覆盖 */
 reg('snapRestore', async ({ gameId, id }) => {

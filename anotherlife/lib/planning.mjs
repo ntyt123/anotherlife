@@ -1,4 +1,5 @@
 ﻿import { createHash } from 'node:crypto';
+import {promptState} from './save-care.mjs';
 import { storyHistory, isExcludedFromContext } from './context-exclusion.mjs';
 import { readJsonFile } from './runtime-core.mjs';
 
@@ -32,6 +33,7 @@ function assessment(data, size) {
 
 // 按字段分配上下文，避免前几个大档案挤掉关系、资产和最近正文。只投影业务数据。
 function variables(s, focus) {
+  s = promptState(s);
   const npcs = (s.npcs || []).filter(Boolean).map(n => ({ 姓名:n.姓名, 年龄:n.年龄, 身份:n.身份, 关系:n.关系, 好感度:n.好感度, 近况:n.近况, 性格:n.性格 }));
   const hit = n => Number(!!n.姓名 && focus.includes(n.姓名));
   npcs.sort((a,b) => hit(b) - hit(a));

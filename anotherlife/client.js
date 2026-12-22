@@ -6143,6 +6143,9 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
           const npcCardCacheRef = React.useRef(new WeakMap());
           const [perfRows, setPerfRows] = React.useState([]);
           const [perfBusy, setPerfBusy] = React.useState(false);
+          const [repairPicks, setRepairPicks] = React.useState([]);
+          const careGame = React.useRef(gameId); careGame.current = gameId;
+          const oldDebutNotice = x => x?.step==='星途' && String(x.why).includes('到「星途模拟」页打开开关');
           const [qualityReport, setQualityReport] = React.useState(null);
           const [qualityBusy, setQualityBusy] = React.useState(false);
           const [qualitySeverity, setQualitySeverity] = React.useState('all');
@@ -11207,11 +11210,11 @@ const applyBirth = (text) => setProtagMany({ 生日: text });
                 h('div', { className: 'sim-body-text' }, editing ? null : renderBody(t.role === 'assistant' ? stripStorySources(t.body) : t.body, av, bodyNames, openByName, {events:t.phoneEvents || [],protagonist:state.protagonist?.姓名})),
                 // 这一轮出过的问题：不折叠、直接列在正文下面。
                 // 进度条上的黄灯一刷新就没了，玩家事后回来看不出哪轮出过事。
-                t.issues && t.issues.length
+                Array.isArray(t.issues) && t.issues.some(x => x && !oldDebutNotice(x))
                   ? h(
                       'div',
                       { className: 'sim-issues' },
-                      t.issues.map((x, i) =>
+                      t.issues.map((x, i) => !x || oldDebutNotice(x) ? null :
                         h(
                           'div',
                           { className: 'sim-issue', key: i },
@@ -14004,7 +14007,7 @@ function toggleFans(npc) {
           const loadQuality = async () => {
             if (qualityBusy) return;
             setQualityBusy(true); setErr('');
-            try { const report = await call('dataQualityReport', {}, gameId); setQualityReport(report); setQualityLimit(50); }
+            try { const report = await call('dataQualityReport', {}, gameId); if (careGame.current !== gameId) return; setQualityReport(report); setRepairPicks((report?.repair?.rows || []).flatMap((r,i)=>r.manual?[]:[i])); setQualityLimit(50); }
             catch (error) { setErr(String(error?.message || error)); }
             finally { setQualityBusy(false); }
           };
@@ -15341,14 +15344,38 @@ function thinkDrifted(t) {
             if (action.actorId) { setTab('npcs'); setNpcOpen({ kind: 'npc', actorId: action.actorId, i: 0, editing: false }); return; }
             if (action.tab) setTab(action.tab === 'assets' ? 'skills' : action.tab);
           };
+          const repair = qualityReport?.repair;
+          const applyRepair = async () => {
+            if (qualityBusy || busy || !repairPicks.length || !repair) return;
+            if (!await ask('先创建并校验「修复前」快照，再应用勾选的 '+repairPicks.length+' 项？仅修改当前资料并追加回退记录，不重写正文、时间或摘要。')) return;
+            if (careGame.current !== gameId) return;
+            setQualityBusy(true); setErr('');
+            try {
+              const result = await call('repairSave',{token:repair.token,selected:repairPicks,confirm:true},gameId);
+              if (careGame.current !== gameId) return;
+              adoptMergedState(result); setQualityReport(null); setRepairPicks([]);
+              await loadSnaps();
+              const report = await call('dataQualityReport',{},gameId);
+              if (careGame.current === gameId) setQualityReport(report);
+            } catch (error) { setErr(String(error?.message || error)); }
+            finally { setQualityBusy(false); }
+          };
           const qualityRows = (qualityReport?.issues || []).filter(issue => (qualitySeverity === 'all' || issue.severity === qualitySeverity) && (qualityCategory === 'all' || issue.category === qualityCategory));
           const qualityCategories = [...new Set((qualityReport?.issues || []).map(issue => issue.category))];
           const severityLabel = { error: '异常', review: '待核对', info: '提示' };
           const qualityView = h('details', { className: 'sim-group sim-quality', open: isOpen('quality'), onToggle: event => { setOpen('quality', event.currentTarget.open); if (event.currentTarget.open) loadQuality(); } },
-            h('summary', null, '资料检查', h('span', { className: 'sum' }, qualityReport ? '异常 ' + qualityReport.summary.error + ' · 待核对 ' + qualityReport.summary.review + ' · 提示 ' + qualityReport.summary.info : '全局存档')),
+            h('summary', null, '资料检查 · 存档体检与修复', h('span', { className: 'sum' }, qualityReport ? '异常 ' + qualityReport.summary.error + ' · 待核对 ' + qualityReport.summary.review + ' · 提示 ' + qualityReport.summary.info : '全局存档')),
             h('div', { className: 'sim-group-b' },
               h('style', null, '.sim-quality-summary{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;margin-bottom:9px}.sim-quality-count{padding:8px;border-radius:8px;text-align:center;border:1px solid var(--sim-bd);background:rgba(102,137,165,.05);cursor:pointer}.sim-quality-count strong{display:block;font-size:var(--sim-fs-5)}.sim-quality-filters{display:flex;gap:7px;flex-wrap:wrap;margin:8px 0}.sim-quality-filters select{padding:5px 8px}.sim-quality-list{display:flex;flex-direction:column;gap:6px}.sim-quality-row{padding:9px 10px;border:1px solid rgba(102,137,165,.14);border-radius:9px;background:rgba(102,137,165,.035)}.sim-quality-row-head{display:flex;align-items:center;gap:7px;flex-wrap:wrap}.sim-quality-severity{padding:1px 6px;border-radius:99px;font-size:10px;font-weight:700}.sim-quality-error{color:#9a4b43;background:rgba(154,75,67,.09)}.sim-quality-review{color:#8a6b32;background:rgba(138,107,50,.1)}.sim-quality-info{color:#52768f;background:rgba(82,118,143,.1)}.sim-quality-detail{margin-top:5px;line-height:1.65;color:var(--sim-t2);overflow-wrap:anywhere}.sim-quality-path{margin-top:4px;font-size:11px;opacity:.6;overflow-wrap:anywhere}.sim-quality-actions{margin-top:6px;display:flex;gap:6px}@media(max-width:520px){.sim-quality-summary{grid-template-columns:1fr 1fr 1fr}.sim-quality-row{padding:8px}}'),
               h('div', { className: 'sim-acts', style: { marginBottom: 8 } }, h('button', { className: 'sim-ibtn', disabled: qualityBusy, onClick: loadQuality }, qualityBusy ? '检查中…' : qualityReport ? '重新检查' : '开始检查')),
+              repair ? h('div',{className:'sim-quality-row',style:{marginBottom:10,minWidth:0,overflowWrap:'anywhere'}},
+                h('strong',null,'修复预览 · '+repair.rows.length+' 项'),
+                h('div',{className:'sim-hint'},'检查不写档、不调用模型。请核对下列变化；有歧义的项目默认不选。修复前会占用一个快照位。'),
+                h('div',{style:{maxHeight:'42vh',overflowY:'auto'}}, repair.rows.map((row,i)=>h('label',{key:i,style:{display:'block',padding:'6px 0'}},
+                  h('input',{type:'checkbox',checked:repairPicks.includes(i),disabled:qualityBusy,onChange:e=>{const on=e.target.checked;setRepairPicks(prev=>on?[...prev,i]:prev.filter(x=>x!==i));}}),
+                  row.label,row.manual?' · 请核实':'',h('div',{className:'sim-quality-detail'},row.detail)))),
+                repair.rows.length ? h('button',{className:'sim-ibtn',disabled:busy||qualityBusy||!repairPicks.length,onClick:applyRepair},'备份并修复所选（'+repairPicks.length+'）') : null,
+                repair.tasks.length ? h('details',null,h('summary',null,'重点人物待补资料 · '+repair.tasks.length),h('div',{className:'sim-hint'},'随正常结算按正文依据补全，不编造、不在此处写入。'),repair.tasks.map((r,i)=>h('div',{key:i},r.姓名+'：'+r.缺项.join('、')))) : null) : null,
               qualityReport ? h('div', null,
                 h('div', { className: 'sim-quality-summary' }, ['error', 'review', 'info'].map(severity => h('button', { className: 'sim-quality-count sim-quality-' + severity, key: severity, onClick: () => setQualitySeverity(severity) }, h('strong', null, qualityReport.summary[severity]), severityLabel[severity]))),
                 h('div', { className: 'sim-quality-filters' },

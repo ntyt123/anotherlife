@@ -29,6 +29,15 @@ export function usableSummaries(s) {
     return previous.length === current.length && current.every((n, i) => previous[i] === n);
   });
 }
+// 去掉完全被其他可用段覆盖的摘要；同范围取新版。交叉但各含独有剧情的段不能直接丢弃。
+export function memoryBlocks(s) {
+  const list = usableSummaries(s);
+  const sorted = list.filter(valid).reverse().sort((a,b)=>startOf(a)-startOf(b) || endOf(b)-endOf(a) || (Number(b.ts)||0)-(Number(a.ts)||0));
+  let through = -1;
+  const keep = new Set();
+  for (const x of sorted) if (endOf(x)>through) { keep.add(x); through=endOf(x); }
+  return list.filter(x=>!valid(x)||keep.has(x));
+}
 export function coverage(s) {
   let through = -1, next = Infinity;
   for (const x of usableSummaries(s).filter(valid).sort((a,b) => startOf(a) - startOf(b))) {
@@ -58,7 +67,7 @@ export function storyHistory(s, rounds, pending) {
     } else if (t.role === 'assistant' && String(t.summary || '').trim()) earlier.push(t);
   }
   const keep = Math.max(1, Math.min(200, Math.floor(Number(s.config?.storyOpts?.保留段) || 20)));
-  const blocks = usableSummaries(s).filter(x => !valid(x) || !window.has(startOf(x))).slice(-keep);
+  const blocks = memoryBlocks(s).filter(x => !valid(x) || !window.has(startOf(x))).slice(-keep);
   const mini = [];
   let left = 8000;
   for (let i = earlier.length - 1; i >= 0 && mini.length < keep; i--) {
