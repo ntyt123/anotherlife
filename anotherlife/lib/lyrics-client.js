@@ -1,6 +1,6 @@
 import {lyricGuide,lyricPlain,lyricLineCount,lyricSection,lyricCredits,lyricMark,lyricTitle,lyricFields,lyricGroups,lyricSpans,lyricSource} from './lyrics.mjs';
 
-import {scoreRows,scoreBar,SCORE_CSS} from './lyrics-score.js';
+import {scoreRows,scoreSystems,SCORE_CSS} from './lyrics-score.js';
 export const LYRIC_CSS=SCORE_CSS+`
 .sim-acts-inline{max-width:100%;flex-wrap:wrap;justify-content:flex-end}.sim-role:has(.sim-song-extract){flex-wrap:wrap}
 .sim-song{position:relative;min-width:0;margin:1.2em 0;padding:1.25em 1.4em;border:1px solid var(--sim-bd);border-radius:16px;background:linear-gradient(140deg,#c1935517,transparent 55%,#859dd015),var(--sim-bg2);color:var(--sim-t);overflow-wrap:anywhere;white-space:normal;text-indent:0;line-height:1.9}
@@ -75,12 +75,12 @@ export function createLyricViews(React){
   const content=!formatted||plain?(plain?lyricPlain(song.body).split('\n'):lines).map((line,i,all)=>{
    const heading=lyricSection(line.trim());if(heading)chorus=/副歌|chorus/i.test(line);
    return h('span',{key:i},h('span',{className:heading?'sim-song-section':chorus?'sim-song-chorus':''},line),i<all.length-1?'\n':'');
-  }):rows.map(({line,bars,key,kind,heading,arr,reason},i)=>{
+  }):rows.map(({line,bars,key,kind,heading,arr,reason,showMeter},i)=>{
    if(arr)return h('div',{key:i,className:'sim-score-arr'},arr.map((fields,j)=>{
     const [range,instrument,...detail]=fields;
     return h('div',{key:j},fields.length>=3?h('span',null,h('small',null,range),h('b',null,instrument)):null,fields.length>=3?detail.join(' · '):fields.join(' · '));
    }));
-   if(bars)return h('div',{key:i,className:'sim-score-phrase','aria-label':line},bars.map((bar,j)=>scoreBar(h,bar,key,j,mode==='简谱',width)));
+   if(bars)return h('div',{key:i,className:'sim-score-phrase','aria-label':line},scoreSystems(h,bars,key,mode==='简谱',width,showMeter));
    if(heading)chorus=/副歌|chorus/i.test(line);
    if(kind==='拍感')return h('div',{key:i,className:'sim-score-caption'},line.trim().slice(4).trim());
    if(kind)return h('div',{key:i,className:'sim-score-raw'},line,reason?h('small',{className:'sim-score-reason'},reason+'，已保留原谱。'):null);

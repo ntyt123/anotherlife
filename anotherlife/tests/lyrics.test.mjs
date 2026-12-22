@@ -4,7 +4,7 @@ import {createHarness,clone} from './harness.mjs';
 import {loadClient} from './client-harness.mjs';
 import {lyricSpans,lyricGroups,lyricSource,lyricMark,lyricPlain,lyricTitle,lyricLineCount} from '../lib/lyrics.mjs';
 import {lyricRows,lyricMatches,createLyricViews,LYRIC_CSS} from '../lib/lyrics-client.js';
-import {scoreKey,scorePhrase,scoreRows,scoreWrap,scoreBar} from '../lib/lyrics-score.js';
+import {scoreKey,scorePhrase,scoreRows,scoreWrap,scoreSystems} from '../lib/lyrics-score.js';
 import {splitStory} from '../lib/story-parser.mjs';
 const stanza=n=>':::lyrics\n歌名：纸飞机\n作词：乔芒\n演唱：叶扬\n\n[主歌]\n'+Array.from({length:n},(_,i)=>'窗外的风把页码翻到第'+(i+1)+'行').join('\n')+'\n\n[副歌]\nCome home, my little kite\n渡过第七座桥\n:::';
 const turn=(seq=0,body=stanza(44))=>({role:'assistant',seq,textVersion:'v'+seq,body,options:[],issues:[],diffs:[{path:['world','当前日期时间'],to:'2027年2月3日'}]});
@@ -166,7 +166,7 @@ test('跟唱谱：分段听感与谱行默认展开，纯词去提示，原有�
   assert.equal(cls('sim-score-phrase').length,2);assert.equal(cls('sim-score-arr').length,2);
   assert.match(text(tree),/第一拍只有毡槌/);assert.match(text(tree),/跳到高音/);assert.doesNotMatch(text(tree),/do re mi/);
   assert.deepEqual(cls('sim-score-phrase').map(n=>n.props['aria-label']),['雨声／落进杯底','天亮／就要出发']);
-  if(!note){by(tree,'阅读模式').props.onClick();assert.equal(walk(walk(view()).find(n=>n.props.role==='dialog')).filter(n=>n.type==='svg').length,4);}
+  if(!note){by(tree,'阅读模式').props.onClick();assert.equal(walk(walk(view()).find(n=>n.props.role==='dialog')).filter(n=>n.type==='svg').length,2);}
  }
  assert.doesNotMatch(text(mount('Card',{song:draft()})()),/do re mi/);
 });
@@ -211,11 +211,11 @@ test('同份词谱用于正文、阅读模式、收藏，配器随段变化，�
   const view=mount('Card',{song:note?{...item.lyric,title:item.title,body:item.body}:song,note});
   const start=view();assert.equal(by(start,'五线谱').props['aria-pressed'],true);assert.match(text(start),/中提琴/);assert.match(text(start),/只留木吉他/);
   assert.doesNotMatch(text(start),/播放|试听|怎么唱|〔乐谱〕|〔配器〕/);
-  assert.equal(walk(start).filter(n=>n.type==='svg').length,3);assert.ok(walk(start).some(n=>n.type==='ellipse'));
+  assert.equal(walk(start).filter(n=>n.type==='svg').length,2);assert.ok(walk(start).some(n=>n.type==='ellipse'));
   assert.equal(walk(start).filter(n=>n.type==='audio'||n.props.dangerouslySetInnerHTML).length,0);
   by(start,'简谱').props.onClick();assert.ok(by(view(),'简谱').props['aria-pressed']);assert.ok(!walk(view()).some(n=>n.type==='ellipse'));
   by(view(),'纯歌词').props.onClick();assert.match(text(view()),/风吹过岸/);assert.doesNotMatch(text(view()),/木吉他|民谣|88 BPM/);assert.ok(!walk(view()).some(n=>n.type==='svg'));
-  by(view(),'五线谱').props.onClick();assert.equal(walk(view()).filter(n=>n.type==='svg').length,3);
+  by(view(),'五线谱').props.onClick();assert.equal(walk(view()).filter(n=>n.type==='svg').length,2);
   if(!note){by(view(),'收起').props.onClick();assert.equal(walk(view()).filter(n=>n.type==='svg').length,0);}
  }
  assert.equal(e.requests.length,0);assert.equal(e.getState('test').transcript[0].body,scoreSong);
@@ -248,7 +248,7 @@ test('手机密集小节按拍续行，不复制音符、不打断单音词，�
    const parts=scoreWrap(bar,key,numeric,width);assert.deepEqual(parts.flat(),snapshot);
    assert.equal(parts.flat().map(n=>n.word).join(''),words);
    assert.ok(parts.every(p=>p.length>0&&p.length%2===0));
-   const tree=scoreBar(h,bar,key,0,numeric,width),svg=walk(tree).filter(n=>n.type==='svg');
+   const tree=scoreSystems(h,[bar],key,numeric,width),svg=walk(tree).filter(n=>n.type==='svg');
    assert.equal(svg.length,parts.length);assert.ok(svg.every(x=>parseFloat(x.props.style.minWidth)<=width));
    assert.equal(walk(tree).filter(n=>n.props?.className==='sim-score-more').length,parts.length-1);
   }
@@ -298,10 +298,10 @@ test('降 E 旧稿可直接绘制三句六小节，词谱、配器与收藏正�
  assert.equal(rows[0].bars[0][4].sign,'♭');assert.equal(rows[0].bars[0][1].up,-1);
  for(const note of [false,true]){
   const song=Object.freeze({body:afterShow}),view=mount('Card',{song,note});const tree=view();
-  assert.ok(by(tree,'五线谱').props['aria-pressed']);assert.equal(walk(tree).filter(n=>n.type==='svg').length,6);
+  assert.ok(by(tree,'五线谱').props['aria-pressed']);assert.equal(walk(tree).filter(n=>n.type==='svg').length,3);
   assert.match(text(tree),/Fender Rhodes/);assert.doesNotMatch(text(tree),/〔乐谱〕|已保留原谱/);
-  by(tree,'简谱').props.onClick();assert.equal(walk(view()).filter(n=>n.type==='svg').length,6);
-  if(!note){by(view(),'阅读模式').props.onClick();assert.equal(walk(view()).filter(n=>n.type==='svg').length,12);by(view(),'关闭').props.onClick();}
+  by(tree,'简谱').props.onClick();assert.equal(walk(view()).filter(n=>n.type==='svg').length,3);
+  if(!note){by(view(),'阅读模式').props.onClick();assert.equal(walk(view()).filter(n=>n.type==='svg').length,6);by(view(),'关闭').props.onClick();}
   by(view(),'纯歌词').props.onClick();assert.match(text(view()),/掌声退在遮阳帘外头/);assert.equal(song.body,afterShow);
  }
 });
@@ -320,4 +320,42 @@ test('逐句显示回退原因，原谱仍可读；恢复拍感后正常出谱�
  for(const term of ['未识别调号或拍号','第1小节拍数','歌词音节','音符或时值','〔乐谱〕x 2'])assert.ok(text(tree).includes(term),term);
  by(tree,'纯歌词').props.onClick();assert.doesNotMatch(text(view()),/已保留原谱|〔乐谱〕/);
  const unsung=mount('Card',{song:{body:'〔拍感〕散板\n还没谱曲'}})();assert.doesNotMatch(text(unsung),/已保留原谱/);
+});
+
+const scoreNodes=(tree,type)=>walk(tree).filter(n=>n.type===type);
+const scoreText=(tree,size)=>scoreNodes(tree,'text').filter(n=>n.props.fontSize===size);
+const scoreLines=(tree,weight)=>scoreNodes(tree,'path').filter(n=>n.props.strokeWidth===weight);
+const scoreH=(type,props,...kids)=>({type,props,kids});
+test('超宽屏两个小节合绘，五线贯通，谱号唯一，歌词同高无斜线，原断句保留',()=>{
+ const rows=scoreRows(afterShow.split('\n')).filter(row=>row.bars);
+ for(const [i,row] of rows.entries()){
+  const {line,bars,key,showMeter}=row,copy=structuredClone(bars);
+  const tree=scoreSystems(scoreH,bars,key,false,2307,showMeter),svg=scoreNodes(tree,'svg');
+  assert.equal(svg.length,1);assert.equal(scoreNodes(tree,'ellipse').length,9);
+  assert.equal(scoreNodes(tree,'path').filter(n=>n.props.fillRule==='evenodd').length,1);
+  assert.deepEqual(scoreText(tree,23).map(text),i?[]:['4','4']);
+  const staff=scoreLines(tree,.85),width=Number(svg[0].props.viewBox.split(' ')[2]);assert.equal(staff.length,5);
+  for(const rule of staff)assert.ok(rule.props.d.startsWith('M4 ')&&rule.props.d.includes('L'+(width-5)+' '));
+  assert.equal(scoreLines(tree,1.3).length,3); // 首、两小节间、尾
+  const lyrics=scoreText(tree,18);assert.equal(new Set(lyrics.map(n=>n.props.y)).size,1);
+  assert.equal(text(lyrics),line.replaceAll('／',''));assert.deepEqual(bars,copy);
+  const numeric=scoreSystems(scoreH,bars,key,true,2307,showMeter);assert.equal(scoreNodes(numeric,'svg').length,1);
+  assert.equal(text(scoreText(numeric,18)),text(lyrics));assert.equal(scoreLines(numeric,1.3).length,3);
+ }
+});
+test('只在初始及转拍时标拍号；换调、重复拍感与未谱词行不重复或吞掉拍号',()=>{
+ const song={body:'〔拍感〕1=C 4/4\n山／河\n〔乐谱〕1:2 2:2\n〔拍感〕1=bE 4/4\n风/雨\n〔乐谱〕3:2 5:2\n〔拍感〕1=D 3/4\n没有谱的过门\n天晴\n〔乐谱〕3 2:2'};
+ const tree=mount('Card',{song})();assert.deepEqual(scoreText(tree,23).map(text),['4','4','3','4']);
+ assert.equal(text(scoreText(tree,18)),'山河风雨天晴');assert.match(song.body,/风\/雨/);
+});
+test('按整小节换行，过密时续上小节并利用剩余空间，不丢拍也不添小节线',()=>{
+ const {bars,key}=scoreRows(afterShow.split('\n')).find(row=>row.bars);
+ const narrow=scoreSystems(scoreH,bars,key,false,300),wide=scoreSystems(scoreH,bars,key,false,400);
+ for(const tree of [narrow,wide]){
+  assert.equal(tree.length,2);assert.equal(text(scoreText(tree,18)),'掌声退在遮阳帘外头');
+  assert.equal(scoreText(tree,23).length,2);assert.equal(scoreNodes(tree,'ellipse').length,9);
+  assert.equal(scoreLines(tree,.85).length,10);
+ }
+ assert.deepEqual(narrow.map(x=>scoreLines(x,1.3).length),[1,2]);assert.match(text(narrow[1]),/续上小节/);
+ assert.deepEqual(wide.map(x=>scoreLines(x,1.3).length),[2,2]);assert.doesNotMatch(text(wide),/续上小节/);
 });

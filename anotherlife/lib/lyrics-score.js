@@ -100,14 +100,17 @@ function readScorePhrase(line,raw,key,legacy){
  return used&&used===words.length?bars:'歌词音节与需配词的音符数量不符';
 }
 export function scoreRows(lines){
- const out=[];let key=null;
+ const out=[];let key=null,lastMeter=null;
  for(let i=0;i<lines.length;i++){
   const line=lines[i],s=line.trim(),kind=s.match(lyricGuide)?.[1],heading=lyricSection(s);
   if(kind==='拍感')key=scoreKey(s);
   const m=!kind&&!heading&&s&&lines[i+1]?.trim().match(/^〔(乐谱|哼唱)〕\s*(.*)$/);
   if(m){
    const result=readScorePhrase(line,m[2],key,m[1]==='哼唱');
-   if(Array.isArray(result))out.push({line,bars:result,key});
+   if(Array.isArray(result)){
+    const meter=key.top+'/'+key.bottom;
+    out.push({line,bars:result,key,showMeter:meter!==lastMeter});lastMeter=meter;
+   }
    else out.push({line,heading},{line:lines[i+1],kind:m[1],reason:result});
    i++;continue;
   }
@@ -125,23 +128,25 @@ export const SCORE_CSS=`
 .sim-score{min-width:0;white-space:normal;letter-spacing:normal;text-indent:0;overflow-wrap:anywhere}
 .sim-score-tabs{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 .75em}.sim-score-tabs button{background:transparent;color:inherit;border:1px solid var(--sim-bd);border-radius:9px;padding:5px 13px;font:inherit;font-size:.86em;cursor:pointer;min-height:36px}.sim-score-tabs button[aria-pressed=true]{background:var(--sim-bg2);color:var(--sim-ac);border-color:currentColor;font-weight:700}
 .sim-score-arr{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,13em),1fr));gap:6px;margin:.5em 0 1em;line-height:1.65;font-size:.88em}.sim-score-arr>div{padding:.6em .9em;background:color-mix(in srgb,var(--sim-ac) 8%,transparent);border-radius:9px;border-left:2px solid var(--sim-bd)}.sim-score-arr b{color:var(--sim-ac);margin-right:.7em}.sim-score-arr small{font-size:.95em;margin-right:.7em;font-variant-numeric:tabular-nums}
-.sim-score .sim-song-section{font-size:1.04em;display:block;padding:.6em 0 .2em}.sim-score-caption{font-size:.88em;opacity:.86}.sim-score-phrase{display:flex;flex-wrap:wrap;gap:0;margin:.4em 0 .8em;min-width:0;max-width:100%}.sim-score-bar{max-width:100%;min-width:0;overflow-x:auto;overflow-y:hidden}.sim-score-bar>svg{display:block;width:100%;max-width:none;color:inherit;letter-spacing:0;font-family:Georgia,'Microsoft YaHei',sans-serif;margin:auto}.sim-score-text{white-space:pre-wrap;min-height:1em}.sim-score-raw{font:inherit;font-size:.85em;opacity:.85;white-space:pre-wrap;overflow-wrap:anywhere}
+.sim-score .sim-song-section{font-size:1.04em;display:block;padding:.6em 0 .2em}.sim-score-caption{font-size:.88em;opacity:.86}.sim-score-phrase{display:flex;flex-direction:column;gap:6px;margin:.4em auto .8em;min-width:0;max-width:1024px}.sim-score-bar{width:100%;max-width:100%;min-width:0;overflow-x:auto;overflow-y:hidden}.sim-score-bar>svg{display:block;width:100%;max-width:none;color:inherit;letter-spacing:0;font-family:Georgia,'Microsoft YaHei',sans-serif;margin:auto}.sim-score-text{white-space:pre-wrap;min-height:1em}.sim-score-raw{font:inherit;font-size:.85em;opacity:.85;white-space:pre-wrap;overflow-wrap:anywhere}
 .sim-score-bar{overscroll-behavior-x:contain}.sim-score-bar>svg{height:auto;flex:none}.sim-score-more{display:block;font-size:13px;color:var(--sim-ac);line-height:1.6;text-align:center;letter-spacing:.1em}
 .sim-score-tabs button{min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere}
 @media(max-width:650px),(pointer:coarse){.sim-score-tabs button{flex:1;min-height:44px;padding:4px 5px;font-size:max(.87em,14px)}.sim-score-arr{grid-template-columns:minmax(0,1fr);font-size:max(.88em,14px)}.sim-score-arr>div{padding:.4em .65em}.sim-score-phrase{row-gap:4px}.sim-score-tabs{gap:6px}}
 `;
 // 排版不改谱。以容器内容宽度为准，不按设备名猜宽度；单个超长词仍可在局部滚动。
 const scoreScale=.86;
+const scoreWord=n=>n.word.replace(/[／/]/g,'');
+const scoreLeft=(numeric,meter)=>numeric?9:meter?76:48;
 function noteWidth(n){
- const text=Array.from(n.word).reduce((w,c)=>w+(/[\x00-\x7F]/.test(c)?11:19),0);
+ const text=Array.from(scoreWord(n)).reduce((w,c)=>w+(/[\x00-\x7F]/.test(c)?11:19),0);
  return Math.max(42,Math.min(n.d,4)*43,20+text);
 }
-export function scoreWrap(bar,key,numeric,available){
- const budget=Math.floor((available-1)/scoreScale)-(numeric?19:86);
+export function scoreWrap(bar,key,numeric,available,showMeter=true){
  if(!available||bar.length<2)return [bar];
  const groups=[];let start=0,at=0;
  const beat=key.bottom===8&&key.top>=6&&key.top%3===0?1.5:4/key.bottom;
  while(start<bar.length){
+  const budget=Math.floor((available-1)/scoreScale)-scoreLeft(numeric,showMeter&&start===0)-10;
   let end=start,used=0,lastBeat=start,total=at;
   while(end<bar.length){
    const w=noteWidth(bar[end]);
@@ -156,16 +161,39 @@ export function scoreWrap(bar,key,numeric,available){
  }
  return groups;
 }
-export function scoreBar(h,bar,key,index,numeric,available){
- const groups=scoreWrap(bar,key,numeric,available);
- return groups.map((part,i)=>scoreFragment(h,part,key,index+':'+i,numeric,i,groups.length));
+// 一句按完整小节装行。仅当一个小节单独成行仍放不下时，才按拍点续行。
+export function scoreSystems(h,bars,key,numeric,available,showMeter=true){
+ const room=Math.min(available||900,1024),limit=Math.floor((room-1)/scoreScale);
+ const systems=[];let line=[],used=0,part=0,count=1;
+ function flush(){
+  if(!line.length)return;
+  systems.push(drawSystem(h,line,key,numeric,room,showMeter,systems.length,part,count));
+  line=[];used=0;showMeter=false;part=0;count=1;
+ }
+ for(const bar of bars){
+  const width=bar.reduce((sum,n)=>sum+noteWidth(n),0);
+  if(line.length&&scoreLeft(numeric,showMeter)+used+width+10>limit)flush();
+  if(scoreLeft(numeric,showMeter)+width+10<=limit){line.push(bar);used+=width;continue;}
+  const groups=scoreWrap(bar,key,numeric,room,showMeter);
+  // 末段可与后续整小节同排，保留续行标记，小节线只画在真实分界。
+  groups.forEach((group,i)=>{
+   line=[group];used=group.reduce((sum,n)=>sum+noteWidth(n),0);part=i;count=groups.length;
+   if(i<count-1)flush();
+  });
+ }
+ flush();return systems;
 }
-function scoreFragment(h,bar,key,index,numeric,part,count){
- const left=numeric?9:76,top=numeric?0:Math.max(0,...bar.map(n=>n.degree?(n.step-14)*5:0));
+function drawSystem(h,bars,key,numeric,room,showMeter,index,part,count){
+ const bar=bars.flat(),left=scoreLeft(numeric,showMeter);
+ const top=numeric?0:Math.max(0,...bar.map(n=>n.degree?(n.step-14)*5:0));
  const bottom=numeric?0:Math.max(0,...bar.map(n=>n.degree?-n.step*5:0));
  const lyricY=numeric?78:112+top+bottom;
- const weights=bar.map(noteWidth);
- const width=left+10+weights.reduce((a,b)=>a+b,0);
+ const weights=bar.map(noteWidth),natural=weights.reduce((a,b)=>a+b,0);
+ // 多余空间分给音符，限制疏排幅度，不拉伸字形、谱号或线距。
+ const spread=Math.max(1,Math.min(1.48,(room/1.12-left-10)/natural));
+ const width=left+10+natural*spread;
+ const breaks=new Set();let boundary=0;
+ for(const measure of bars){boundary+=measure.length;breaks.add(boundary);}
  const shapes=[];
  function add(tag,props,child){shapes.push(h(tag,{key:shapes.length,...props},child));}
  function stroke(x,y,u,v,w=1){add('path',{d:`M${x} ${y}L${u} ${v}`,stroke:'currentColor',strokeWidth:w,fill:'none'});}
@@ -174,14 +202,15 @@ function scoreFragment(h,bar,key,index,numeric,part,count){
  if(!numeric){
   for(let j=0;j<5;j++)stroke(4,top+24+j*10,width-5,top+24+j*10,.85);
   add('path',{transform:`translate(10 ${top+1}) scale(.91)`,fillRule:'evenodd',d:'M17 1C6 13 14 29 18 43L23 76Q25 90 15 90Q8 90 8 83C8 76 17 76 17 82Q17 86 12 86Q23 91 21 76L16 44C11 23 5 9 17 1ZM17 1Q30 14 13 34Q-4 52 8 63Q19 73 27 60Q33 46 21 43Q10 41 11 53Q11 57 15 59Q4 55 9 44Q18 32 29 42Q40 56 24 66Q9 74 1 58Q-5 46 9 32Q26 14 15 9Z'});
-  label(56,top+43,key.top,23);label(56,top+63,key.bottom,23);
+  if(showMeter){label(56,top+43,key.top,23);label(56,top+63,key.bottom,23);}
  }
  // 续行两端不造小节线。
  if(!part)stroke(left,numeric?13:top+24,left,numeric?43:top+64,1.3);
  if(part===count-1)stroke(width-5,numeric?13:top+24,width-5,numeric?43:top+64,1.3);
  let offset=left;
  bar.forEach((n,j)=>{
-  const len=weights[j],x=offset+len/2;offset+=len;
+  if(breaks.has(j))stroke(offset,numeric?13:top+24,offset,numeric?43:top+64,1.3);
+  const len=weights[j]*spread,x=offset+len/2;offset+=len;
   const {base,dot:dotted,word,step,degree}=n;
   if(numeric){
    const count=base>=2?n.d:1,cx=x-(count-1)*15;
@@ -207,10 +236,10 @@ function scoreFragment(h,bar,key,index,numeric,part,count){
    if(dotted)dot(x+13,y-(step%2?0:5));
   }
   if(n.extend)stroke(x-12,lyricY+1,x+12,lyricY+1,1.3);
-  else if(word)label(x,lyricY,word,18);
+  else if(word)label(x,lyricY,scoreWord(n),18);
  });
- const desc=bar.map(n=>(n.word||(n.extend?'延唱':'休止'))+' '+(n.shift>0?'♯':n.shift<0?'♭':'')+n.degree+(n.up>0?'′':',').repeat(Math.abs(n.up))+':'+n.d).join(' ');
- return h('div',{key:index,className:'sim-score-bar',style:{flex:count>1?'1 0 100%':`${width} 1 ${width}px`}},
+ const desc=bar.map(n=>(scoreWord(n)||(n.extend?'延唱':'休止'))+' '+(n.shift>0?'♯':n.shift<0?'♭':'')+n.degree+(n.up>0?'′':',').repeat(Math.abs(n.up))+':'+n.d).join(' ');
+ return h('div',{key:index,className:'sim-score-bar'},
   part?h('span',{className:'sim-score-more'},'↳ 续上小节 · '+(part+1)+'/'+count):null,
   h('svg',{viewBox:`0 0 ${width} ${lyricY+9}`,role:'img','aria-label':desc,fill:'currentColor',style:{minWidth:width*scoreScale+'px',maxWidth:width*1.2+'px'}},...shapes));
 }
