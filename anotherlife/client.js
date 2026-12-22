@@ -4848,6 +4848,7 @@ const WARN_FALLBACK = {
          * 独立组件（自带 hooks），不受 App「没加载好就 return」影响。
          */
         function NotesView(props) {
+          const [items, setItems] = React.useState([]);
           const [songSearch,setSongSearch]=React.useState(''),[songHits,setSongHits]=React.useState(null);
           React.useEffect(()=>{
             if(!songSearch.trim()){setSongHits(null);return;}
@@ -4855,7 +4856,6 @@ const WARN_FALLBACK = {
             const timer=window.setTimeout(()=>props.search(songSearch).then(r=>{if(live)setSongHits(new Set(r.songs.map(x=>x.id)));}).catch(e=>{if(live)setErr(em(e));}),250);
             return ()=>{live=false;window.clearTimeout(timer);};
           },[songSearch,items]);
-          const [items, setItems] = React.useState([]);
           const [books, setBooks] = React.useState([{ id: 'default', name: '默认', count: 0 }]);
           const [activeBookId, setActiveBookId] = React.useState('default');
           const [bookEditor, setBookEditor] = React.useState(null);

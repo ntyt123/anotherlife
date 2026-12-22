@@ -2,6 +2,29 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {createHarness} from './harness.mjs';
+import {loadClient} from './client-harness.mjs';
+
+test('从侧栏点击笔记并首次渲染 NotesView，列表在歌词搜索依赖前初始化',async t=>{
+  const host=await createHarness();t.after(()=>host.cleanup());
+  const state=host.api.defaultState();state.gameId='test';state.phase='play';
+  const client=loadClient((name,args)=>host.handles.get(name)(args));
+  client.render().functions.initLoaded(state);
+  function find(node,predicate){
+    if(Array.isArray(node)){
+      for(const child of node){const hit=find(child,predicate);if(hit)return hit;}
+    }else if(node&&typeof node==='object')return predicate(node)?node:find(node.kids,predicate);
+  }
+  const button=find(client.render().tree,n=>n.props?.title==='笔记');
+  assert.ok(button);button.props.onClick();
+  const notes=find(client.render().tree,n=>n.type?.name==='NotesView');assert.ok(notes);
+  // 测试桩的 createElement 不会自动执行子组件，需真正求值首屏的依赖数组。
+  const page=notes.type(notes.props);
+  assert.equal(page.props.className,'sim-note-layout');
+  assert.ok(find(page,n=>n.props?.['aria-label']==='笔记本列表'));
+  assert.ok(find(page,n=>n.props?.['aria-label']==='按分类筛选笔记'));
+  assert.equal((await notes.props.list()).items.length,0);
+  assert.equal(host.requests.length,0);
+});
 
 test('笔记可以上移下移并持久保存顺序，越界移动不写入', async () => {
   const e = await createHarness();
