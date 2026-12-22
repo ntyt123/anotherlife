@@ -9,7 +9,7 @@ const DEFINITIONS=[
  {key:'wardrobe',label:'衣着规范',note:'游玩中的普通衣着维护'},
  {key:'creationWardrobe',label:'开局衣着规范',note:'开局补齐八槽普通衣物'},
  {key:'worldCreation',label:'世界解析规范',note:'世界观与玩法解析'},
- {key:'news',label:'世界动态规范',note:'传闻与大事各至少五条'},
+ {key:'news',label:'世界动态规范',note:'娱乐热榜15～20条、世界大事8～10条，支持往期追更'},
  {key:'simulation',label:'通用结算规范',note:'经营、系统、生涯与技能'},
  {key:'phone',label:'手机连续性规范',note:'对话与朋友圈带入剧情'},
  {key:'initialData',label:'开局资料规范',note:'主角字段与资产初值'},

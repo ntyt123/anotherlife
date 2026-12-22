@@ -38,7 +38,7 @@ function variables(s, focus) {
   const hit = n => Number(!!n.姓名 && focus.includes(n.姓名));
   npcs.sort((a,b) => hit(b) - hit(a));
   const parts = { world:s.world, protagonist:s.protagonist, npcs, relationships:s.relationships,
-    skills_items:s.skills_items, 实体资产:s.实体资产, 虚拟资产:s.虚拟资产, simulation:s.simulation };
+    skills_items:s.skills_items, 实体资产:s.实体资产, 虚拟资产:s.虚拟资产, simulation:s.simulation ? {...s.simulation,news:undefined} : undefined };
   const limits = { world:1400, protagonist:2600, npcs:3000, relationships:1500 };
   return Object.entries(parts).map(([key,value]) => {
     const text = JSON.stringify(value ?? '', (k,v) => typeof v === 'string' && v.length > 450 ? v.slice(0,450)+'…' : v);

@@ -110,7 +110,7 @@ export function createGenericHost(deps){
   sim=recordBackgroundAttempt(sim,tasks,count);commit(s,sim,0,[],diffs);
   let unfinishedUnits=tasks.units;
   try{
-   const tool=clone(SIMULATION_BACKGROUND_TOOL);if(!tasks.news)delete tool.parameters.properties.news;if(!tasks.units.length)delete tool.parameters.properties.units;
+   const tool=clone(SIMULATION_BACKGROUND_TOOL);if(!tasks.news){delete tool.parameters.properties.news;delete tool.parameters.properties.storyNews;}if(!tasks.units.length)delete tool.parameters.properties.units;
    tool.parameters.required=[...(tasks.news?['news']:[]),...(tasks.units.length?['units']:[])];
    if(tasks.units.length){const schema=tool.parameters.properties.units;schema.minItems=tasks.units.length;schema.maxItems=tasks.units.length;schema.items.properties.unitId.enum=tasks.units.map(x=>x.unitId);}
    const instructions=[tasks.news?newsGenerationRules(promptText('news',NEWS_RULES)):'',tasks.units.length?'经营建设方案只生成本次任务要求的内容，不改变账户、资产、职位或实际项目。每个任务单位的recommendations至少3条互不重复、有实质区别的方案。每项{name,description,kind:"buildFacility|upgradeFacility",facilityId,definition:{id,name,description,cashOnly:true,cost:全包货币预算,durationDays:工期,targetLevel,effects:{capacity,staffSlots,description}}}。费用包含采购、人工、设备与部署；只用货币，不生成materials、inputs或物资需求。预算是待选择的方案报价，不是已发生成本或账户余额；不可据此改账、保证收入或自动建成。至少3项不同用途或规模的真实可选方案，不改名复制凑数，不覆盖已经开工订单。':'',tasks.units.length?'严格按tasks.units逐个提交unitId及recommendations，不改单位编号，不遗漏任务单位；只提交本次请求的字段。':''].filter(Boolean).join('\n');

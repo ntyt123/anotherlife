@@ -5233,10 +5233,34 @@ function createGenericViews(React) {
 .sim-world-news-column time{display:block;margin-bottom:3px;font-size:var(--sim-fs-2,12px);opacity:.7}.sim-world-news-column p{margin:0;text-indent:0;font-size:var(--sim-fs-3,14px);white-space:pre-wrap}.sim-world-news-empty{opacity:.65}
 @media(max-width:650px){.sim-world-news-paper{padding:15px}.sim-world-news-columns{grid-template-columns:1fr;gap:20px}.sim-world-news-column+section{border-left:0;border-top:1px solid var(--sim-bd,#ded3c2);padding:16px 0 0}.sim-world-news-masthead h2{font-size:var(--sim-fs-6,24px)}}
 `;
-  function worldNewsItems(state) {
-    const sim=state?.simulation||{}, profile=sim.profile||{};
+  const HOT_CSS=`
+.sim-news-copy{min-width:0;overflow-wrap:anywhere}.sim-news-copy p{white-space:pre-wrap;text-indent:0;margin:0}.sim-news-labels{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;font-size:var(--sim-fs-2,12px);margin-bottom:4px}.sim-news-labels time{opacity:.7;margin:0}.sim-news-heat,.sim-news-fiction{padding:0 6px;border:1px solid currentColor;border-radius:5px;font-weight:700}.sim-news-heat{color:var(--sim-ac,#a24233)}.sim-news-fiction{font-weight:500;opacity:.85}.sim-news-copy .sim-news-headline{font-weight:700;line-height:1.45;margin:5px 0 8px;font-size:var(--sim-fs-4,16px)}.sim-news-copy.lead .sim-news-headline{font-size:var(--sim-fs-5,18px)}.sim-news-copy details{padding:6px 10px;margin-top:8px;border-left:2px solid var(--sim-bd,#c5b9af);font-size:var(--sim-fs-2,12px)}.sim-news-copy details>summary{cursor:pointer;display:list-item;white-space:normal;overflow-wrap:anywhere;padding:0}.sim-news-copy details p{margin-top:6px;font-size:inherit}.sim-news-archive{display:flex;gap:8px;align-items:center;flex-wrap:wrap;min-width:0}.sim-news-archive select{max-width:100%;width:auto;min-width:0;flex:1 1 170px}.sim-news-list{min-width:0;grid-template-columns:minmax(0,1fr)}.sim-news-shell{grid-template-columns:minmax(0,1fr)}.sim-news-list .sim-news-item:has(.lead){border-left:3px solid var(--sim-ac,#ac6042)}
+@media(max-width:650px){.sim-news-tabs .sim-news-tab{padding:8px 10px}.sim-news-copy .sim-news-headline{font-size:var(--sim-fs-3,15px)}.sim-news-copy.lead .sim-news-headline{font-size:var(--sim-fs-4,16px)}}
+`;
+  function newsReader(state){
+    const sim=state?.simulation||{},profile=sim.profile||{},news=sim.news||{};
     const key=JSON.stringify([state.world?.['世界观类型']||'',state.world?.['时代与年份']||'',profile.id||'',profile.description||'']);
-    return list(sim.news?.items).filter(item=>item&&(!item.worldKey||item.worldKey===key)&&(!item.sourceTextVersion||list(state.transcript).some(entry=>entry.role==='assistant'&&Number(entry.seq)===Number(item.sourceSeq)&&entry.textVersion===item.sourceTextVersion)));
+    const versions=new Map(list(state.transcript).filter(t=>t?.role==='assistant').map(t=>[Number(t.seq),t.textVersion]));
+    const valid=(seq,version)=>seq==null?!version:versions.has(Number(seq))&&(!version||versions.get(Number(seq))===version);
+    const filter=rows=>list(rows).filter(x=>x&&(!x.worldKey||x.worldKey===key)&&valid(x.sourceSeq,x.sourceTextVersion)&&valid(x.evidenceSeq,x.evidenceVersion));
+    const current=filter(news.items);
+    const past=Object.values(news.history||{}).filter(x=>x?.number<news.number).sort((a,b)=>b.number-a.number).slice(0,10)
+      .map(x=>({...x,items:filter(x.items)})).filter(x=>x.items.length);
+    const links=new Map(past.filter(x=>!x.legacy).flatMap(issue=>issue.items.map(x=>[x.id,x])));
+    return {current,past,links};
+  }
+  function newsCopy(x,i,links,paper=false){
+    const content=cleanNewsDisplayText(x.content);
+    if(!x.edition)return paper?[h('time',{key:'date'},text(x.time)),h('p',{key:'text'},content)]:h('p',null,h('strong',null,text(x.time)),'，'+content);
+    const lead=x.kind==='rumor'&&i<3&&x.origin!=='story';
+    const history=[];
+    for(let prev=links.get(x.previousId),from=x;prev&&prev.edition<from.edition&&prev.origin===x.origin&&prev.kind===x.kind;from=prev,prev=links.get(prev.previousId))history.push(prev);
+    return h('div',{className:'sim-news-copy'+(lead?' lead':'')},
+      h('div',{className:'sim-news-labels'},lead?h('b',null,'头条'):null,x.heat?h('span',{className:'sim-news-heat'},text(x.heat)):null,
+        x.origin==='fiction'?h('span',{className:'sim-news-fiction'},'虚构圈'):x.origin==='story'?h('span',null,'本局公开'):x.origin==='real'&&x.kind==='rumor'?h('span',null,'现实线 · 传闻'):null,
+        x.topic?h('span',null,text(x.topic)):null,h('time',null,text(x.time))),
+      x.title?h('div',{className:'sim-news-headline'},text(x.title)):null,h('p',null,content),
+      history.length?h('details',{key:x.id},h('summary',null,(x.kind==='rumor'?'追这个瓜':'相关报道')+' · 往期 '+history.length+' 条'),history.map(y=>h('p',{key:y.id},h('strong',null,'第'+y.edition+'期 · '+text(y.time)+' '+text(y.title)),h('br'),cleanNewsDisplayText(y.content)))):null);
   }
   const cleanNewsDisplayText=value=>String(value||'').split(/(?<=[。！？；\n])/u).map(part=>part.split(/(?<=[，,])/u).filter(c=>!/此(?:消息|说法|传闻)不构成(?:合同|排期|收入)/u.test(c)).join('')).join('').replace(/^[，,。\s]+/u,'').replace(/[，,](?=[。！？；]|$)/gu,'');
   // 纯展示，不产生刷新请求，也不把旧版本/旧世界的新闻猜成本轮更新。
@@ -5244,25 +5268,25 @@ function createGenericViews(React) {
     if(!state?.simulation?.enabled||entry?.role!=='assistant')return null;
     const latest=list(state.transcript).filter(item=>item.role==='assistant').at(-1);
     if(!latest||Number(entry.seq)!==Number(latest.seq)||entry.textVersion!==latest.textVersion)return null;
-    const news=state.simulation.news||{}, available=worldNewsItems(state);
+    const news=state.simulation.news||{}, {current:available,links}=newsReader(state);
     const sourceSeq=news.lastSuccessSeq??available.find(item=>item.sourceSeq!=null)?.sourceSeq;
     if(sourceSeq==null||!Number.isFinite(Number(sourceSeq))||Number(sourceSeq)!==Number(entry.seq))return null;
-    const items=available.filter(item=>(item.sourceSeq==null||Number(item.sourceSeq)===Number(entry.seq))&&text(item.time).trim()&&cleanNewsDisplayText(item.content));
+    const items=available.filter(item=>(!news.number||item.edition===news.number)&&(item.sourceSeq==null||Number(item.sourceSeq)===Number(entry.seq))&&text(item.time).trim()&&cleanNewsDisplayText(item.content));
     if(!items.length)return null;
-    const editionKey=JSON.stringify([state.gameId||'',entry.seq,entry.textVersion||'',news.basis||'',items.map(item=>[item.id||'',item.time,item.content])]);
+    const editionKey=JSON.stringify([state.gameId||'',entry.seq,entry.textVersion||'',news.basis||'',items.map(item=>[item.id||'',item.time,item.title,item.content])]);
     const column=(kind,label)=>{
       const entries=items.filter(item=>item.kind===kind);
-      return h('section',{className:'sim-world-news-column','aria-label':label},h('h3',null,label),entries.length?h('ol',null,entries.map((item,index)=>h('li',{key:(item.id||'news')+':'+index},h('time',null,text(item.time)),h('p',null,cleanNewsDisplayText(item.content))))):h('p',{className:'sim-world-news-empty'},kind==='event'?'没有大事记录。':'没有传闻记录。'));
+      return h('section',{className:'sim-world-news-column','aria-label':label},h('h3',null,label),entries.length?h('ol',null,entries.map((item,index)=>h('li',{key:(item.id||'news')+':'+index},newsCopy(item,index,links,true)))):h('p',{className:'sim-world-news-empty'},kind==='event'?'没有大事记录。':'没有传闻记录。'));
     };
     return h('details',{key:editionKey,className:'sim-world-news','data-news-seq':Number(entry.seq)},
       h('summary',{'aria-label':'展开或收起本轮世界动态'},h('strong',null,'世界动态已更新'),h('span',{className:'sim-world-news-round'},'第'+Number(entry.seq)+'轮'),h('span',{className:'sim-world-news-toggle','aria-hidden':true})),
-      h('style',null,NEWSPAPER_CSS),
-      h('article',{className:'sim-world-news-paper','aria-label':'世界动态报纸'},h('header',{className:'sim-world-news-masthead'},h('span',{className:'sim-world-news-kicker'},'本期纪事'),h('h2',null,'世界动态'),h('p',null,['第'+Number(entry.seq)+'轮',text(state.world?.['当前日期时间'])].filter(Boolean).join(' · '))),h('div',{className:'sim-world-news-columns'},column('event','大事'),column('rumor','传闻'))));
+      h('style',null,NEWSPAPER_CSS+HOT_CSS),
+      h('article',{className:'sim-world-news-paper','aria-label':'世界动态报纸'},h('header',{className:'sim-world-news-masthead'},h('span',{className:'sim-world-news-kicker'},news.number?'第'+news.number+'期':'本期纪事'),h('h2',null,'世界动态'),h('p',null,['第'+Number(entry.seq)+'轮',text(news.date||state.world?.['当前日期时间'])].filter(Boolean).join(' · '))),h('div',{className:'sim-world-news-columns'},column('rumor','娱乐热榜 · 传闻'),column('event','世界大事'))));
   }
 
   function GenericPanel({state,mode,onCall,onStage,onSettingsChange,sourceText='',actorId='player'}) {
     const sim=state?.simulation||{},settings=sim.settings||{},profile=sim.profile||{},system=sim.boundSystem||{},management=sim.management||{},units=list(management.units),news=sim.news||{};
-    const newsItems=worldNewsItems(state);
+    const [reading,setReading]=React.useState('');
     const [section,setSection]=React.useState('overview'),[unitId,setUnitId]=React.useState(units[0]?.id||''),[period,setPeriod]=React.useState(''),[request,setRequest]=React.useState(''),[selected,setSelected]=React.useState([]),[preview,setPreview]=React.useState(null),[busy,setBusy]=React.useState(false),[error,setError]=React.useState(''),[chat,setChat]=React.useState(''),[itemEdit,setItemEdit]=React.useState(null),[notice,setNotice]=React.useState(''),[prompts,setPrompts]=React.useState(null),[busyP,setBusyP]=React.useState(false);
     const [formState,setForm]=React.useState(()=>formValues(sim));
 
@@ -5318,12 +5342,15 @@ function createGenericViews(React) {
       const values=sim.actorRecords?.[actorId]||{},fields=list(profile.fields),entries=fields.length?fields:Object.keys(values).map(key=>({key,label:({houseName:'学院',credits:'学分',courses:'课程'})[key]||'补充资料'}));
       content=entries.some(x=>values[x.key]!==undefined)?card('补充资料',entries.map(x=>row(x.label,values[x.key]))):null;
     } else if(mode==='world'){
+      const {current,past,links}=newsReader(state);
+      const archived=past.find(x=>String(x.number)===reading),newsItems=archived?.items||current;
+      const stats=archived?archived.stats:news.stats;
       const 分类=section==='event'?'event':'rumor',条目=newsItems.filter(x=>x.kind===分类),传闻数=newsItems.filter(x=>x.kind==='rumor').length,大事数=newsItems.filter(x=>x.kind==='event').length;
       const 净=cleanNewsDisplayText;
       const lastColumnSeq=条目[0]?.sourceSeq??条目[0]?.turn;
       const retry=settings.worldNewsEnabled!==false&&news.error?' · 失败后每'+(Number(settings.worldNewsRetryInterval)||2)+'轮再试':'';
-      content=h('div',{className:'sim-news-shell'},h('style',null,NEWS_CSS),
-        h('div',{className:'sim-news-head'},h('div',null,h('h2',null,'世界动态'),newsItems.length?h('span',{className:'sim-news-meta'},'最近更新于第'+Number(news.lastSuccessSeq??news.lastSuccessTurn??0)+'轮 · '+(settings.worldNewsEnabled===false?'自动更新已关闭':'每'+(Number(settings.worldNewsInterval)||3)+'轮更新')):h('span',{className:'sim-news-meta'},'还没有记录')),h('button',{className:'sim-btn',type:'button',disabled:busy||settings.worldNewsEnabled===false,title:settings.worldNewsEnabled===false?'请先开启世界动态自动更新':'刷新世界动态',onClick:()=>command('simulationRefresh',{kind:'news'})},'刷新')),
+      content=h('div',{className:'sim-news-shell'},h('style',null,NEWS_CSS+HOT_CSS),
+        h('div',{className:'sim-news-head'},h('div',null,h('h2',null,'世界动态'),current.length?h('span',{className:'sim-news-meta'},'最近更新于第'+Number(news.lastSuccessSeq??news.lastSuccessTurn??0)+'轮 · '+(settings.worldNewsEnabled===false?'自动更新已关闭':'每'+(Number(settings.worldNewsInterval)||3)+'轮更新')):h('span',{className:'sim-news-meta'},'还没有记录')),archived?button('回到最新',()=>setReading('')):h('button',{className:'sim-btn',type:'button',disabled:busy||settings.worldNewsEnabled===false,title:settings.worldNewsEnabled===false?'请先开启世界动态自动更新':'刷新世界动态',onClick:()=>command('simulationRefresh',{kind:'news'})},'刷新')),
         sim.enabled?h('details',{style:{padding:'8px 12px'}},
           h('summary',{style:{cursor:'pointer'}},'新闻更新设置'),
           check('世界动态自动更新',form.worldNewsEnabled,x=>field('worldNewsEnabled',x)),
@@ -5332,10 +5359,14 @@ function createGenericViews(React) {
           h('div',{className:'sim-hint'},'按完成的剧情轮数计算，范围 1–1000。保存不会发起生成。'),
           button('保存新闻设置',()=>command('simulationNewsSettings',{worldNewsEnabled:form.worldNewsEnabled,worldNewsInterval:Number(form.worldNewsInterval),worldNewsRetryInterval:Number(form.worldNewsRetryInterval)}),busy)
         ):null,
-        news.error?h('div',{className:'sim-news-alert',role:'alert'},news.error+retry):null,
-        h('div',{className:'sim-news-tabs'},[['rumor','传闻',传闻数],['event','大事',大事数]].map(([v,label,n])=>h('button',{key:v,type:'button',className:'sim-news-tab'+(分类===v?' active':''),onClick:()=>setSection(v)},label+(n?' · '+n:'')))),
-        lastColumnSeq!=null?h('span',{className:'sim-news-meta'},(分类==='event'?'大事':'传闻')+' · 第'+lastColumnSeq+'轮更新'):null,
-        (条目.filter(x=>净(x.content)).length?h('ol',{className:'sim-news-list'},条目.filter(x=>净(x.content)).map((x,i)=>h('li',{className:'sim-news-item',key:x.id||i},h('span',{className:'sim-news-idx'},String(i+1)),h('p',null,h('strong',null,text(x.time)),净(x.content)?'，'+净(x.content):'')))):empty(分类==='event'?'没有大事记录。':'没有传闻记录。'))
+        past.length?h('div',{className:'sim-news-archive'},
+          h('strong',null,'往期回顾'),h('select',{'aria-label':'选择报纸期次',className:'sim-select',value:archived?reading:'',onChange:e=>setReading(e.target.value)},
+            h('option',{value:''},current.length?'最新 · 第'+news.number+'期 '+text(news.date):'最新一期'),past.map(x=>h('option',{key:x.number,value:String(x.number)},x.legacy?'升级前留存':('第'+x.number+'期 · '+text(x.date)+' · 第'+x.seq+'轮'))))) : null,
+        stats&&newsItems.length?h('span',{className:'sim-news-meta'},'第'+(archived?.number||news.number)+'期 · 生成 '+stats.submitted+' · 过滤 '+stats.filtered+'（含重复 '+stats.duplicates+'）· 新采用 '+stats.adopted+(stats.submitted-stats.filtered>stats.adopted?' · 栏目不足未刊 '+(stats.submitted-stats.filtered-stats.adopted):'')):null,
+        !archived&&news.error?h('div',{className:'sim-news-alert',role:'alert'},news.error+retry):null,
+        h('div',{className:'sim-news-tabs'},[['rumor','娱乐热榜',传闻数],['event','大事',大事数]].map(([v,label,n])=>h('button',{key:v,type:'button',className:'sim-news-tab'+(分类===v?' active':''),onClick:()=>setSection(v)},label+(n?' · '+n:'')))),
+        lastColumnSeq!=null?h('span',{className:'sim-news-meta'},(分类==='event'?'大事':'传闻')+' · 第'+lastColumnSeq+'轮更新'+(条目[0].edition&&条目[0].edition!==(archived?.number||news.number)?' · 沿用第'+条目[0].edition+'期':'')):null,
+        (条目.filter(x=>净(x.content)).length?h('ol',{className:'sim-news-list'},条目.filter(x=>净(x.content)).map((x,i)=>h('li',{className:'sim-news-item',key:x.id||i},h('span',{className:'sim-news-idx'},String(i+1)),newsCopy(x,i,links)))):empty(分类==='event'?'没有大事记录。':'没有传闻记录。'))
       );
     } else if(mode==='management'){
       const mrow=(label,value)=>value==null||value===''||Array.isArray(value)&&!value.length?null:h('div',{className:'sim-mgt-row'},h('span',null,label),h('div',null,Array.isArray(value)?value.join('、'):text(value)));

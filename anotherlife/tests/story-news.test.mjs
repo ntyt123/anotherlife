@@ -22,5 +22,5 @@ test('没有公开剧情时storySources为空，成功后不重复扫描旧曝�
 
 test('规则禁止主动曝光，storyNews可选且最多两条',()=>{
  const rules=newsGenerationRules(NEWS_RULES);assert.match(rules,/不得为凑数主动曝光/);assert.match(rules,/不等于公开曝光/);assert.match(rules,/sourceEvidence/);
- const schema=SIMULATION_BACKGROUND_TOOL.parameters.properties.storyNews;assert.equal(schema.maxItems,2);assert.equal(schema.items.additionalProperties,false);assert.ok(schema.items.required.includes('sourceEvidence'));
+ const schema=SIMULATION_BACKGROUND_TOOL.parameters.properties.storyNews;assert.equal(schema.maxItems,3);assert.equal(schema.items.additionalProperties,false);assert.ok(schema.items.required.includes('sourceEvidence'));
 });

@@ -154,7 +154,7 @@ test('实际侧栏明确显示最近更新于45轮和每5轮更新，不显示�
 });
 
 test('实际宿主每5次成功正文更新，返回状态当轮可展开且下一轮不误报', async () => {
-  const payload = { news: Array.from({ length: 10 }, (_, i) => ({ kind: i < 5 ? 'event' : 'rumor', time: '2026年1月1日', content: i < 5 ? '公共图书馆公布了本周开放安排。' : '居民正在讨论增设社区阅读室。' })) };
+  const payload = { news: Array.from({ length: 10 }, (_, i) => ({ kind: i < 5 ? 'event' : 'rumor', time: '2026年1月1日', content: '第'+i+'区：'+(i < 5 ? '公共图书馆公布了本周开放安排。' : '居民正在讨论增设社区阅读室。') })) };
   const tool = (name, args) => (async function* () { yield { type: 'tool-call-delta', id: name, index: 0, name, argumentsDelta: JSON.stringify(args) }; yield { type: 'finish', reason: { kind: 'tool-calls' } }; })();
   const e = await createHarness({ stream: request => {
     const names = (request.tools || []).map(item => item.name);
