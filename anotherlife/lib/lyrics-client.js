@@ -11,7 +11,20 @@ export const LYRIC_CSS=SCORE_CSS+`
 .sim-song-tools{display:flex;flex-wrap:wrap;align-items:center;gap:8px;white-space:normal}.sim-song-tools button,.sim-song-pick button{font:inherit;font-size:var(--sim-fs-2);color:inherit;padding:6px 11px;min-height:34px;border:1px solid var(--sim-bd);background:var(--sim-bg);border-radius:10px;cursor:pointer;overflow-wrap:anywhere}.sim-song-tools button:first-child{color:var(--sim-ac);font-weight:700}
 .sim-song-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,155px),1fr));gap:8px;margin:8px 0}.sim-song-fields label,.sim-song-pick{font-size:var(--sim-fs-2);display:grid;gap:4px;min-width:0;overflow-wrap:anywhere}.sim-song-fields input,.sim-song-fields select,.sim-song-draft{display:block;width:100%;min-width:0;box-sizing:border-box;background:var(--sim-bg);border:1px solid var(--sim-bd);color:var(--sim-t);padding:8px;border-radius:8px;font:inherit}
 .sim-song-pick{padding:10px 0;border-bottom:1px solid var(--sim-bd)}.sim-song-draft{resize:vertical;min-height:12em;line-height:1.7;font-size:var(--sim-fs-3)}.sim-song-status{font-size:var(--sim-fs-2);color:var(--sim-ac)}.sim-song-dialog .sim-modal-b{min-height:0;overflow:auto;overscroll-behavior:contain}.sim-song-dialog footer{padding:12px 16px;flex:none}.sim-song-dialog button:disabled{opacity:.5;cursor:default}.sim-song-note .sim-note-b{overflow:auto}.sim-song-note .sim-song{margin:0}.sim-song-note .sim-note-prev{padding:0}.sim-song-note .sim-note-body,.sim-song-note .sim-note-prev{flex:1 0 38vh;min-height:38vh;max-height:none}.sim-song-note .sim-note-foot{flex-wrap:wrap}.sim-note-filters{flex-wrap:wrap}.sim-note-filters input[type=search]{flex:1;min-width:min(100%,155px)}.sim-song-dialog .sim-song-pick{flex:none}.sim-song-note .sim-note-b>*{flex-shrink:0}
-@media(max-width:650px){.sim-song{padding:12px}.sim-song-tools button,.sim-song-pick button{min-height:42px}.sim-song-head{padding-right:2.4em}.sim-song:before{width:3em;height:3em}.sim-song-fields input,.sim-song-fields select,.sim-song-draft{font-size:16px}.sim-song-dialog .sim-modal-b{padding:10px}}
+.sim-song,.sim-song-lines,.sim-song-tools,.sim-song-note .sim-note-prev,.sim-song-reading .sim-modal,.sim-song-reading .sim-modal-b{box-sizing:border-box;min-width:0;max-width:100%}
+.sim-song-reading .sim-modal{max-width:860px}.sim-song-reading .sim-modal-b{display:block;overscroll-behavior:contain}.sim-song-reading .sim-song-head{padding-right:0}
+.sim-song-tools>*{min-width:0;max-width:100%;overflow-wrap:anywhere}.sim-song-tools button,.sim-song-pick button{white-space:normal}
+@media(max-width:650px){.sim-song{padding:10px 8px}.sim-song-head{padding-right:2.4em}.sim-song:before{width:2.5em;height:2.5em;right:.5em}.sim-song-fields input,.sim-song-fields select,.sim-song-draft{font-size:16px}.sim-song-dialog .sim-modal-b{padding:10px}}
+@media(max-width:650px),(pointer:coarse),(max-height:480px){
+ .sim-song-reading.sim-mask,.sim-song-collect.sim-mask{padding:max(6px,env(safe-area-inset-top,0px)) max(6px,env(safe-area-inset-right,0px)) max(6px,env(safe-area-inset-bottom,0px)) max(6px,env(safe-area-inset-left,0px))}
+ .sim-song-reading .sim-modal,.sim-song-collect .sim-modal{min-width:0;max-height:100%;box-sizing:border-box}.sim-song-reading .sim-modal{height:100%}
+ .sim-song-reading .sim-modal-b{padding:10px}.sim-song-reading .sim-modal-h,.sim-song-dialog .sim-modal-h{padding:5px 10px}
+ .sim-song-reading .sim-modal-h button,.sim-song-dialog .sim-modal-h button{min-width:52px;min-height:44px;background:#ffffff24;border:1px solid #ffffff77;border-radius:10px;color:inherit;font:inherit;flex:none}
+ .sim-song-tools button,.sim-song-pick button,.sim-song-note .sim-modal-x{min-height:44px;min-width:44px;touch-action:manipulation}
+ .sim-song>.sim-song-tools{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,105px),1fr));gap:6px}.sim-song>.sim-song-tools button{font-size:max(14px,var(--sim-fs-2));line-height:1.4;padding:6px}.sim-song>.sim-song-tools span{grid-column:1/-1}.sim-song>.sim-song-tools span:empty{display:none}
+ .sim-song-note .sim-note-b{min-width:0;overscroll-behavior:contain}.sim-song-note .sim-note-prev{flex:0 0 auto;min-height:0;overflow:visible}.sim-song-note .sim-note-foot{min-width:0}
+ .sim-song-dialog footer{padding:8px;max-height:30vh;max-height:30dvh;overflow:auto}
+}
 `;
 export function lyricRows(t,text,scan=false){
  const parts=lyricSpans(text),source=lyricSource(t);
@@ -32,6 +45,20 @@ export function createLyricViews(React){
    books?input('分类',song.category,category=>change({category}),40):null,
    books?h('label',null,'笔记本',h('select',{'aria-label':'收藏到笔记本',value:song.bookId||'',onChange:e=>change({bookId:e.target.value})},h('option',{value:''},'🎵 歌词本（默认）'),books.filter(x=>x.name!=='🎵 歌词本'||song.bookId===x.id).map(x=>h('option',{key:x.id,value:x.id},x.name)))):null);
  }
+ // 阅读弹窗和嵌入卡片的实际宽度不同，独立监听，关闭时释放。
+ function useScoreWidth(active){
+  const ref=React.useRef(null),[width,setWidth]=React.useState(0);
+  React.useEffect(()=>{
+   const el=ref.current;if(!active||!el)return;
+   const measure=()=>{if(el.clientWidth>0)setWidth(el.clientWidth);};
+   measure();
+   if(typeof ResizeObserver==='function'){
+    const observer=new ResizeObserver(measure);observer.observe(el);return ()=>observer.disconnect();
+   }
+   window.addEventListener('resize',measure);return ()=>window.removeEventListener('resize',measure);
+  },[active]);
+  return {ref,width};
+ }
  function Card({song,collect,saved,view,back,note=false,fullBody}){
   const [status,setStatus]=React.useState(''),[closed,setClosed]=React.useState(false),[reading,setReading]=React.useState(false);
   const lines=song.body.split('\n'),compact=lines.length<=4&&!note;
@@ -41,8 +68,11 @@ export function createLyricViews(React){
   const rows=formatted&&(!closed||reading)?scoreRows(lines):[],canScore=rows.some(x=>x.bars);
   const tabs=formatted?h('div',{className:'sim-score-tabs'},(canScore?['五线谱','简谱','纯歌词']:['原文','纯歌词']).map(label=>
    h('button',{type:'button',key:label,'aria-pressed':label===(mode==='纯歌词'?mode:canScore?(mode==='简谱'?mode:'五线谱'):'原文'),onClick:()=>setMode(label)},label))):null;
-  const plain=mode==='纯歌词';let chorus=false;
-  const content=closed&&!reading?null:!formatted||plain?(plain?lyricPlain(song.body).split('\n'):lines).map((line,i,all)=>{
+  const plain=mode==='纯歌词';
+  const inline=useScoreWidth(canScore&&!closed),reader=useScoreWidth(canScore&&reading);
+  function words({ref,width}){
+  let chorus=false;
+  const content=!formatted||plain?(plain?lyricPlain(song.body).split('\n'):lines).map((line,i,all)=>{
    const heading=lyricSection(line.trim());if(heading)chorus=/副歌|chorus/i.test(line);
    return h('span',{key:i},h('span',{className:heading?'sim-song-section':chorus?'sim-song-chorus':''},line),i<all.length-1?'\n':'');
   }):rows.map(({line,bars,key,kind,heading,arr},i)=>{
@@ -50,20 +80,21 @@ export function createLyricViews(React){
     const [range,instrument,...detail]=fields;
     return h('div',{key:j},fields.length>=3?h('span',null,h('small',null,range),h('b',null,instrument)):null,fields.length>=3?detail.join(' · '):fields.join(' · '));
    }));
-   if(bars)return h('div',{key:i,className:'sim-score-phrase','aria-label':line},bars.map((bar,j)=>scoreBar(h,bar,key,j,mode==='简谱')));
+   if(bars)return h('div',{key:i,className:'sim-score-phrase','aria-label':line},bars.map((bar,j)=>scoreBar(h,bar,key,j,mode==='简谱',width)));
    if(heading)chorus=/副歌|chorus/i.test(line);
    if(kind==='拍感')return h('div',{key:i,className:'sim-score-caption'},line.trim().slice(4).trim());
    if(kind)return h('div',{key:i,className:'sim-score-raw'},line);
    return h('div',{key:i,className:heading?'sim-song-section':chorus?'sim-score-text sim-song-chorus':'sim-score-text'},line);
   });
-  const words=h('div',{className:'sim-song-lines'+(formatted?' sim-score':'')},tabs,content);
+  return h('div',{ref,className:'sim-song-lines'+(formatted?' sim-score':'')},tabs,content);
+  }
   const heading=h('div',{className:'sim-song-head'},h('div',{className:'sim-song-title'},'♫ '+(song.title||'歌词')),info(song)?h('div',{className:'sim-song-meta'},info(song)):null);
-  return h('section',{className:'sim-song'+(compact&&!formatted?' compact':'')},heading,closed?null:words,
+  return h('section',{className:'sim-song'+(compact&&!formatted?' compact':'')},heading,closed?null:words(inline),
    h('div',{className:'sim-song-tools'},note?null:saved?btn('♥ 已收藏 · 查看笔记',()=>view(saved)):btn('♡ 收藏歌词',collect),
     btn('复制纯歌词',()=>copy()),note?btn('复制完整资料',()=>copy(true)):btn('阅读模式',()=>setReading(true)),
     note?back?btn('返回原文',back):h('span',null,'来源已变更或失效'):btn(closed?'展开全部 '+lines.length+' 行':'收起',()=>setClosed(!closed)),
     note?h('span',{className:'sim-song-meta'},sourceText(song.source)):null,h('span',{role:'status'},status)),
-   reading?h('div',{className:'sim-mask',style:{position:'fixed',zIndex:94},onClick:()=>setReading(false)},h('div',{className:'sim-modal',role:'dialog',onClick:e=>e.stopPropagation()},h('div',{className:'sim-modal-h'},h('b',{className:'who'},'歌词阅读'),btn('关闭',()=>setReading(false))),h('div',{className:'sim-modal-b',style:{overflowY:'auto'}},heading,words))):null);
+   reading?h('div',{className:'sim-mask sim-song-reading',style:{position:'fixed',zIndex:94},onClick:()=>setReading(false)},h('div',{className:'sim-modal',role:'dialog','aria-label':'歌词阅读','aria-modal':true,onClick:e=>e.stopPropagation()},h('div',{className:'sim-modal-h'},h('b',{className:'who'},'歌词阅读'),btn('关闭',()=>setReading(false))),h('div',{className:'sim-modal-b',style:{overflowY:'auto'}},heading,words(reader)))):null);
  }
  function Collect({draft,index,save,close,view}){
   const [rows,setRows]=React.useState(()=>{
@@ -95,7 +126,7 @@ export function createLyricViews(React){
   const merge=()=>{
    const first=chosen[0];setRows(rows.map(x=>x===first?{...x,more:true,body:chosen.map(y=>y.body).join('\n\n'),meta:Object.assign({},...chosen.map(y=>y.meta))}:x.checked?{...x,checked:false}:x));
   };
-  return h('div',{className:'sim-mask',style:{zIndex:96}},h('div',{className:'sim-modal sim-song-dialog',role:'dialog','aria-modal':true,'aria-label':'收藏歌词'},
+  return h('div',{className:'sim-mask sim-song-collect',style:{zIndex:96}},h('div',{className:'sim-modal sim-song-dialog',role:'dialog','aria-modal':true,'aria-label':'收藏歌词'},
    h('div',{className:'sim-modal-h'},h('strong',{className:'who'},draft.scan?'历史歌词 · '+rows.length+' 个候选':'♫ 收藏歌词'),btn('取消',close,busy)),
    h('div',{className:'sim-modal-b'},!rows.length?'未识别到歌词。可以在单轮叙事上点击 ♫ 手动提取。':h('div',{className:'sim-hint'},'请核对分行和旁白。相同歌词不会重复保存，同名不同稿默认另存。'),
     rows.map((x,i)=>{

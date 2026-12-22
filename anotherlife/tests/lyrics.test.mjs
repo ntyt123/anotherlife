@@ -4,7 +4,7 @@ import {createHarness,clone} from './harness.mjs';
 import {loadClient} from './client-harness.mjs';
 import {lyricSpans,lyricGroups,lyricSource,lyricMark,lyricPlain,lyricTitle,lyricLineCount} from '../lib/lyrics.mjs';
 import {lyricRows,lyricMatches,createLyricViews,LYRIC_CSS} from '../lib/lyrics-client.js';
-import {scoreKey,scorePhrase,scoreRows} from '../lib/lyrics-score.js';
+import {scoreKey,scorePhrase,scoreRows,scoreWrap,scoreBar} from '../lib/lyrics-score.js';
 import {splitStory} from '../lib/story-parser.mjs';
 const stanza=n=>':::lyrics\n歌名：纸飞机\n作词：乔芒\n演唱：叶扬\n\n[主歌]\n'+Array.from({length:n},(_,i)=>'窗外的风把页码翻到第'+(i+1)+'行').join('\n')+'\n\n[副歌]\nCome home, my little kite\n渡过第七座桥\n:::';
 const turn=(seq=0,body=stanza(44))=>({role:'assistant',seq,textVersion:'v'+seq,body,options:[],issues:[],diffs:[{path:['world','当前日期时间'],to:'2027年2月3日'}]});
@@ -14,7 +14,7 @@ const text=x=>Array.isArray(x)?x.map(text).join(''):x&&typeof x==='object'?text(
 const by=(tree,word)=>walk(tree).find(n=>n.type==='button'&&text(n)===word);
 function mount(name,props){
  const hooks=[];let i=0;
- const React={createElement:(type,props,...kids)=>({type,props:props||{},kids}),useState(init){const j=i++;if(!(j in hooks))hooks[j]=typeof init==='function'?init():init;return[hooks[j],v=>{hooks[j]=typeof v==='function'?v(hooks[j]):v}];},useRef(v){const j=i++;return hooks[j]??={current:v}}};
+ const React={createElement:(type,props,...kids)=>({type,props:props||{},kids}),useState(init){const j=i++;if(!(j in hooks))hooks[j]=typeof init==='function'?init():init;return[hooks[j],v=>{hooks[j]=typeof v==='function'?v(hooks[j]):v}];},useEffect(){i++;},useRef(v){const j=i++;return hooks[j]??={current:v}}};
  const View=createLyricViews(React)[name];return ()=>{i=0;return View(props)};
 }
 async function rig(t){
@@ -237,4 +237,41 @@ test('散板、未谱、节拍错误、未知调、漏词、非法谱行逐句�
  const view=mount('Card',{song:{body:raw,title:''}}),tree=view();assert.equal(walk(tree).filter(n=>n.type==='svg').length,1);
  assert.match(text(tree),/无人声的街〔乐谱〕1 2 3 4/);assert.match(text(tree),/不等风来〔乐谱〕1 2/);
  const noScore=mount('Card',{song:{body:'〔配器〕清唱\n半句词',title:''}})();assert.ok(by(noScore,'原文'));assert.ok(!by(noScore,'五线谱'));assert.match(text(noScore),/半句词/);
+});
+
+test('手机密集小节按拍续行，不复制音符、不打断单音词，横屏宽度足够时还原',()=>{
+ const key=scoreKey('1=C 4/4'),words='让灯火再停留一晚';
+ const bar=scorePhrase(words,'1:0.5 2:0.5 3:0.5 4:0.5 5:0.5 6:0.5 7:0.5 1′:0.5',key)[0];
+ const snapshot=structuredClone(bar),h=(type,props,...kids)=>({type,props,kids});
+ for(const numeric of [false,true]){
+  for(const width of [200,232,268,310,360,600]){
+   const parts=scoreWrap(bar,key,numeric,width);assert.deepEqual(parts.flat(),snapshot);
+   assert.equal(parts.flat().map(n=>n.word).join(''),words);
+   assert.ok(parts.every(p=>p.length>0&&p.length%2===0));
+   const tree=scoreBar(h,bar,key,0,numeric,width),svg=walk(tree).filter(n=>n.type==='svg');
+   assert.equal(svg.length,parts.length);assert.ok(svg.every(x=>parseFloat(x.props.style.minWidth)<=width));
+   assert.equal(walk(tree).filter(n=>n.props?.className==='sim-score-more').length,parts.length-1);
+  }
+ }
+ assert.deepEqual(scoreWrap(bar,key,false,232).map(g=>g.length),[4,4]);
+ assert.equal(scoreWrap(bar,key,false,600).length,1);assert.deepEqual(bar,snapshot);
+ const compound=scoreKey('1=D 6/8'),six=scorePhrase('灯火依旧微凉','3:0.5 3:0.5 3:0.5 2:0.5 2:0.5 1:0.5',compound)[0];
+ assert.deepEqual(scoreWrap(six,compound,false,238).map(g=>g.length),[3,3]);
+ assert.deepEqual(scoreWrap(six,compound,false,50).flat(),six);
+});
+test('窄屏正文与阅读弹层分别测宽，旋转重排，关闭断开监听，不影响正文模式',t=>{
+ const live=new Map(),old=globalThis.ResizeObserver;
+ globalThis.ResizeObserver=class{constructor(fn){this.fn=fn}observe(el){this.el=el;live.set(el,this.fn)}disconnect(){live.delete(this.el)}};
+ t.after(()=>{if(old===undefined)delete globalThis.ResizeObserver;else globalThis.ResizeObserver=old});
+ const state=[],pending=[];let cursor=0;
+ const React={createElement:(type,props,...kids)=>({type,props:props||{},kids}),useState(init){const i=cursor++;return[state[i]??=init,v=>{state[i]=v}]},useRef(v){const i=cursor++;return state[i]??={current:v}},useEffect(fn,[active]){const i=cursor++;if(state[i]?.active!==active)pending.push(()=>{state[i]?.clean?.();state[i]={active,clean:fn()}})}};
+ const {Card}=createLyricViews(React),song={body:'〔拍感〕1=C 4/4\n让灯火再停留一晚\n〔乐谱〕1:0.5 2:0.5 3:0.5 4:0.5 5:0.5 6:0.5 7:0.5 1′:0.5'};
+ const inline={clientWidth:232},reader={clientWidth:390};
+ const render=()=>{cursor=0;const tree=Card({song});walk(tree).filter(x=>x.props?.ref).forEach((node,i)=>node.props.ref.current=i?reader:inline);pending.splice(0).forEach(run=>run());return tree};
+ const fragments=()=>walk(render()).filter(x=>x.props?.className==='sim-song-lines sim-score').map(x=>walk(x).filter(y=>y.type==='svg').length);
+ render();assert.deepEqual(fragments(),[2]);assert.equal(live.size,1);by(render(),'阅读模式').props.onClick();render();assert.deepEqual(fragments(),[2,1]);assert.equal(live.size,2);
+ inline.clientWidth=650;live.get(inline)();assert.deepEqual(fragments(),[1,1]);reader.clientWidth=260;live.get(reader)();assert.deepEqual(fragments(),[1,2]);
+ by(render(),'关闭').props.onClick();render();assert.equal(live.size,1);assert.ok(by(render(),'五线谱').props['aria-pressed']);
+ by(render(),'收起').props.onClick();render();assert.equal(live.size,0);
+ assert.match(LYRIC_CSS,/safe-area-inset-bottom/);assert.match(LYRIC_CSS,/min-height:44px/);assert.match(LYRIC_CSS,/overscroll-behavior:contain/);
 });
