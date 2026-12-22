@@ -23,7 +23,7 @@ export const PROFILE_PRESETS = {
 const PROFILE_ALIASES={现代:'modern',当代:'modern',都市:'modern',近现代:'modern',现代都市:'modern',古代:'ancient',古装:'ancient',武侠:'ancient',仙侠:'ancient',民国:'republican',学院:'academy',校园:'academy',自定义:'custom'};
 export function profileIdOf(value){const raw=str(value).trim();if(!raw)return'';if(PROFILE_PRESETS[raw])return raw;const lower=raw.toLowerCase();if(PROFILE_PRESETS[lower])return lower;return PROFILE_ALIASES[raw]||PROFILE_ALIASES[lower]||'';}
 export function createSimulation() {
-  return { version: 1, enabled: false, settings: { managementEnabled:false, boundSystemEnabled:false, worldNewsEnabled:true, worldNewsInterval:3 },
+  return { version: 1, enabled: false, settings: { managementEnabled:false, boundSystemEnabled:false, worldNewsEnabled:true, worldNewsInterval:3, worldNewsRetryInterval:2 },
     profile: { id:'modern', ...copy(PROFILE_PRESETS.modern), description:'', careerTracks:[] }, actorRecords:{}, careers:[], skills:[],
     management:createManagement(), actorRefs:[], skillGrowthProcessed:[], careerGrowthProcessed:[], boundSystem:{ name:'',persona:'',guidance:'',level:1,xp:0,xpPerLevel:100,metrics:{},tasks:[],achievements:[],messages:[],rewardLog:[],processedEvents:[] },
     news:{items:[],lastAttemptTurn:0,lastSuccessTurn:0,error:'',basis:''}, operationLog:[] };
@@ -33,6 +33,7 @@ export function normalizeSimulation(raw) {
   if(!obj(raw))throw new Error('通用模拟数据格式错误'); const out={...base,...copy(raw)};
   out.settings={...base.settings,...out.settings};
   out.settings.worldNewsInterval=Math.max(1,Math.min(1000,Math.floor(Number(out.settings.worldNewsInterval)||3)));
+  out.settings.worldNewsRetryInterval=Math.max(1,Math.min(1000,Math.floor(Number(out.settings.worldNewsRetryInterval)||2)));
   out.profile={...base.profile,...out.profile};
   if(!obj(out.actorRecords))throw new Error('人物扩展资料格式错误');
   for(const k of ['careers','skills','operationLog'])if(!Array.isArray(out[k]))throw new Error('通用数据格式错误：'+k);
@@ -44,6 +45,7 @@ export function updateSimulationSettings(raw, patch) {
   assertSafeValue(patch); const next=normalizeSimulation(raw); next.enabled=true;
   if(patch.settings)for(const k of ['managementEnabled','boundSystemEnabled','worldNewsEnabled'])if(typeof patch.settings[k]==='boolean')next.settings[k]=patch.settings[k];
   if(patch.settings?.worldNewsInterval!=null){const n=Number(patch.settings.worldNewsInterval);if(!Number.isInteger(n)||n<1||n>1000)throw new Error('更新间隔应为1至1000轮');next.settings.worldNewsInterval=n;}
+  if(patch.settings?.worldNewsRetryInterval!=null){const n=Number(patch.settings.worldNewsRetryInterval);if(!Number.isInteger(n)||n<1||n>1000)throw new Error('失败重试间隔应为1至1000轮');next.settings.worldNewsRetryInterval=n;}
   if(patch.profile){const p=patch.profile; const id=profileIdOf(p.id)||profileIdOf(p.name)||next.profile.id;next.profile=id===next.profile.id?{...copy(next.profile),id}:{id,...copy(PROFILE_PRESETS[id]),description:'',careerTracks:[]};if(p.description!==undefined)next.profile.description=str(p.description);if(p.careerTracks!==undefined)next.profile.careerTracks=arr(p.careerTracks);for(const k of ['name','roleLabel','organizationLabel','skillLabel'])if(str(p[k]))next.profile[k]=str(p[k]);const 预设列名=PROFILE_PRESETS[next.profile.id]||PROFILE_PRESETS.modern;if(p.roleLabel!==undefined)next.profile.roleLabel=ROLE_LABELS.includes(str(p.roleLabel))?str(p.roleLabel):预设列名.roleLabel;if(p.organizationLabel!==undefined)next.profile.organizationLabel=ORG_LABELS.includes(str(p.organizationLabel))?str(p.organizationLabel):预设列名.organizationLabel;if(Array.isArray(p.fields))next.profile.fields=copy(p.fields);for(const f of next.profile.fields){requiredId(f.key);if(!str(f.label))throw new Error('扩展资料需要显示名称');}}
   if(patch.boundSystem){for(const k of ['name','persona','guidance'])if(patch.boundSystem[k]!=null)next.boundSystem[k]=str(patch.boundSystem[k]);if(patch.boundSystem.xpPerLevel!=null)next.boundSystem.xpPerLevel=quantity(patch.boundSystem.xpPerLevel,'升级经验',false);}
   return next;
@@ -177,7 +179,8 @@ export function worldNewsKey(state,simulation){return JSON.stringify([state.worl
 export function simulationBasis(state,simulation){const anchor=arr(state.transcript).filter(x=>x.role==='assistant').at(-1);return createHash('sha256').update(JSON.stringify([state.gameId||'',state.world||{},state.story?.current_message_index||0,anchor?.textVersion||'',simulation.profile?.id||'',simulation.profile?.description||''])).digest('hex');}
 export function backgroundTasks(state, simulation, turnCount, force=false, requestedUnitId='') {
   const sim=normalizeSimulation(simulation);if(!sim.enabled)return {news:false,units:[],basis:''};
-  const news=!!sim.settings.worldNewsEnabled&&(force||turnCount-sim.news.lastAttemptTurn>=sim.settings.worldNewsInterval);
+  const interval=sim.news.error?sim.settings.worldNewsRetryInterval:sim.settings.worldNewsInterval;
+  const news=!!sim.settings.worldNewsEnabled && (force || turnCount-sim.news.lastAttemptTurn>=interval);
   const units=sim.settings.managementEnabled?sim.management.units.filter(x=>(!requestedUnitId||x.id===requestedUnitId)&&(force||x.recommendationAttempt!==recommendationSignature(x))).map(x=>({unitId:x.id,name:x.name,kind:x.kind,basis:recommendationSignature(x),facilities:x.facilities,facilityDefinitions:x.facilityDefinitions,productionRules:x.productionRules})):[];
   return {news,units,basis:simulationBasis(state,sim)};
 }
@@ -188,10 +191,23 @@ export function applyBackgroundResult(state, raw, tasks, result, turnCount) {
   if(tasks.news){
    if(!Array.isArray(result.news))throw new Error('世界动态未返回列表');
    const 最新=arr(state.transcript).filter(t=>t.role==='assistant').at(-1);
-   const generated=result.news.map((x,i)=>({id:str(x.id)||'news:'+turnCount+':'+i,kind:x.kind==='event'?'event':'rumor',time:str(x.time),content:cleanNewsContent(str(x.content)),turn:turnCount,sourceSeq:最新?.seq??0,sourceTextVersion:最新?.textVersion||'',worldKey:worldNewsKey(state,sim)})).filter(x=>x.time&&x.content);
-   const rumors=generated.filter(x=>x.kind==='rumor').length,events=generated.length-rumors;
-   if(rumors<NEWS_MIN_EACH||events<NEWS_MIN_EACH)throw new Error('世界动态需要传闻和大事各至少'+NEWS_MIN_EACH+'条，实际传闻'+rumors+'条、大事'+events+'条');
-   sim.news.items=generated;sim.news.lastSuccessTurn=turnCount;sim.news.lastSuccessSeq=最新?.seq??0;sim.news.storyScanSeq=最新?.seq??0;sim.news.basis=tasks.basis;sim.news.error='';
+   // 生成目标不变；分栏验收，沿用旧栏时绝不重绑来源版本或时间。
+   const generated=result.news.filter(x=>['rumor','event'].includes(x?.kind)).map((x,i)=>({
+     id:str(x.id)||'news:'+turnCount+':'+i,kind:x.kind,time:str(x.time),content:cleanNewsContent(str(x.content)),
+     turn:turnCount,sourceSeq:最新?.seq??0,sourceTextVersion:最新?.textVersion||'',worldKey:worldNewsKey(state,sim)
+   })).filter(x=>x.time&&x.content);
+   const minimum=3, accepted=[], failed=[], counts=[], items=[];
+   for(const [kind,label] of [['rumor','传闻'],['event','大事']]){
+     const fresh=generated.filter(x=>x.kind===kind);
+     counts.push(label+fresh.length+'条');
+     if(fresh.length>=minimum){items.push(...fresh);accepted.push(label);}
+     else {items.push(...sim.news.items.filter(x=>x?.kind===kind));failed.push(label);}
+   }
+   const note='目标各至少'+NEWS_MIN_EACH+'条，实际有效'+counts.join('、')+'。'+failed.join('和')+'不足'+minimum+'条，保留原记录。';
+   if(!accepted.length)throw new Error(note);
+   sim.news.items=items;sim.news.lastSuccessTurn=turnCount;sim.news.lastSuccessSeq=最新?.seq??0;
+   sim.news.storyScanSeq=最新?.seq??0;sim.news.basis=tasks.basis;
+   sim.news.error=failed.length?accepted.join('和')+'已更新。'+note:'';
   }
   return {simulation:sim,accepted:true};
 }

@@ -8,13 +8,13 @@
 
 ## 当前状态
 
-- 当前版本：`1.3.166`
-- 本次维护：剧情策划改为独立讨论、弧线与手动评估；保留窗口化浮层。
+- 当前版本：`1.3.167`
+- 本次维护：世界动态分栏验收、独立新闻模型及失败重试间隔。
 - 主分支：`origin/main`
 - 源码目录：`anotherlife/`
 - 当前安装目录：`~/.dsh/profile-data/tavern/data/plugins/anotherlife`
 - 旧版安装目录：`C:\\Users\\yidan_zhou\\AppData\\Local\\DSH-Tavern\\data\\harness\\profile-data\\tavern\\data\\plugins\\anotherlife`
-- 1.3.166：源码全量隔离测试 1815 通过、12 跳过、0 失败。源码与两处安装版均通过 host、client、model-menu 定向测试 `41/41` 和 `npm run check`。
+- 1.3.167：源码全量隔离测试 1819 通过、12 跳过、0 失败。源码与两处安装版均通过新闻、通用玩法、模型与宿主客户端定向测试 `206/206` 和 `npm run check`。
 - 最近验证主要是 Node/VM、MapFS、模型桩和 React 树，不等于真实浏览器视觉验收或真实付费模型验收。
 
 ## 重要架构
@@ -46,7 +46,7 @@
 
 ## 模型槽位
 
-常用槽位包括：`story`、`settle`、`retrieve`、`summary`、`assistant`、`planner`、`phone`、`weibo`。当前主线项目曾使用 `deepseek-official/deepseek-flash`。
+常用槽位包括：`story`、`settle`、`retrieve`、`summary`、`assistant`、`planner`、`news`、`phone`、`weibo`。当前主线项目曾使用 `deepseek-official/deepseek-flash`。
 
 - 正文、结算、检索、摘要各有独立预算/思考设置。
 - `assistant` 用于神谕；`planner` 用于剧情策划，留空使用主模型。
@@ -75,6 +75,12 @@
 ### 普通神谕联网提示
 
 普通模式不再硬编码“这一轮没有工具可用”或禁止搜索标记。它让模型自行判断供应商是否提供原生检索能力；插件自己的 `web_search` 仍属于助手工具模式，不要混为一谈。
+
+### 世界动态
+
+- news 槽位留空沿用结算渠道，再回退主模型。输出上限默认 20000，思考强度可独立指定。新闻和建设推荐仍分开请求，新闻不在同一轮自动补发。截断、只有思考或无法解析时不覆盖旧闻。
+- 生成目标保持传闻和大事各至少 5 条。经过人物、剧情证据和格式过滤后每类至少 3 条即可独立更新；不足的栏目保留原时间、来源轮次和正文版本。报纸只展示当轮新内容。
+- 世界 → 世界动态 → 新闻更新设置：正常间隔沿用原档，失败或部分更新使用 worldNewsRetryInterval（默认 2 个成功正文轮次），不追补历史。关闭自动更新后不发起新闻请求。保存仅修改设置，不调用模型。
 
 ### 独立剧情策划
 

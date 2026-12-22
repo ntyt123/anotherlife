@@ -26,7 +26,20 @@ export function createGenericHost(deps){
   applyDiffs(s,changes);const assets=managementAssetDiffs(s,next);applyDiffs(s,assets);changes.push(...assets);diffs.push(...changes);return changes;
  }
  function rememberManual(s,changes){const last=rows(s.transcript).filter(x=>x.role==='assistant').at(-1);if(last){last.diffs=rows(last.diffs);last.diffs.push(...changes);} }
- async function ask(s,messages,tools,tag){const gid=String(s.gameId||''),owned=RUNNING.has(gid)?null:beginRun(gid);try{const opts={maxTokens:12000,tag,wantTools:true,tools},cfg=s.config?.settle;const result=await(cfg?.model?callSlot(s,'settle',messages,opts):callMainModel(messages,{...opts,purpose:tag}));if(RUNNING.get(gid)?.stop)throw new Error('已停止生成');return result;}finally{if(owned)endRun(gid);}}
+ async function ask(s,messages,tools,tag,news=false){
+  const gid=String(s.gameId||''),owned=RUNNING.has(gid)?null:beginRun(gid);
+  try{
+   const opts={maxTokens:news?(deps.tokOf?.(s,'news')??20000):12000,tag,wantTools:true,tools};
+   const result=await(news?callSlot(s,'news',messages,opts):s.config?.settle?.model?callSlot(s,'settle',messages,opts):callMainModel(messages,{...opts,purpose:tag}));
+   if(RUNNING.get(gid)?.stop)throw new Error('已停止生成');
+   if(news){
+    if(result?.truncated)throw new Error('世界动态输出被截断，请调高新闻输出上限或降低思考强度');
+    if(['error','aborted'].includes(result?.finish?.kind))throw new Error('世界动态请求失败：'+(result.finish.failure?.message||result.finish.kind));
+    if(result?.reasoning&&!str(result.text)&&!result.toolCalls?.length)throw new Error('模型只返回思考，没有提交新闻，请检查新闻模型和思考强度');
+   }
+   return result;
+  }finally{if(owned)endRun(gid);}
+ }
  function unpack(result){if(result&&typeof result==='object'){const tool=pickToolCall(result);if(tool)return tool;return parseJsonLoose(str(result.text)||str(result.reasoning));}return parseJsonLoose(String(result||''));}
  function preparationBasis(s,sim){return createHash('sha256').update(JSON.stringify([s.world,{name:s.protagonist?.姓名,identity:s.protagonist?.身份,background:s.protagonist?.背景,birth:s.protagonist?.生日,skills:s.protagonist?.技能,careers:s.protagonist?.事业},s.extraInfo,rows(s.npcs).map(x=>[x.姓名,x.背景]),sim.settings.managementEnabled,sim.settings.boundSystemEnabled,sim.profile.id,sim.profile.description])).digest('hex');}
  function importSkills(s,sim){const legacy=rows(s.protagonist?.技能).length?rows(s.protagonist.技能):rows(s.skills_items?.技能);if(!sim.legacySkillsImported&&!sim.skills.some(x=>(x.actorId||'player')==='player'))for(const[index,value]of legacy.entries()){const raw=typeof value==='string'?{name:value}:(value&&typeof value==='object'?value:{legacyValue:value});const name=str(raw.name||raw.名字||raw.名称);if(!name){sim.legacyUnmappedSkills=rows(sim.legacyUnmappedSkills);sim.legacyUnmappedSkills.push(clone(raw));}if(name)sim.skills.push({id:'legacySkill:'+index,actorId:'player',name,category:str(raw.category),description:str(raw.description||raw.说明||raw.简介),source:str(raw.source||raw.来源),progressionMode:'narrative',levelLabel:str(raw.levelLabel||raw.等级),legacyExtra:Object.fromEntries(Object.entries(raw).filter(([key])=>!['id','actorId','name','名字','名称','等级','levelLabel','category','description','说明','简介','source','来源'].includes(key)))});sim.legacySkillsImported=true;}return sim;}
@@ -103,10 +116,15 @@ export function createGenericHost(deps){
    const instructions=[tasks.news?newsGenerationRules(promptText('news',NEWS_RULES)):'',tasks.units.length?'经营建设方案只生成本次任务要求的内容，不改变账户、资产、职位或实际项目。每个任务单位的recommendations至少3条互不重复、有实质区别的方案。每项{name,description,kind:"buildFacility|upgradeFacility",facilityId,definition:{id,name,description,cashOnly:true,cost:全包货币预算,durationDays:工期,targetLevel,effects:{capacity,staffSlots,description}}}。费用包含采购、人工、设备与部署；只用货币，不生成materials、inputs或物资需求。预算是待选择的方案报价，不是已发生成本或账户余额；不可据此改账、保证收入或自动建成。至少3项不同用途或规模的真实可选方案，不改名复制凑数，不覆盖已经开工订单。':'',tasks.units.length?'严格按tasks.units逐个提交unitId及recommendations，不改单位编号，不遗漏任务单位；只提交本次请求的字段。':''].filter(Boolean).join('\n');
    const request=tasks.news?newsRequestContext(s,count):{world:s.world,profile:sim.profile,turn:count,tasks,recent:contextTranscript(s).filter(x=>x.role==='assistant').slice(-3).map(x=>x.body),currentNews:currentNews(s,sim).filter(x=>x.kind==='event')};
    const messages=[{role:'system',content:instructions},{role:'user',content:JSON.stringify(request)}];
-   const rawResult=unpack(await ask(s,messages,[tool],tasks.news?(tasks.units.length?'世界动态与建设推荐':'世界动态'):'建设推荐'));if(!rawResult)throw new Error('没有返回可解析结果');
+   const reply=await ask(s,messages,[tool],tasks.news?'世界动态':'建设推荐',tasks.news);
+   const rawResult=unpack(reply);
+   if(!rawResult)throw new Error(tasks.news?'世界动态没有返回可解析结果，请检查新闻模型的工具调用或 JSON 输出':'没有返回可解析结果');
+   if(tasks.news&&!Array.isArray(rawResult.news)&&!Array.isArray(rawResult.storyNews))throw new Error('世界动态未返回新闻列表，请检查模型输出格式');
    const result=tasks.news?mergeStoryNews(s,rawResult):rawResult;
    if(tasks.units.length){const applied=applyBackgroundResult(s,sim,{...tasks,news:false},result,count);if(!applied.accepted)throw new Error('后台生成依据已变化，请重新更新');commit(s,applied.simulation,0,[],diffs);sim=simOf(s);unfinishedUnits=[];}
-   if(tasks.news){const applied=applyBackgroundResult(s,sim,{...tasks,units:[]},result,count);if(!applied.accepted)throw new Error('后台生成依据已变化，请重新更新');commit(s,applied.simulation,0,[],diffs);}
+   if(tasks.news){const applied=applyBackgroundResult(s,sim,{...tasks,units:[]},result,count);if(!applied.accepted)throw new Error('后台生成依据已变化，请重新更新');commit(s,applied.simulation,0,[],diffs);
+    if(applied.simulation.news.error)await turnLog('[simulation-background] '+applied.simulation.news.error);
+   }
    return diffs;
   }catch(error){sim=simOf(s);const message=String(error.message||error);if(tasks.news)sim.news.error=message;for(const task of unfinishedUnits){const unit=sim.management.units.find(x=>x.id===task.unitId);if(unit)unit.recommendationError=unit.name+'：'+message;}commit(s,sim,0,[],diffs);await turnLog('[simulation-background] '+message);return diffs;}
  }
@@ -126,6 +144,14 @@ reg('simulationUnitAutoSettle',async({gameId,unitId,autoSettle})=>{const s=await
  reg('simulationPrepare',async({gameId,sourceText,initialUpdates})=>{const s=await loadState(gameId);if(s.phase==='play')throw new Error('游玩中请通过正文更新资料');if(initialUpdates){const r=applySimulationUpdates(simOf(s),initialUpdates,0,true);if(r.issues.length)throw new Error(r.issues.join('；'));r.simulation.setupReady=true;r.simulation.setupBasis=preparationBasis(s,r.simulation);commit(s,r.simulation,r.personalDelta,r.items);syncSkills(s,r.simulation,[]);}else{const view=clone(s);if(sourceText){let parsed=null;try{parsed=JSON.parse(String(sourceText));}catch{}if(parsed&&typeof parsed==='object'){if(parsed.world)view.world=parsed.world;if(parsed.protagonist)view.protagonist=parsed.protagonist;if(parsed.extraInfo!=null)view.extraInfo=parsed.extraInfo;if(Array.isArray(parsed.npcs))view.npcs=parsed.npcs;}view.parseInput={...(view.parseInput||{}),character:String(sourceText)};}const n=simOf(view);n.setupReady=false;view.simulation=n;await prepareInitial(view);s.simulation=view.simulation;s.npcs=view.npcs;if(Array.isArray(view.实体资产))s.实体资产=clone(view.实体资产);syncSkills(s,s.simulation,[]);}await saveState(s);return withKeyStatus(s);});
  reg('simulationPreview',async({gameId,actions})=>{const s=await loadState(gameId);const result=await prepareTurn(s,actions,'');return {ok:true,reports:result?.result?.reports||[],units:result?.result?.simulation.management.units||[]};});
  reg('simulationSettle',async({gameId,unitIds,period,preview=true,actionId,expectedResults})=>{const s=await loadState(gameId),sim=simOf(s);if(!sim.settings.managementEnabled)throw new Error('经营未开启');const ids=rows(unitIds);if(!ids.length)throw new Error('请选择经营单位');const results=ids.map(id=>previewSettlement(sim.management,id,period));if(preview)return {ok:true,results};if(expectedResults&&!same(expectedResults,results))throw new Error('结算资料已变化，请重新预览');const r=executeManagement(sim.management,{id:str(actionId)||'settlement:'+createHash('sha256').update(JSON.stringify([gameId,ids,period])).digest('hex').slice(0,24),type:'settlePeriod',unitIds:ids,period});sim.management=r.management;recordDirect(s,sim,r.personalDelta);await saveState(s);return withKeyStatus(s);});
+ // 已开局的新闻设置不经过通用资料导入或技能同步，也不把保存动作记成一次刷新。
+ reg('simulationNewsSettings',async({gameId,worldNewsEnabled,worldNewsInterval,worldNewsRetryInterval})=>{
+  const s=await loadState(gameId),sim=simOf(s);
+  if(!sim.enabled)throw Error('当前存档未开启通用模拟');
+  const {settings}=updateSimulationSettings(sim,{settings:{worldNewsEnabled,worldNewsInterval,worldNewsRetryInterval}});
+  const diffs=[{path:['simulation','settings'],to:settings}];applyDiffs(s,diffs);
+  rememberManual(s,diffs);await saveState(s);return withKeyStatus(s);
+ });
  reg('simulationRefresh',async({gameId,kind,unitId})=>{const s=await loadState(gameId),diffs=[],target=str(unitId);if(kind==='recommendations'&&target&&!simOf(s).management.units.some(u=>u.id===target))throw Error('经营单位已变化，请重新选择');await refresh(s,{force:true,kind:kind==='recommendations'?'recommendations':'news',unitId:target,diffs});rememberManual(s,diffs);await saveState(s);if(kind==='recommendations'){const error=simOf(s).management.units.filter(u=>!target||u.id===target).map(u=>u.recommendationError).filter(Boolean);if(error.length)throw Error(error.join('；'));}return withKeyStatus(s);});
 
  reg('simulationClaim',async({gameId,taskId})=>{const s=await loadState(gameId),result=previewSimulationActions(simOf(s),[{id:'claim:'+String(taskId),type:'claimTask',taskId}],s.story?.current_message_index||0);recordDirect(s,result.simulation,result.personalDelta,result.items);await saveState(s);return withKeyStatus(s);});

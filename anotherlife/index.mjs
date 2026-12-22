@@ -74,7 +74,7 @@ import { execFile } from 'node:child_process';
 const P = 'dsh-tavern-simulator/';
   // phone：手机里的短信／微信／微博文字生成。单独一档 —— 它便宜、量大，
   // 不该跟结算抢同一个模型。留空则退回主模型。
-  const KEY_SLOTS = ['retrieve', 'settle', 'summary', 'assistant', 'planner', 'phone', 'weibo'];
+  const KEY_SLOTS = ['retrieve', 'settle', 'summary', 'assistant', 'planner', 'news', 'phone', 'weibo'];
 
 /** 每次改动宿主侧都改一下这个版本号：ping 会回报它，用来确认 Tavern 到底加载的是哪一版 */
 const REV = (() => {
@@ -394,6 +394,7 @@ const WEAR_KEYS = ['头部', '上衣', '内衣', '内裤', '下衣', '袜子', '
     // 微博热搜：打开微博时按游戏内日期生成（一天一次），独立槽位便于配便宜模型
     weibo: { baseURL: '', model: '' },
     planner: { baseURL: '', model: '' },
+    news: { baseURL: '', model: '' },
         // 基线：无论检索结果如何都会注入的字段。
         // 出生地放在这里 —— 它是「随时可能被聊到」的常识性信息（口音、老家、过节去哪儿），
         // 靠检索挑的话，玩家这轮没提家乡就永远轮不到它，AI 等于不知道。
@@ -5598,6 +5599,7 @@ const TOKEN_DEFAULTS = {
   parse: 8000,         // 创角解析（主角＋名册）
   realInfo: 8000,      // 真人资料补全
   oracle: 16000,        // 神谕类追问
+  news: 20000,          // 世界动态（含思考）
   planner: 12000,       // 剧情讨论、弧线整理与手动评估
   misc: 4000,          // 其他零散调用
 };
@@ -5773,9 +5775,12 @@ const STYLE_NOTES_DEFAULT = [
   }
 
   async function callSlotRecord(s, slot, messages, opts) {
-    opts = modelRequestOptions(s, slot, opts || {});
-    let cfg = (s.config && s.config[slot]) || {};
-    if (!cfg.model && !cfg.baseURL && ['phone', 'assistant', 'planner'].includes(slot)) {
+    // 新闻未指定模型时继承原结算渠道（含旧版凭据），预算与思考档仍可单独设置。
+    const inheritNews = slot === 'news' && !s.config?.news?.model && !s.config?.news?.baseURL && !!s.config?.settle?.model;
+    const modelSlot = inheritNews ? 'settle' : slot;
+    opts = modelRequestOptions(s, inheritNews && s.config?.reasoning?.news == null ? 'settle' : slot, opts || {});
+    let cfg = (s.config && s.config[modelSlot]) || {};
+    if (!cfg.model && !cfg.baseURL && ['phone', 'assistant', 'planner', 'news'].includes(slot)) {
       const main = adm && adm.currentSelection();
       if (main && main.provider && main.model) cfg = Object.assign({}, cfg, { provider: main.provider, model: main.model });
     }
@@ -5796,7 +5801,7 @@ const STYLE_NOTES_DEFAULT = [
         } catch (e) {
           // 有些 provider 不认 tools，传了直接报错。去掉 tools 重试一次，
           // 让纯文本解析那条路接管 —— 不能因为一个增强功能把结算整体搞挂。
-          if (!opts.tools || !/tool|function.?call|不支持工具/i.test(String(e && e.message || e))) throw e;
+          if (slot === 'news' || !opts.tools || !/tool|function.?call|不支持工具/i.test(String(e && e.message || e))) throw e;
           await apiLog(
             '[槽位·' + tag + '] ' + who + ' → 工具调用失败（' + String((e && e.message) || e).slice(0, 60) + '），改走纯文本',
             t0
@@ -5845,7 +5850,7 @@ const STYLE_NOTES_DEFAULT = [
     }
 
     async function slotOnce() {
-    const key = await resolveKey(slot);
+    const key = await resolveKey(modelSlot);
     const url = String(cfg.baseURL).replace(/\/+$/, '') + '/chat/completions';
     const body = {
       model: cfg.model,
@@ -5895,6 +5900,7 @@ const STYLE_NOTES_DEFAULT = [
     }
     if (!res.ok) throw new Error('HTTP ' + res.status + '：' + String(text).slice(0, 500));
     const data = JSON.parse(text);
+    if (slot === 'news' && data.choices?.[0]?.finish_reason === 'length') throw new Error('世界动态输出被截断，请调高新闻输出上限或降低思考强度');
     const c = data.choices && data.choices[0] && data.choices[0].message;
     return c ? c.content || '' : '';
     }
@@ -8838,7 +8844,7 @@ if (微博新条.length) {
     currentModel: async () => ({ ...(adm?.currentSelection?.() || {}), reasoningEffort: reasoningFor({ config: ((await readJson(SETTINGS_FILE)) || {}).config || {} }, 'writingStyle') }), invalidate: () => { skillCache = { at: 0, id: '', body: '' }; },
     selectedId: async () => String(((await readJson(SETTINGS_FILE)) || {}).writingSkillId || ''), log: turnLog });
   ctx.effect(() => () => writingStyles.dispose());
-  const genericHost = createGenericHost({ reg, loadState, saveState, withKeyStatus, applyDiffs, callSlot, callMainModel, pickToolCall, parseJsonLoose, turnLog, beginRun, endRun, RUNNING });
+  const genericHost = createGenericHost({ reg, tokOf, loadState, saveState, withKeyStatus, applyDiffs, callSlot, callMainModel, pickToolCall, parseJsonLoose, turnLog, beginRun, endRun, RUNNING });
   const creationHost = createCreationHost({reg,loadState,saveState,withKeyStatus,normProtag,parseNatural:args=>parseNaturalData(args),genericHost,callSlot,callMainModel,pickToolCall,parseJsonLoose,seedInitialAssets,seedInitialFriends,beginRun,endRun,RUNNING,setProg,clothingReferences:async s=>[{name:'鞋袜详情写作',content:await wearDetailReference(s.gameId,true)},...refBlocks(await loadRefs(s.gameId),isAncientWorld(s)?'衣柜·古风':'衣柜·现代').filter(b=>!/内衣|内裤|文胸|胸罩|情趣|性感|透明|气味|足控|私处|露出/.test(b.content||'')).slice(0,6).map(b=>({name:b.name,content:String(b.content||'').slice(0,1000)}))].filter(b=>b.content)});
   SETTLE_TOOL.parameters.properties.resetIncomeBaseline={type:'boolean',description:'明确为穿越、转世或重设时间时标记true，只重置原固定收支基准，不追算跳过年代；正常时间推进不填。'};
 
