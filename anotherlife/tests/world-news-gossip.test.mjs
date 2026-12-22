@@ -18,3 +18,19 @@ test('正式刷新只带证据所需最近正文，不带其他主角私有资�
 test('正式正文与结算请求不泄漏传闻，公开大事仍可使用',async()=>{const{e}=await rig();try{const r=await e.call('generateStory',{gameId:'test',input:'继续整理日程。'});assert.equal(requests(e).length,0);for(const req of e.requests)assert.doesNotMatch(JSON.stringify(req),new RegExp(RUMOR));const game=e.requests.find(req=>(req.tools||[]).some(t=>t.name==='game')),settle=e.requests.find(req=>String(req.system).includes('后台变量结算器'));assert.ok(game&&settle);assert.match(JSON.stringify(game),new RegExp(EVENT));assert.doesNotMatch(r.transcript.at(-1).body,new RegExp(RUMOR));assert.equal(r.npcs.length,0);assert.equal(r.simulation.news.items.filter(x=>x.kind==='rumor').length,5);}finally{e.cleanup();}});
 test('玩家主动写入的传闻内容可以随本轮输入发送，不自动补其他传闻',async()=>{const{e}=await rig();try{await e.call('generateStory',{gameId:'test',input:'根据'+RUMOR+'，我去打听公开活动。'});const game=e.requests.find(req=>(req.tools||[]).some(t=>t.name==='game'));assert.match(JSON.stringify(game.messages),new RegExp(RUMOR));assert.doesNotMatch(game.system,new RegExp(RUMOR));}finally{e.cleanup();}});
 test('旧混合入口拆成经营和新闻独立请求，经营失败不污染新闻输入',async()=>{const{e,s}=await rig();try{s.simulation.settings.managementEnabled=true;s.simulation.management.units=[{id:'unit:private',name:PLAYER+'经营单位',kind:'company',currency:'CNY',balance:1000,balanceKnown:true}];const calls=[],host=createGenericHost({reg(){},loadState:async()=>s,saveState:async()=>{},withKeyStatus:x=>x,applyDiffs:e.api.applyDiffs,callSlot:async(_s,_slot,messages,opts)=>{calls.push({messages,tools:opts.tools});return{text:JSON.stringify(news())};},pickToolCall:()=>null,parseJsonLoose:JSON.parse,turnLog:async()=>{},beginRun:()=>({}),endRun(){},RUNNING:new Map()});await host.refresh(s,{turnCount:1,force:true});assert.equal(calls.length,2);const newsCall=calls.find(req=>req.tools[0].parameters.properties.news),unitCall=calls.find(req=>req.tools[0].parameters.properties.units);assert.ok(newsCall&&unitCall);const newsPayload=JSON.parse(newsCall.messages[1].content);assert.doesNotMatch(JSON.stringify({...newsPayload,storySources:[]}),new RegExp(PLAYER+'|'+RUMOR));assert.equal(newsPayload.storySources.length,1);assert.doesNotMatch(JSON.stringify(unitCall),new RegExp(RUMOR));assert.equal(s.simulation.news.items.length,10);assert.equal(s.protagonist.金钱,1000);}finally{e.cleanup();}});
+
+test('娱乐传闻按看点选题，不把未官宣当卖点；默认与自定义新闻请求均保留来源和栏目边界',async()=>{
+ const {e}=await rig();
+ try{
+  for(const custom of [false,true]){
+   if(custom)await e.call('promptSave',{key:'news',text:'自定义口吻：用老朋友的语气。'});
+   await e.call('simulationRefresh',{gameId:'test',kind:'news'});
+   const calls=requests(e);assert.equal(calls.length,custom?2:1);
+   const {system}=calls.at(-1);
+   if(custom)assert.match(system,/自定义口吻：用老朋友的语气/);
+   assert.equal(system.split('【娱乐圈全局八卦】').length,2);
+   for(const term of ['只管普通 news 的 rumor 栏','公开名场面','只剩排期就让位','不限题材','像聊天','反差到了就收','篇幅随料走','不拿沉默当证据','禁止杜撰信源','不能升级成实锤','未经证实的消息绝不写进大事','sourceEvidence','不等于公开曝光'])assert.ok(system.includes(term),term);
+   assert.doesNotMatch(system,/前3条头条各|甜的、好笑的、打脸的都要有/);
+  }
+ }finally{e.cleanup();}
+});
