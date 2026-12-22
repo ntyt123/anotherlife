@@ -1,6 +1,19 @@
 // 纯文本投影，行号指向原文；不写回标记，不调用模型。
 export const lyricCredits=['作词','作曲','编曲','演唱'];
 export const lyricHeading=/^(?:\[|【|（|\()?(?:主歌|副歌|预副歌|桥段|尾声|前奏|间奏|间唱|尾奏|verse|pre[- ]?chorus|chorus|bridge|intro|outro|hook|refrain|rap)\s*(?:[一二三四五六]|\d+|[AB])?(?:\]|】|）|\))?[:：]?$/i;
+// 只认专用行首标记；说明和简谱留在原文与完整收藏，不参与首句取名和词行计数。
+export const lyricGuide=/^〔(拍感|配器|旋律|哼唱)〕/;
+const sungLine=x=>x.trim()&&!lyricHeading.test(clean(x))&&!lyricGuide.test(x.trim());
+export const lyricLineCount=body=>body.split('\n').filter(sungLine).length;
+export function lyricPlain(body){
+ const lines=body.split('\n');
+ const out=[];
+ for(const [i,line] of lines.entries()){
+  if(lyricGuide.test(line.trim()))continue;
+  out.push(lines[i+1]?.trim().startsWith('〔哼唱〕')?line.replaceAll('／',''):line);
+ }
+ return out.join('\n');
+}
 const fence=/^[:：]{3}\s*([a-z_]*)\s*$/i;
 const clean=x=>x.trim().replace(/^#{1,5}\s+|^>\s*|^[♪♫]+\s*|\s*[♪♫]+$/g,'').replace(/^\*\*(.+)\*\*$/,'$1').trim();
 const credit=/^(歌名|曲名|作词|作曲|编曲|演唱|原唱|歌手|词|曲)\s*[:：]\s*(.+)$/;
@@ -26,7 +39,7 @@ export function lyricSpans(text){
  const lines=String(text||'').split(/\r?\n/),out=[];
  const add=(start,end,content,strong)=>{
   const song=lyricFields(content);
-  if(song.body&&song.body.split('\n').some(x=>x.trim()&&!lyricHeading.test(clean(x))))out.push({...song,start,end,strong});
+  if(song.body&&song.body.split('\n').some(sungLine))out.push({...song,start,end,strong});
  };
  for(let i=0;i<lines.length;){
   const raw=lines[i].trim(),mark=raw.match(fence);
@@ -90,11 +103,11 @@ export function lyricMark(body){
  for(let i=0;i<s.length;i++)hash=(Math.imul(hash,31)+s.charCodeAt(i))|0;
  return s.length+':'+hash;
 }
-export function lyricTitle(song){return song.title.trim()||song.body.split('\n').map(clean).find(x=>x&&!lyricHeading.test(x))?.slice(0,50)||'未命名歌曲';}
+export function lyricTitle(song){return song.title.trim()||lyricPlain(song.body).split('\n').map(clean).find(sungLine)?.slice(0,50)||'未命名歌曲';}
 export function lyricInfo(it){
  if(!it.lyric)return null;
  const text=String(it.body||''),source=it.lyric.source;
- return {id:it.id,title:String(it.title||''),bookId:it.bookId,category:it.category,updatedAt:it.updatedAt,mark:lyricMark(text),lines:text.split('\n').filter(x=>x.trim()&&!lyricHeading.test(clean(x))).length,
+ return {id:it.id,title:String(it.title||''),bookId:it.bookId,category:it.category,updatedAt:it.updatedAt,mark:lyricMark(text),lines:lyricLineCount(text),
   source:source&&Number.isSafeInteger(source.seq)?{seq:source.seq,version:String(source.version||''),date:String(source.date||'')}:null,
   meta:Object.fromEntries([...lyricCredits,'原唱'].filter(k=>typeof it.lyric.meta?.[k]==='string').map(k=>[k,it.lyric.meta[k]]))};
 }

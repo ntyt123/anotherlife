@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHarness,clone} from './harness.mjs';
 import {loadClient} from './client-harness.mjs';
-import {lyricSpans,lyricGroups,lyricSource,lyricMark} from '../lib/lyrics.mjs';
+import {lyricSpans,lyricGroups,lyricSource,lyricMark,lyricPlain,lyricTitle,lyricLineCount} from '../lib/lyrics.mjs';
 import {lyricRows,lyricMatches,createLyricViews,LYRIC_CSS} from '../lib/lyrics-client.js';
 import {splitStory} from '../lib/story-parser.mjs';
 const stanza=n=>':::lyrics\n歌名：纸飞机\n作词：乔芒\n演唱：叶扬\n\n[主歌]\n'+Array.from({length:n},(_,i)=>'窗外的风把页码翻到第'+(i+1)+'行').join('\n')+'\n\n[副歌]\nCome home, my little kite\n渡过第七座桥\n:::';
@@ -87,7 +87,21 @@ test('真实 App 仅处理叙事，选区可手动提取，扫描覆盖未加载
  dialog=walk(c.render().tree).find(n=>n.type?.name==='Collect');assert.deepEqual(clone(dialog.props.draft.rows.map(x=>x.source.seq)),[0,20]);assert.equal(e.requests.length,0);assert.ok(calls.every(x=>/ping|lyric-index/.test(x)));
 });
 test('普通正文和工具正文都要求歌词格式、禁止强加歌曲',async t=>{
- const {e,s}=await rig(t);for(const toolMode of [false,true]){s.config.toolMode=toolMode;const prompt=await e.api.storySystemPrompt(s,'去上班',{all:true});assert.match(prompt,/:::lyrics/);assert.match(prompt,/不为格式添加歌曲/);}
+ const {e,s,call}=await rig(t);
+ for(const override of [false,true]){
+  if(override)await call('promptSave',{key:'output',text:'【输出格式】自定义输出样本'});
+  for(const toolMode of [false,true]){
+   s.config.toolMode=toolMode;const prompt=await e.api.storySystemPrompt(s,'去上班',{all:true});
+   if(override)assert.match(prompt,/自定义输出样本/);
+   for(const part of [':::lyrics','不为格式添加歌曲','〔拍感〕','〔配器〕','〔旋律〕','〔哼唱〕','重音','换气','清唱','断句','音节','每小节拍数','不照搬','试唱示意'])assert.ok(prompt.includes(part),part);
+   assert.equal(prompt.split('【歌曲呈现 · 跟唱谱】').length,2);
+   const pairs=[...prompt.matchAll(/^(.+?／.+)\n〔哼唱〕([0-7 —／｜]+)$/gm)];assert.equal(pairs.length,2);
+   for(const [,line,notes] of pairs){
+    assert.deepEqual(line.split('／').map(x=>x.length),notes.split('／').map(x=>x.replace(/[^1-7]/g,'').length));
+    assert.deepEqual(notes.split('｜').map(x=>x.replace(/[ ／]/g,'').length),[4,4]);
+   }
+  }
+ }
 });
 
 import {createHistoryStorage} from '../lib/history-storage.mjs';
@@ -125,4 +139,48 @@ test('同名稿明确选更新后还需确认，默认不覆盖玩家笔记',asy
 test('并发确认同一首歌词只留一篇；指定其他笔记本不会创建默认歌词本',async t=>{
  const {save,call}=await rig(t);const song={...draft(),bookId:'default'};await Promise.all([save(song),save(song)]);
  const list=await call('notesList');assert.equal(list.items.length,1);assert.equal(list.books.length,1);assert.equal(list.items[0].bookId,'default');
+});
+
+const guidedSong=`:::lyrics
+演唱：叶扬
+〔拍感〕1=C，4/4，76 BPM
+[主歌]
+〔配器〕第一拍只有毡槌敲出的琴音。
+〔旋律〕从中音往上抬，尾字拖两拍，留一拍换气。
+雨声／落进杯底
+〔哼唱〕3 5 ／ 6 5 ｜ 3 2 — 0
+[副歌]
+〔配器〕唱到“天”时鼓刷才扫过来。
+〔旋律〕跳到高音，再一级一级走下来。
+天亮／就要出发
+〔哼唱〕5 1′ ／ 7 6 ｜ 5 3 — 0
+:::`;
+test('跟唱谱：分段听感与谱行默认展开，纯词去提示，原有标点保留，不把导语当歌名',()=>{
+ const raw='她戴好耳机。\n'+guidedSong+'\n她按下暂停。',part=lyricSpans(raw)[0];
+ assert.equal(lyricTitle(part),'雨声落进杯底');assert.equal(lyricLineCount(part.body),2);
+ assert.equal(lyricPlain(part.body),'[主歌]\n雨声落进杯底\n[副歌]\n天亮就要出发');
+ assert.equal(lyricPlain('旧词／原样\n配器：唱出这一句'),'旧词／原样\n配器：唱出这一句');
+ assert.equal(lyricSpans(':::lyrics\n[前奏]\n〔配器〕一声钢琴。\n〔旋律〕上行。\n:::').length,0);
+ assert.equal(splitStory(raw+'\n[行动选项]\n[稳健路线] 继续播放').body,raw);
+ for(const note of [false,true]){
+  const view=mount('Card',{song:part,note}),tree=view(),cls=key=>walk(tree).filter(n=>n.props.className===key);
+  assert.equal(cls('sim-song-tune').length,2);assert.equal(cls('sim-song-guide').length,5);
+  assert.match(text(tree),/do re mi/);assert.match(text(tree),/雨声／落进杯底/);assert.equal(text(cls('sim-song-chorus')),'天亮／就要出发');
+  if(!note){by(tree,'阅读模式').props.onClick();assert.match(text(walk(view()).find(n=>n.props.role==='dialog')),/5 1′ ／ 7 6/);}
+ }
+ assert.doesNotMatch(text(mount('Card',{song:draft()})()),/do re mi/);
+});
+test('跟唱谱随收藏全文保存，索引只计唱词，重读和去重不改正式剧情',async t=>{
+ const {s,e,call,save}=await rig(t);s.transcript=[turn(0,guidedSong)];e.seed('test',s);const before=e.getState('test');
+ const row=draft(s.transcript[0]),saved=(await save(row)).results[0].item;
+ assert.equal(saved.lines,2);assert.equal(saved.title,'雨声落进杯底');assert.equal(saved.meta.演唱,'叶扬');
+ assert.equal((await call('notesGet',{id:saved.id})).body,row.body);assert.equal((await save(row)).results[0].duplicate,true);
+ assert.deepEqual(e.getState('test'),before);assert.equal(e.requests.length,0);
+});
+test('只重写也收到跟唱格式，模型桩返回的配器、简谱及断句原样落档',async t=>{
+ const body='她轻轻数了四拍。\n'+guidedSong+'\n尾音散尽，她把手从琴键上挪开。';
+ const e=await createHarness({stream:()=> (async function*(){yield{type:'text-delta',index:0,text:body};yield{type:'finish',reason:{kind:'stop'}};})()});t.after(e.cleanup);
+ const s=e.api.defaultState();s.phase='play';s.config.toolMode=false;s.transcript=[turn(0,body)];s.story.current_message_index=1;e.seed('test',s);
+ await e.call('regenFrom',{gameId:'test',seq:0,rewrite:true});assert.equal(e.requests.length,1);
+ assert.match(e.requests[0].system,/跟唱谱/);assert.match(e.requests[0].system,/〔配器〕/);assert.equal(e.getState('test').transcript[0].body,body);
 });
