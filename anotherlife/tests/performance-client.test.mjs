@@ -55,6 +55,7 @@ test('性能分组默认折叠，展开读取最近耗时且不改变状态', as
     return state;
   });
   client.render().functions.openGenericTab('settings');
+  walk(client.render().tree).find(n=>n.props?.className==='sim-setting-nav').kids.flat()[5].props.onClick();
   const before = JSON.stringify(state), details = walk(client.render().tree).find(node => cls(node, 'sim-performance'));
   assert.ok(details); assert.equal(details.props.open, false);
   const node = { open: true }; details.props.onToggle({ currentTarget: node });

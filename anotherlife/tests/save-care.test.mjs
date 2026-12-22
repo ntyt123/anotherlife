@@ -105,6 +105,7 @@ test('实际设置页体检预览：待核实项不自动勾选，取消不写�
   c.render().functions.initLoaded(s);c.render().functions.openGenericTab('play');
   const story=content(c.render().tree);assert.doesNotMatch(story,/到「星途模拟」页打开开关/);assert.match(story,/其他资料提示仍可见/);
   c.render().functions.openSettings();
+  walk(c.render().tree,n=>n.props?.className==='sim-setting-nav')[0].kids.flat()[4].props.onClick();
   const tree=()=>c.render().tree, button=label=>walk(tree(),n=>content(n)===label && (n.type==='button'||typeof n.type==='function'))[0];
   await button('开始检查').props.onClick();assert.match(content(tree()),/主角 · 当前地点/);
   const click=()=>button('备份并修复所选（2）').props.onClick();let done=click();button('取消').props.onClick();await done;assert.equal(calls.some(([n])=>n.endsWith('/repair-save')),false);

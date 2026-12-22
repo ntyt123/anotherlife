@@ -1226,6 +1226,16 @@ function createCPPanel(React) {
       '.sim-fact[open]>summary{margin-bottom:4px}',
       '.sim-fact-b{font-size:var(--sim-fs-2);color:var(--sim-t2);white-space:pre-wrap;line-height:1.6;word-break:break-word}',
       '.sim-body{flex:1;overflow:auto;padding:12px}',
+      '.sim-setting-nav,.sim-setting-bar{display:flex;align-items:center;gap:6px;padding:8px 12px;background:var(--sim-bg2);flex:none;min-width:0}',
+      '.sim-setting-nav{overflow-x:auto;border-bottom:1px solid var(--sim-bd);scrollbar-width:thin;overscroll-behavior-x:contain}',
+      '.sim-setting-nav button{flex:0 0 auto;min-height:38px;min-width:64px;padding:6px 14px;border:none;border-radius:9px;font:inherit;color:var(--sim-t2);background:transparent;cursor:pointer}',
+      '.sim-setting-nav button[aria-pressed=true]{color:var(--sim-acfg);background:var(--sim-ac);font-weight:600}',
+      '.sim-setting-bar{border-top:1px solid var(--sim-bd);flex-wrap:wrap;padding-bottom:max(8px,env(safe-area-inset-bottom))}',
+      '.sim-setting-bar span{flex:1;min-width:5em;font-size:var(--sim-fs-2);color:var(--sim-t2);overflow-wrap:anywhere}',
+      '.sim-settings,.sim-setting-pane,.sim-setting-pane .sim-card{min-width:0;overflow-wrap:anywhere}.sim-setting-pane[hidden]{display:none}',
+      '.sim-setting-pane>p,.sim-setting-pane .sim-card>p{margin:0 0 10px}.sim-setting-help{padding:8px 0}.sim-setting-help summary{cursor:pointer;color:var(--sim-ac);margin-bottom:6px}',
+      '.sim-setting-danger>summary{color:var(--sim-err)}.sim-repair-actions{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-bottom:6px}',
+      '@media(max-width:600px){.sim-setting-nav,.sim-setting-bar{padding-inline:8px;gap:4px}.sim-setting-nav button{padding:6px 11px;min-width:56px;min-height:42px}.sim-setting-bar .sim-btn{padding:8px}.sim-setting-pane .sim-group-b{padding:10px}.sim-setting-pane .sim-card{padding:10px}.sim-setting-pane select,.sim-setting-pane input{max-width:100%;min-width:0;box-sizing:border-box}.sim-setting-pane .sim-grid{grid-template-columns:minmax(0,1fr)}.sim-setting-pane .sim-slot-row{grid-template-columns:repeat(2,minmax(0,1fr))}.sim-setting-pane .sim-slot-row .k,.sim-setting-pane .sim-slot-msg{grid-column:1/-1}.sim-setting-pane .sim-snap{flex-wrap:wrap}.sim-setting-pane .sim-snap .nm{flex-basis:100%;white-space:normal}.sim-setting-pane .sim-tok-row{flex-wrap:wrap}.sim-setting-pane .sim-tok-row .h{flex-basis:100%;white-space:normal}}',
       '.sim-card{background:var(--sim-bg2);border:1px solid var(--sim-bd);border-radius:12px;padding:16px;margin-bottom:10px}',
       // 设定页的分组：整组可折叠，标题行右侧显示当前值摘要
       '.sim-group{background:var(--sim-bg2);border:1px solid var(--sim-bd);border-radius:12px;margin-bottom:10px;overflow:hidden}',
@@ -5779,7 +5789,6 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
           };
           const [draft, setDraft] = React.useState(null);
           React.useEffect(()=>{if(state?.phase!=='character'||!Array.isArray(draft?.npcs))return;setDraft(current=>{const npcs=withActorIds(current.npcs);return npcs.every((x,i)=>x===current.npcs[i])?current:{...current,npcs};});},[state?.phase,draft?.npcs]);
-          const [bfNote, setBfNote] = React.useState('');
           // 正在刷新穿着的角色名（空 = 没在刷）
           const [secretsBusy, setSecretsBusy] = React.useState('');
           const [wearBusy, setWearBusy] = React.useState('');
@@ -5788,6 +5797,19 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
           const [relSelected, setRelSelected] = React.useState(null);
           const [relZoom, setRelZoom] = React.useState(1);
           const [tab, setTab] = React.useState('setup');
+          const [settingPage, setSettingPage] = React.useState('常规');
+          const [writingVisited, setWritingVisited] = React.useState(false);
+          const [pendingRules, setPendingRules] = React.useState({});
+          const [rulesSaved, setRulesSaved] = React.useState(false);
+          React.useEffect(() => {
+            setSettingPage('常规'); setWritingVisited(false); setPendingRules({}); setRulesSaved(false);
+            setMaintenanceNote(''); setStInfo(null); setSnaps([]); setSlotPick({});
+          }, [gameId]);
+          React.useEffect(() => {
+            if (!rulesSaved) return;
+            const timer = window.setTimeout(() => setRulesSaved(false), 2400);
+            return () => window.clearTimeout(timer);
+          }, [rulesSaved]);
           const [busy, setBusy] = React.useState(false);
           const [stopping, setStopping] = React.useState(false);
           const stopRequestRef = React.useRef(false);
@@ -5951,13 +5973,8 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
         }, [wbMineKey]);
         // 「我」那一页的数据（主角资料 + 最近 10 轮的微博）
         const [phoneMe, setPhoneMe] = React.useState(null);
-        // 重建历史小结的进行中标记
-        const [rebuildBusy, setRebuildBusy] = React.useState(false);
         const [maintenanceNote, setMaintenanceNote] = React.useState('');
-        // 补电话进行中
-        const [phoneFillBusy, setPhoneFillBusy] = React.useState(false);
-        // 补电话跑完的结果（补了几个 / 留空几个 / 存档路径）
-        const [phoneFillInfo, setPhoneFillInfo] = React.useState(null);
+        const [legacyBusy, setLegacyBusy] = React.useState(false);
         const [phoneContactCache, setPhoneContactCache] = React.useState({});
         const [phoneThreadId, setPhoneThreadId] = React.useState('');
         const [phoneMsgs, setPhoneMsgs] = React.useState([]);
@@ -6066,13 +6083,14 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
           dataRepairRef.current = true;
           const gid = String(gameId);
           try {
-            if (!await ask('核对已有剧情的普通衣着、房屋和公司资料？会调用一次结算模型，不会猜金额调整余额。')) return;
+            if (!await ask('核对缺失的人物资料、普通衣着、房屋和公司资料？会调用结算模型并写入本局，可能产生费用。')) return;
             if (String(activeGameRef.current) !== gid) return;
             setDataRepairBusy(true);
             const r = await run(call('repairBasicData', {}, gid));
             if (String(activeGameRef.current) !== gid) return;
             const info = r && r.dataMaintenance;
             setMaintenanceNote(info?.wardrobe?.missing?.length ? '服装未补齐：' + info.wardrobe.missing.map(x => x.姓名 + '（' + x.why + '）').join('、') : info?.issues?.length ? '资料已核对，仍有' + info.issues.length + '项需确认' : info?.called === false ? '资料已齐全' : '资料已核对');
+            await loadQuality();
           } catch (e) { if (String(activeGameRef.current) === gid) setMaintenanceNote('核对未完成：' + msg(e)); }
           finally { dataRepairRef.current = false; if (String(activeGameRef.current) === gid) setDataRepairBusy(false); }
         }
@@ -6100,23 +6118,6 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
         React.useEffect(function(){phoneFeedEpoch.current++;phoneFeedSeq.current++;setPhoneFeed([]);setPhoneFeedLoading(false);setPhoneFeedLoaded(false);setPhoneFeedError('');phoneGenRef.current={};setPhoneCompose(null);setPhoneCmtFor('');setPhoneCmtText('');setPhoneCmtTarget(null);setPhonePosting(false);setPhoneCommentBusy(false);setPhoneGenBusy(false);phonePostRef.current={};phoneCommentRef.current={};},[gameId]);
         // 正在全屏看哪一段剧情总结（-1 = 没开）
         const [sumView, setSumView] = React.useState(-1);
-  // 临时：生图探测（验证 agy-gemini-3.1-flash-image 能不能吐图片块）
-  const [probeBusy, setProbeBusy] = React.useState(false);
-  const [probeOut, setProbeOut] = React.useState('');
-
-  /** 临时：拿 summary 槽位的 provider 去试图像模型，结果原样摊在界面上 */
-  function probeImageNow() {
-    if (probeBusy) return;
-    setProbeBusy(true);
-    setProbeOut('');
-    const prov = String((state.config && state.config.summary && state.config.summary.provider) || 'gg');
-    run(call('probeImage', { provider: prov }, gameId))
-      .then(function (r) {
-        setProbeOut(JSON.stringify((r && r.汇总) || {}, null, 1) + '\n\n' + ((r && r.结果) || []).map(function (x) { return JSON.stringify(x, null, 1); }).join('\n---\n'));
-      })
-      .catch(function (e) { setProbeOut('失败：' + String((e && e.message) || e)); })
-      .finally(function () { setProbeBusy(false); });
-  }
 
         // 消息列表变化时贴底：只有本来就贴着底部才自动滚（用户翻历史时不打断）
         React.useEffect(function () {
@@ -6147,6 +6148,11 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
           const careGame = React.useRef(gameId); careGame.current = gameId;
           const oldDebutNotice = x => x?.step==='星途' && String(x.why).includes('到「星途模拟」页打开开关');
           const [qualityReport, setQualityReport] = React.useState(null);
+          React.useEffect(() => {
+            if (qualityReport?.revision!=null && Number(qualityReport.revision)!==Number(state?._revision||0)) {
+              setQualityReport(null); setRepairPicks([]);
+            }
+          },[gameId,state?._revision,qualityReport]);
           const [qualityBusy, setQualityBusy] = React.useState(false);
           const [qualitySeverity, setQualitySeverity] = React.useState('all');
           const [qualityCategory, setQualityCategory] = React.useState('all');
@@ -6272,7 +6278,7 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
           // 这里只能用 state / draft（在它们之后声明）—— dcfg 在提前 return 之后才定义，
           // 写进依赖数组会在首渲染时抛 Cannot access dcfg before initialization。
           React.useEffect(() => {
-              if (tab !== 'settings') return;
+              if (tab !== 'settings' || settingPage !== '模型') return;
               const cfg = (state && state.config) || {};
               ['retrieve', 'settle', 'summary', 'assistant', 'planner', 'news'].forEach((sl) => {
                   const c = (sl === 'news' && !cfg.news?.model ? cfg.settle : cfg[sl]) || {};
@@ -6335,7 +6341,7 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
                         });
                   }
               }
-          }, [tab, state, gameId, mainModel]);
+          }, [tab, settingPage, state, gameId, mainModel]);
           // 设定页的「主模型」切换：候选来自 DSH 已注册的 provider 与它们提供的模型
           const [mmC, setMmC] = React.useState(null); // { current, providers, models }
           const [mmPick, setMmPick] = React.useState({ provider: '', model: '' });
@@ -6517,12 +6523,9 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
             };
           }, [tab, !!busy, !!(stage && stage.stage), gameId]);
 
-          // 打开设定页时拉一次主模型候选与存档大小
           React.useEffect(() => {
-            if (tab !== 'settings') return;
-            if (!mmC) loadMainModels(false);
-            if (!stInfo) loadStateInfo();
-          }, [tab, !!mmC, !!stInfo]);
+            if (tab === 'settings' && settingPage === '模型' && !mmC) loadMainModels(false);
+          }, [tab, settingPage, !!mmC]);
 
           // 换世界线/重开时才重置播放水位（放在 effect 里，只在 gameId 变化时执行一次）
           React.useEffect(() => {
@@ -6601,11 +6604,10 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
    return () => window.clearTimeout(t);
  }, [findQ, state, shown, tab]);
  
- // 进设定页就刷一次快照列表（存过、删过要能看到最新的）
- React.useEffect(() => {
-   if (tab !== 'settings' || !state) return;
-   loadSnaps();
- }, [tab, state]);
+          React.useEffect(() => {
+            if (tab !== 'settings' || settingPage !== '存档' || !state) return;
+            loadSnaps(); loadStateInfo();
+          }, [tab, settingPage, gameId, state?._revision]);
  
  // 第一次打开浮窗时拉对话列表（消息由 loadThreads 顺带装进来）
  React.useEffect(() => {
@@ -6721,7 +6723,7 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
               let alive = true;
               call('getPerson', {}, gameId)
                   .then((r) => {
-                  if (alive && r && r.person) setPerson(String(r.person) === '2' ? '2' : '3');
+                  if (alive && r && r.person) setPerson(['1','2'].includes(String(r.person)) ? String(r.person) : '3');
                   })
                 .catch(() => {});
               return () => {
@@ -7321,11 +7323,11 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
           function loadStateInfo() {
             return call('stateInfo', {}, gameId)
               .then((r) => {
-                setStInfo(r || null);
+                if (activeGameRef.current===gameId) setStInfo(r || null);
                 return r;
               })
               .catch(() => {
-                setStInfo(null);
+                if (activeGameRef.current===gameId) setStInfo(null);
                 return null;
               });
           }
@@ -7496,10 +7498,10 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
           }
           /** 换叙述人称：存进全局设置，下一轮就按新的写 */
           function pickPerson(p) {
-            const v = String(p) === '2' ? '2' : '3';
+            const v = ['1','2'].includes(String(p)) ? String(p) : '3';
             setPerson(v);
             return call('savePerson', { person: v }, gameId)
-              .then((r) => setPerson(r && r.person === '2' ? '2' : '3'))
+              .then((r) => setPerson(['1','2'].includes(r?.person) ? r.person : '3'))
               .catch((e) => setErr(msg(e)));
           }
           /** 存破限词（textarea 用显式保存，不随敲字写盘） */
@@ -9391,6 +9393,7 @@ phoneApp('🔥', '微博', () => { setPhoneView('weibo'); phoneLoadHot(false); }
           function loadSnaps() {
             return call('snapList', {}, gameId)
               .then((r) => {
+                if (activeGameRef.current !== gameId) return;
                 setSnaps((r && r.items) || []);
                 setSnapMax(Number((r && r.max) || 10));
                 setSnapLoaded(true);
@@ -9425,7 +9428,7 @@ phoneApp('🔥', '微博', () => { setPhoneView('weibo'); phoneLoadHot(false); }
             ask('回到「' + name + '」？当前进度会被覆盖（会先留一份备份）。').then((ok) => {
               if (!ok) return;
               run(call('snapRestore', { id: id }, gameId), true)
-                .then(() => loadSnaps())
+                .then(() => { if (activeGameRef.current!==gameId) return; setPendingRules({}); setQualityReport(null); setMaintenanceNote(''); return loadSnaps(); })
                 .catch((e) => setErr('恢复失败：' + msg(e)));
             });
           }
@@ -14011,7 +14014,7 @@ function toggleFans(npc) {
             catch (error) { setErr(String(error?.message || error)); }
             finally { setQualityBusy(false); }
           };
-          const openQuality = () => { setTab('settings'); setOpen('quality', true); loadQuality(); };
+          const openQuality = () => { setTab('settings'); setSettingPage('存档'); setOpen('quality', true); loadQuality(); if (bodyRef.current) bodyRef.current.scrollTop=0; };
 
           const npcEditor = h(
             'div', null,
@@ -15149,14 +15152,15 @@ function toggleFans(npc) {
             // 紧凑模式：给「模型」组里那张合表用 —— 一行放一个槽位。
             // 说明塞进 title，鼠标悬停才看，不再每张卡都占一遍。
             if (row) {
-              return h(
+              const fallback = {news: dcfg.settle?.model ? '沿用结算模型' : '跟随主模型', settle:'不结算',summary:'不自动总结',weibo:'不生成热搜',retrieve:'未单独配置'}[slot] || '跟随主模型';
+                return h(
                 'div',
                 { className: 'sim-slot-row', key: slot },
                 h('span', { className: 'k', title: sub || title }, title),
                 h(
                   'select',
                   { className: 'sim-select', value: pick.provider || '', onChange: (e) => pickProvider(e.target.value) },
-                  h('option', { value: '' }, slot === 'news' ? '沿用结算模型' : '用主模型'),
+                  h('option', { value: '' }, fallback),
                   ((mmC && mmC.providers) || []).map((p) => h('option', { key: p.id, value: p.id }, p.name || p.id))
                 ),
                 h('select', {
@@ -15168,7 +15172,7 @@ function toggleFans(npc) {
                     else setPick({ model: v, manual: false });
                   },
                 },
-                  h('option', { value: '' }, slot === 'news' ? '沿用结算模型' : '用主模型'),
+                  h('option', { value: '' }, fallback),
                   candidates.map((m) => h('option', { key: m.id, value: m.id }, m.id)),
                   h('option', { value: '__manual__' }, '手动输入…')
                 ),
@@ -15200,7 +15204,7 @@ function toggleFans(npc) {
                 h(
                   Btn,
                   { primary: dirty, disabled: busy || slotBusy === slot || !dirty, onClick: applySlot },
-                  slotBusy === slot ? '…' : dirty ? '切换' : '同'
+                  slotBusy === slot ? '…' : dirty ? '切换' : '已应用'
                 ),
                 slotErr[slot]
                   ? h('span', { className: 'sim-slot-msg err' }, slotErr[slot])
@@ -15315,7 +15319,7 @@ function thinkDrifted(t) {
   return e > 40 && z < e * 0.5;
 }
 
-          const SET_OPEN_DEFAULT = { look: true, body: true, model: false, ctx: false, local: false, dev: false };
+          const SET_OPEN_DEFAULT = { person:true, look:true, body:true, model:true, ctx:true };
           const setOpen = (k, v) => writeUiPref('setopen-' + k, v ? '1' : '0');
           const isOpen = (k) => {
             const v = readUiPref('setopen-' + k, '');
@@ -15325,7 +15329,7 @@ function thinkDrifted(t) {
           const group = (k, title, summary, ...kids) =>
             h(
               'details',
-              { className: 'sim-group', open: isOpen(k), onToggle: (e) => setOpen(k, e.currentTarget.open) },
+              { key:k, className: 'sim-group', open: isOpen(k), onToggle: (e) => e.target===e.currentTarget && setOpen(k, e.currentTarget.open) },
               h('summary', null, title, summary ? h('span', { className: 'sum' }, summary) : null),
               h('div', { className: 'sim-group-b' }, ...kids)
             );
@@ -15363,19 +15367,25 @@ function thinkDrifted(t) {
           const qualityRows = (qualityReport?.issues || []).filter(issue => (qualitySeverity === 'all' || issue.severity === qualitySeverity) && (qualityCategory === 'all' || issue.category === qualityCategory));
           const qualityCategories = [...new Set((qualityReport?.issues || []).map(issue => issue.category))];
           const severityLabel = { error: '异常', review: '待核对', info: '提示' };
-          const qualityView = h('details', { className: 'sim-group sim-quality', open: isOpen('quality'), onToggle: event => { setOpen('quality', event.currentTarget.open); if (event.currentTarget.open) loadQuality(); } },
-            h('summary', null, '资料检查 · 存档体检与修复', h('span', { className: 'sum' }, qualityReport ? '异常 ' + qualityReport.summary.error + ' · 待核对 ' + qualityReport.summary.review + ' · 提示 ' + qualityReport.summary.info : '全局存档')),
+          const qualityView = h('details', { className: 'sim-group sim-quality', open: isOpen('quality'), onToggle: event => { if (event.target && event.target!==event.currentTarget) return; setOpen('quality', event.currentTarget.open); if (event.currentTarget.open && !qualityReport) loadQuality(); } },
+            h('summary', null, '资料检查 · 存档体检与修复', h('span', { className: 'sum' }, qualityReport ? '异常 ' + qualityReport.summary.error + ' · 待核对 ' + qualityReport.summary.review + ' · 提示 ' + qualityReport.summary.info : '本局 · 只读检查')),
             h('div', { className: 'sim-group-b' },
               h('style', null, '.sim-quality-summary{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;margin-bottom:9px}.sim-quality-count{padding:8px;border-radius:8px;text-align:center;border:1px solid var(--sim-bd);background:rgba(102,137,165,.05);cursor:pointer}.sim-quality-count strong{display:block;font-size:var(--sim-fs-5)}.sim-quality-filters{display:flex;gap:7px;flex-wrap:wrap;margin:8px 0}.sim-quality-filters select{padding:5px 8px}.sim-quality-list{display:flex;flex-direction:column;gap:6px}.sim-quality-row{padding:9px 10px;border:1px solid rgba(102,137,165,.14);border-radius:9px;background:rgba(102,137,165,.035)}.sim-quality-row-head{display:flex;align-items:center;gap:7px;flex-wrap:wrap}.sim-quality-severity{padding:1px 6px;border-radius:99px;font-size:10px;font-weight:700}.sim-quality-error{color:#9a4b43;background:rgba(154,75,67,.09)}.sim-quality-review{color:#8a6b32;background:rgba(138,107,50,.1)}.sim-quality-info{color:#52768f;background:rgba(82,118,143,.1)}.sim-quality-detail{margin-top:5px;line-height:1.65;color:var(--sim-t2);overflow-wrap:anywhere}.sim-quality-path{margin-top:4px;font-size:11px;opacity:.6;overflow-wrap:anywhere}.sim-quality-actions{margin-top:6px;display:flex;gap:6px}@media(max-width:520px){.sim-quality-summary{grid-template-columns:1fr 1fr 1fr}.sim-quality-row{padding:8px}}'),
               h('div', { className: 'sim-acts', style: { marginBottom: 8 } }, h('button', { className: 'sim-ibtn', disabled: qualityBusy, onClick: loadQuality }, qualityBusy ? '检查中…' : qualityReport ? '重新检查' : '开始检查')),
-              repair ? h('div',{className:'sim-quality-row',style:{marginBottom:10,minWidth:0,overflowWrap:'anywhere'}},
-                h('strong',null,'修复预览 · '+repair.rows.length+' 项'),
-                h('div',{className:'sim-hint'},'检查不写档、不调用模型。请核对下列变化；有歧义的项目默认不选。修复前会占用一个快照位。'),
+              h('p',{className:'sim-hint'},'检查不写档、不调用模型。旧版工具仅在检查发现对应缺项时显示。'),
+              repair?.rows.length ? h('div',{className:'sim-quality-row',style:{marginBottom:10,minWidth:0,overflowWrap:'anywhere'}},
+                h('div',{className:'sim-repair-actions'}, h('strong',null,'修复预览 · '+repair.rows.length+' 项'),
+                  h('button',{className:'sim-btn primary',disabled:busy||qualityBusy||legacyBusy||!repairPicks.length,onClick:applyRepair},'备份并修复所选（'+repairPicks.length+'）')),
+                h('div',{className:'sim-hint'},'请先核对下列变化。修复前会占用一个快照位，有歧义的项目默认不选。'),
                 h('div',{style:{maxHeight:'42vh',overflowY:'auto'}}, repair.rows.map((row,i)=>h('label',{key:i,style:{display:'block',padding:'6px 0'}},
                   h('input',{type:'checkbox',checked:repairPicks.includes(i),disabled:qualityBusy,onChange:e=>{const on=e.target.checked;setRepairPicks(prev=>on?[...prev,i]:prev.filter(x=>x!==i));}}),
-                  row.label,row.manual?' · 请核实':'',h('div',{className:'sim-quality-detail'},row.detail)))),
-                repair.rows.length ? h('button',{className:'sim-ibtn',disabled:busy||qualityBusy||!repairPicks.length,onClick:applyRepair},'备份并修复所选（'+repairPicks.length+'）') : null,
-                repair.tasks.length ? h('details',null,h('summary',null,'重点人物待补资料 · '+repair.tasks.length),h('div',{className:'sim-hint'},'随正常结算按正文依据补全，不编造、不在此处写入。'),repair.tasks.map((r,i)=>h('div',{key:i},r.姓名+'：'+r.缺项.join('、')))) : null) : null,
+                  row.label,row.manual?' · 请核实':'',h('div',{className:'sim-quality-detail'},row.detail))))
+              ) : repair ? h('div',{className:'sim-hint'},'暂无可自动修复的项目。') : null,
+                repair?.tasks.length ? h('details',null,h('summary',null,'重点人物待补资料 · '+repair.tasks.length),h('div',{className:'sim-hint'},'随正常结算按正文依据补全，不编造、不在此处写入。'),repair.tasks.map((r,i)=>h('div',{key:i},r.姓名+'：'+r.缺项.join('、')))) : null,
+              qualityReport?.maintenance?.basic > 0 ? h('details',{className:'sim-setting-help'},
+                h('summary',null,'AI 资料核对 · '+qualityReport.maintenance.basic+' 项候选 · 调用模型'),
+                h('div',{className:'sim-hint'},'仅按已有依据补人物、衣着或资产资料。可能产生费用，不属于上方的本地修复。'),
+                h(Btn,{disabled:busy||qualityBusy||dataRepairBusy||legacyBusy,onClick:repairBasicDataNow}, dataRepairBusy?'正在核对…':'核对资料')) : null,
               qualityReport ? h('div', null,
                 h('div', { className: 'sim-quality-summary' }, ['error', 'review', 'info'].map(severity => h('button', { className: 'sim-quality-count sim-quality-' + severity, key: severity, onClick: () => setQualitySeverity(severity) }, h('strong', null, qualityReport.summary[severity]), severityLabel[severity]))),
                 h('div', { className: 'sim-quality-filters' },
@@ -15407,13 +15417,86 @@ function thinkDrifted(t) {
               perfRows.length ? h('div', { className: 'sim-performance-list' }, perfRows.map((row, index) => h('div', { className: 'sim-performance-row' + (row.outcome === 'error' ? ' sim-performance-error' : ''), key: row.stage + ':' + row.at + ':' + index },
                 h('span', null, row.stage), h('span', { className: 'sim-performance-ms' }, row.ms + ' ms'), h('span', null, row.outcome === 'error' ? '失败' : '完成'), h('span', { className: 'sim-performance-time' }, new Date(row.at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }))))) : h('div', { className: 'sim-hint' }, '本次运行还没有性能记录。')));
 
-          const settingsView = h(
-            'div',
-            null,
-            h('div', { className: 'sim-hint', style: { marginBottom: 10 } }, '模型与注入规则跨故事共用，新开一局会带上；每局独立的只有剧情本身。'),
-            qualityView,
-            performanceView,
-
+          // 独立草稿：即时保存的控件不会夹带未确认的注入规则。
+          const rules = {...state.config,...pendingRules};
+          const rulesDirty = Object.keys(pendingRules).length > 0;
+          function editRule(key,value) {
+            setRulesSaved(false);
+            setPendingRules(prev=>{
+              const next = {...prev,[key]:value};
+              if (String(value)===String(state.config?.[key]??'')) delete next[key];
+              return next;
+            });
+          }
+          async function saveRules() {
+            if (!rulesDirty || busy) return;
+            const change = {...pendingRules};
+            if ('retrieveMax' in change) change.retrieveMax = Number(change.retrieveMax) || 24;
+            setBusy(true); setErr('');
+            try {
+              const result = await call('saveConfig',{config:change},gameId);
+              if (activeGameRef.current!==gameId) return;
+              if (!result?.config) throw Error('未收到保存结果');
+              setState(result); setDps(result);
+              setDraft(prev=>({...prev,config:{...prev.config,baseline:result.config.baseline,retrieveMax:result.config.retrieveMax}}));
+              setPendingRules(prev=>Object.fromEntries(Object.entries(prev).filter(([k,v])=>v!==pendingRules[k])));
+              setRulesSaved(true);
+            } catch(error) { if (activeGameRef.current===gameId) setErr(msg(error)); }
+            finally { if (activeGameRef.current===gameId) setBusy(false); }
+          }
+          const settingPages = ['常规','模型','写作','记忆','存档','更多'];
+          const settingsNav = tab==='settings' && h('nav',{className:'sim-setting-nav','aria-label':'设定分类'},
+            settingPages.map(page=>h('button',{key:page,type:'button','aria-pressed':settingPage===page,onClick:e=>{
+              setSettingPage(page); if (page==='写作') setWritingVisited(true);
+              if (bodyRef.current) bodyRef.current.scrollTop=0;
+              e?.currentTarget?.scrollIntoView?.({block:'nearest',inline:'nearest'});
+            }},page)));
+          const settingsBar = tab==='settings' && h('div',{className:'sim-setting-bar'},
+            h('span',{role:'status'},rulesDirty?'记忆 · 注入规则未保存':rulesSaved?'注入规则已保存':({模型:'选择后点「切换」',写作:'各项单独保存',记忆:'注入规则未修改',常规:'修改即时生效'})[settingPage] || '本页操作单独生效'),
+            rulesDirty?h(Btn,{disabled:busy,onClick:()=>{setRulesSaved(false);setPendingRules({});}},'撤销修改'):null,
+            h(Btn,{primary:rulesDirty,disabled:busy||!rulesDirty,onClick:saveRules},'保存设定'));
+          const maintenance = qualityReport?.maintenance;
+          const locked = busy || qualityBusy || dataRepairBusy || legacyBusy;
+          async function legacyAction(name,question) {
+            if (locked || !await ask(question) || activeGameRef.current!==gameId) return;
+            setLegacyBusy(true); setBusy(true); setMaintenanceNote('处理中…');
+            try {
+              const result = await call(name,{},gameId);
+              if (activeGameRef.current!==gameId) return;
+              const detail = name==='backfillDiffs' ? '补全回退依据 '+result.fixed+' 条，需复核 '+result.suspicious+' 条' :
+                name==='backfillPhones' ? '已补电话 '+result.已补+' 人，留空 '+(result.留空||0)+' 人' : '重建小结 '+result.已重写+' 条，失败 '+(result.失败批||0)+' 批';
+              setMaintenanceNote(detail); setQualityReport(null);
+              const latest = result.state || await call('getState',{},gameId);
+              if (activeGameRef.current!==gameId) return;
+              setState(latest); await loadQuality();
+            } catch(error) { if (activeGameRef.current===gameId) setMaintenanceNote(msg(error)); }
+            finally { setLegacyBusy(false); if (activeGameRef.current===gameId) setBusy(false); }
+          }
+          const resetOptions = [
+            ['character','重新创建主角','保留世界观，清除主角、关系、NPC、背包、资产、正文与摘要。'],
+            ['world','重置当前世界','在重新创建主角的基础上清除世界观和补充信息。保留本局配置。'],
+            ['all','清空本局数据','清空整个本局主档，包括本局配置、手机和模拟进度。保留独立快照、预设和全局设置。'],
+          ];
+          async function resetFromSettings(kind,label,detail) {
+            if (locked || !await ask(label+'？'+detail+'将先创建并校验快照，占用一个快照位。')) return;
+            if (activeGameRef.current!==gameId) return;
+            try {
+              const host = await call('ping',{},gameId);
+              if (activeGameRef.current!==gameId) return;
+              if (!host?.resetBackup) throw Error('请重启 DSH 加载重置保护后再试');
+              const args = {expectedRevision:state._revision || 0};
+              if (kind!=='all') args.phase=kind;
+              await run(call(kind==='all'?'resetAll':'resetPhase',args,gameId),true);
+              if (activeGameRef.current!==gameId) return;
+              setQualityReport(null); setMaintenanceNote(''); setPendingRules({}); setTab('setup');
+            } catch(error) { if (activeGameRef.current===gameId) setErr(msg(error)); }
+          }
+          function settingPane(page, ...content) {
+            return h('section',{key:page,hidden:settingPage!==page,'aria-label':page,className:'sim-setting-pane'},...content);
+          }
+          const settingsView = tab==='settings' && h('div',{className:'sim-settings'},
+            settingPage==='常规' && settingPane('常规',
+              h('p',{className:'sim-hint'},'人称全局共用 · 主题跟随本局 · 字体仅在本机生效'),
             /* ── 外观与正文 ── */
             /* ── 人称 ── */
             group(
@@ -15615,11 +15698,144 @@ function thinkDrifted(t) {
                   dcfg?.scentByAI ? h(Btn, { disabled: busy || phase !== 'play', title: '调用结算模型，仅同步成年角色衣物文案，不改强度或时长', onClick: () => run(call('refreshScentText', {}, gameId).then(r => { setScentSyncNote(r.note || ''); return r.state; })) }, '同步气味文案') : null,
                   scentSyncNote ? h('div', { className: 'sim-hint', role: 'status' }, scentSyncNote) : null
                 ),
-                h('div', { className: 'sim-hint' }, '最少字数是硬要求，写不够算不合格；最多字数填 0 表示不设上限。段落数按字数自动换算。')
+                h('div',{className:'sim-hint'},'本轮在输入框指定篇幅时，以本轮要求为准。')
               ),
               h(SoundCfg, { key: 'sound' })
             ),
-
+            ),
+            settingPage==='模型' && settingPane('模型',
+              h('p',{className:'sim-hint'},'全局主模型 · 分用途配置也会作为新局默认值'),
+            /* ── 模型 ── */
+            group(
+              'model',
+              '模型',
+              mainModelName(),
+              h('div', { className: 'sim-card' },
+                h('div', { style: { fontWeight: 600, marginBottom: 4 } }, '主模型（生成正文）'),
+                h('div', { className: 'sim-hint' }, '当前：' + mainModelName() + '。'),
+                mmC ? null : h('div', { className: 'sim-hint' }, '正在读取可选服务…'),
+                h('div', { className: 'sim-field' },
+                  h('label', null, '服务'),
+                  h('select', { className: 'sim-select', value: mmPick.provider, onChange: (e) => pickProvider(e.target.value) },
+                    h('option', { value: '' }, '— 选择服务 —'),
+                    ((mmC && mmC.providers) || []).map((p) => h('option', { key: p.id, value: p.id }, p.name || p.id)))
+                ),
+                h('div', { className: 'sim-field' },
+                  h('label', null, '模型'),
+                  h('select', {
+                    className: 'sim-select',
+                    value: mmPick.manual ? '__manual__' : (mmPick.model || ''),
+                    onChange: (e) => {
+                      const v = e.target.value;
+                      if (v === '__manual__') setMmPick(Object.assign({}, mmPick, { manual: true }));
+                      else setMmPick(Object.assign({}, mmPick, { model: v, manual: false }));
+                    },
+                  },
+                    h('option', { value: '' }, '— 选择模型 —'),
+                    mainModelCandidates.map((m) => h('option', { key: m.id, value: m.id }, m.id)),
+                    h('option', { value: '__manual__' }, '手动输入…')
+                  ),
+                  mmPick.manual ? h('input', {
+                    value: mmPick.model,
+                    placeholder: '从列表选，也可以手填',
+                    onChange: (e) => setMmPick(Object.assign({}, mmPick, { model: e.target.value, manual: true })),
+                  }) : null,
+                  h(Btn, { primary: true, disabled: mmBusy || !mmPick.provider || !mmPick.model, onClick: () => applyMainModel() },
+                    mmBusy ? '切换中…' : '切换')
+                ),
+                mmErr ? h('div', { className: 'sim-err' }, mmErr) : null,
+                mmOk ? h('div', { className: 'sim-ok' }, mmOk) : null,
+                h(
+                  'div',
+                  { className: 'sim-field' },
+                  h('label', null, '思考强度'),
+                  h(
+                    'select',
+                    {
+                      className: 'sim-select',
+                      title: (() => {
+                        const ro = reasonOpts.main;
+                        if (!ro) return '正在读取这个模型支持的档位…';
+                        if (ro.error) return ro.error;
+                        const n = (ro.efforts || []).length;
+                        return n ? '正文生成时的思考强度' : '这个模型没有可调的思考强度';
+                      })(),
+                      value: (dcfg.reasoning && dcfg.reasoning.body) || '',
+                      onChange: (e) => pickBodyReason(e.target.value),
+                      disabled: !(reasonOpts.main && (reasonOpts.main.efforts || []).length),
+                    },
+                    h('option', { value: '' }, '默认'),
+                    ((reasonOpts.main && reasonOpts.main.efforts) || []).map((x) =>
+                      h('option', { key: x.id, value: x.id }, x.name)
+                    )
+                  )
+                ),
+                h('div', { className: 'sim-hint' }, '换的就是 DSH 的主模型，正文生成跟着它走。'),
+                h('div', { className: 'sim-hint' }, 'AI 解析：' + (settleModelName() ? settleModelName() + '（结算模型那一栏）' : mainModelName() + '（没单独配，就用主模型）') + '。')
+              ),
+              h('div', { className: 'sim-card' },
+                h('div', { style: { fontWeight: 600, marginBottom: 4 } }, '其它用途'),
+                h('div', { className: 'sim-hint', style: { marginBottom: 10 } }, '各用途留空时按对应选项处理。选好后按「切换」生效。'),
+                ModelCfg({ slot: 'retrieve', title: '检索', sub: '挑选本轮需要哪些条目。可填便宜的快速模型。', row: true }),
+                ModelCfg({ slot: 'settle', title: '结算', sub: '每轮的变量变化与小总结。留空则跳过结算。', row: true }),
+                ModelCfg({ slot: 'weibo', title: '微博', sub: '打开微博时生成热搜；同一天只生成一次。留空则微博里没热搜。', row: true }),
+                ModelCfg({ slot: 'summary', title: '总结', sub: '每 N 轮把正文压成前情总结。留空则关掉总结。', row: true }),
+                ModelCfg({ slot: 'assistant', title: '神谕', sub: '神谕浮窗用的模型。', row: true }),
+                ModelCfg({ slot: 'news', title: '世界新闻', sub: '传闻和大事。留空沿用结算模型，未设置结算时使用主模型。', row: true }),
+                ModelCfg({ slot: 'planner', title: '剧情策划', sub: '讨论、生成弧线和手动评估。留空使用主模型。', row: true }),
+                ModelCfg({ slot: 'phone', title: '手机', sub: '短信、微信、微博的文字生成。留空则用主模型。', row: true }),
+              h('details',{className:'sim-setting-help'},h('summary',null,'高级参数 · 输出上限'),
+                h('div',{className:'sim-card'},
+                  h('div', { className: 'sim-hint', style: { marginBottom: 10 } }, '每个用途最多让模型输出多少 token。思考也算在里面 —— 推理模型想得太久，正式内容就没预算了。留空用默认值。'),
+                  [
+                    ['retrieve', '检索', '挑上下文条目', 6000],
+                    ['story', '正文', '单轮正文（中文 1 字≈1.5 token）', 12000],
+                    ['settle', '结算', '全部变量变化，最费的一步', 12000],
+                    ['summary', '总结', '把若干轮压成前情', 2500],
+                    ['summaryMerge', '总结合并', '多段总结合成一份', 3000],
+                    ['parse', '创角解析', '从描述里拆字段与名册', 8000],
+                    ['realInfo', '真人资料', '补全真实人物的公开信息', 4000],
+                    ['oracle', '神谕', '助手浮窗追问', 2000],
+                    ['news', '世界新闻', '传闻与大事（含思考）', 20000],
+                    ['planner', '剧情策划', '讨论、弧线和手动评估', 12000],
+                    ['phone', '手机', '短信/微信回复', 2000],
+                    ['misc', '其他', '零散调用', 1200],
+                  ].map(([key, label, hint, def]) =>
+                    h(
+                      'div',
+                      { className: 'sim-tok-row', key },
+                      h('span', { className: 'n' }, label),
+                      h('input', {
+                        type: 'number',
+                        min: 200,
+                        max: 65536,
+                        step: 500,
+                        // 非受控（defaultValue）：受控 value 每次按键都触发 onChange，
+                        // 而每次 onChange 都跑一遍 run(...) 会跟后端返回的状态打架，
+                        // 输入框里的数字被刷回去 —— 这就是「改不了」。改成失焦才存。
+                        // key 带当前存档值：存完之后组件重挂载，框里显示的就是真值。
+                        key: key + ':' + String((dcfg.tokens && dcfg.tokens[key] != null) ? dcfg.tokens[key] : def),
+                        defaultValue: (dcfg.tokens && dcfg.tokens[key] != null) ? dcfg.tokens[key] : def,
+                        onBlur: (e) => {
+                          const rawV = Number(e.target.value);
+                          const cfg2 = Object.assign({}, dcfg);
+                          const t2 = Object.assign({}, cfg2.tokens || {});
+                          if (Number.isFinite(rawV) && rawV > 0) t2[key] = Math.floor(rawV);
+                          else delete t2[key];        // 清空 = 回退默认
+                          cfg2.tokens = t2;
+                          upd({ config: cfg2 });
+                          run(call('saveTokens', { tokens: t2 }, gameId));
+                        },
+                      }),
+                      h('span', { className: 'h' }, hint),
+                    )
+                  )
+                )
+              )),
+            ),
+            ),
+            (writingVisited || settingPage==='写作') && settingPane('写作',
+              h('p',{className:'sim-hint'},'全局 · 长期偏好、写作指导与破限词在各局共用。'),
             /* ── 长期偏好 ── */
             group(
               'prefs',
@@ -15661,7 +15877,7 @@ function thinkDrifted(t) {
                 h(
                   'div',
                   { className: 'sim-hint', style: { marginTop: 8 } },
-                  '内容与开关都在 Tavern 那边设置，这里只决定这一局要不要用。'
+                  '偏好内容在 Tavern 中管理。这里的注入开关对模拟器各局生效。'
                 ),
                 prefs.note ? h('div', { className: 'sim-hint' }, prefs.note) : null
             ),
@@ -15835,144 +16051,90 @@ function thinkDrifted(t) {
                 ),
               ),
             ),
-
-            /* ── 模型 ── */
+            ),
+            settingPage==='记忆' && settingPane('记忆',
+              h('p',{className:'sim-hint'},'保存在本局，同时作为新局默认值。手动整理只影响本局。'),
+            /* ── 上下文与记忆 ── */
             group(
-              'model',
-              '模型',
-              mainModelName(),
+              'ctx',
+              '上下文与记忆',
+              '基线 ' + String(rules.baseline || '').split(',').filter(Boolean).length + ' 项 · 附带 ' +
+                ((Number(dcfg.recentRounds) > 0 ? dcfg.recentRounds : (dcfg.summaryOpts && dcfg.summaryOpts.every) || 10)) + ' 轮',
               h('div', { className: 'sim-card' },
-                h('div', { style: { fontWeight: 600, marginBottom: 4 } }, '主模型（生成正文）'),
-                h('div', { className: 'sim-hint' }, '当前：' + mainModelName() + '。'),
-                mmC ? null : h('div', { className: 'sim-hint' }, '正在读取可选服务…'),
-                h('div', { className: 'sim-field' },
-                  h('label', null, '服务'),
-                  h('select', { className: 'sim-select', value: mmPick.provider, onChange: (e) => pickProvider(e.target.value) },
-                    h('option', { value: '' }, '— 选择服务 —'),
-                    ((mmC && mmC.providers) || []).map((p) => h('option', { key: p.id, value: p.id }, p.name || p.id)))
-                ),
-                h('div', { className: 'sim-field' },
-                  h('label', null, '模型'),
-                  h('select', {
-                    className: 'sim-select',
-                    value: mmPick.manual ? '__manual__' : (mmPick.model || ''),
-                    onChange: (e) => {
-                      const v = e.target.value;
-                      if (v === '__manual__') setMmPick(Object.assign({}, mmPick, { manual: true }));
-                      else setMmPick(Object.assign({}, mmPick, { model: v, manual: false }));
-                    },
-                  },
-                    h('option', { value: '' }, '— 选择模型 —'),
-                    mainModelCandidates.map((m) => h('option', { key: m.id, value: m.id }, m.id)),
-                    h('option', { value: '__manual__' }, '手动输入…')
-                  ),
-                  mmPick.manual ? h('input', {
-                    value: mmPick.model,
-                    placeholder: '从列表选，也可以手填',
-                    onChange: (e) => setMmPick(Object.assign({}, mmPick, { model: e.target.value, manual: true })),
-                  }) : null,
-                  h(Btn, { primary: true, disabled: mmBusy || !mmPick.provider || !mmPick.model, onClick: () => applyMainModel() },
-                    mmBusy ? '切换中…' : '切换')
-                ),
-                mmErr ? h('div', { className: 'sim-err' }, mmErr) : null,
-                mmOk ? h('div', { className: 'sim-ok' }, mmOk) : null,
-                h(
-                  'div',
-                  { className: 'sim-field' },
-                  h('label', null, '思考强度'),
-                  h(
-                    'select',
-                    {
-                      className: 'sim-select',
-                      title: (() => {
-                        const ro = reasonOpts.main;
-                        if (!ro) return '正在读取这个模型支持的档位…';
-                        if (ro.error) return ro.error;
-                        const n = (ro.efforts || []).length;
-                        return n ? '正文生成时的思考强度' : '这个模型没有可调的思考强度';
-                      })(),
-                      value: (dcfg.reasoning && dcfg.reasoning.body) || '',
-                      onChange: (e) => pickBodyReason(e.target.value),
-                      disabled: !(reasonOpts.main && (reasonOpts.main.efforts || []).length),
-                    },
-                    h('option', { value: '' }, '默认'),
-                    ((reasonOpts.main && reasonOpts.main.efforts) || []).map((x) =>
-                      h('option', { key: x.id, value: x.id }, x.name)
-                    )
-                  )
-                ),
-                h('div', { className: 'sim-hint' }, '换的就是 DSH 的主模型，正文生成跟着它走。'),
-                h('div', { className: 'sim-hint' }, 'AI 解析：' + (settleModelName() ? settleModelName() + '（结算模型那一栏）' : mainModelName() + '（没单独配，就用主模型）') + '。')
+                h('div', { style: { fontWeight: 600, marginBottom: 8 } }, '注入规则'),
+                h('div',{className:'sim-hint'},'以下两项需点底部「保存设定」。其他记忆参数单独生效。'),
+                h(Field,{label:'最小基线字段', value:rules.baseline, ph:'姓名,性别', onChange:v=>editRule('baseline',v)}),
+                h(Field,{label:'单轮命中上限', value:rules.retrieveMax, onChange:v=>editRule('retrieveMax',v)}),
+                h('details',{className:'sim-setting-help'},h('summary',null,'ⓘ 这些规则有什么作用？'),
+                h('div', { className: 'sim-hint' }, '最小基线：无论检索结果如何都会发的字段；开局那一次不受此限制（发全量）。'),
+                h('div', { className: 'sim-hint' }, '单轮命中上限：既是给检索模型的条数约束，也是硬性截断（防止上下文爆掉）。')
+                )
               ),
+              SummaryCfg(),
               h('div', { className: 'sim-card' },
-                h('div', { style: { fontWeight: 600, marginBottom: 4 } }, '其它用途'),
-                h('div', { className: 'sim-hint', style: { marginBottom: 10 } }, '留空 = 用主模型。选好按「切换」才生效。'),
-                ModelCfg({ slot: 'retrieve', title: '检索', sub: '挑选本轮需要哪些条目。可填便宜的快速模型。', row: true }),
-                ModelCfg({ slot: 'settle', title: '结算', sub: '每轮的变量变化与小总结。留空则跳过结算。', row: true }),
-                ModelCfg({ slot: 'weibo', title: '微博', sub: '打开微博时生成热搜；同一天只生成一次。留空则微博里没热搜。', row: true }),
-                ModelCfg({ slot: 'summary', title: '总结', sub: '每 N 轮把正文压成前情总结。留空则关掉总结。', row: true }),
-                ModelCfg({ slot: 'assistant', title: '神谕', sub: '神谕浮窗用的模型。', row: true }),
-                ModelCfg({ slot: 'news', title: '世界新闻', sub: '传闻和大事。留空沿用结算模型，未设置结算时使用主模型。', row: true }),
-                ModelCfg({ slot: 'planner', title: '剧情策划', sub: '讨论、生成弧线和手动评估。留空使用主模型。', row: true }),
-                ModelCfg({ slot: 'phone', title: '手机', sub: '短信、微信、微博的文字生成。留空则用主模型。', row: true }),
-                // 输出 token 上限：每个用途给模型多少输出预算（思考也算在里面）
-                h(
-                  'div',
-                  { className: 'sim-card', style: { marginTop: 12 } },
-                  h('div', { className: 'sim-card-t' }, '输出上限'),
-                  h('div', { className: 'sim-hint', style: { marginBottom: 10 } }, '每个用途最多让模型输出多少 token。思考也算在里面 —— 推理模型想得太久，正式内容就没预算了。留空用默认值。'),
-                  [
-                    ['retrieve', '检索', '挑上下文条目', 6000],
-                    ['story', '正文', '单轮正文（中文 1 字≈1.5 token）', 12000],
-                    ['settle', '结算', '全部变量变化，最费的一步', 12000],
-                    ['summary', '总结', '把若干轮压成前情', 2500],
-                    ['summaryMerge', '总结合并', '多段总结合成一份', 3000],
-                    ['parse', '创角解析', '从描述里拆字段与名册', 8000],
-                    ['realInfo', '真人资料', '补全真实人物的公开信息', 4000],
-                    ['oracle', '神谕', '助手浮窗追问', 2000],
-                    ['news', '世界新闻', '传闻与大事（含思考）', 20000],
-                    ['planner', '剧情策划', '讨论、弧线和手动评估', 12000],
-                    ['phone', '手机', '短信/微信回复', 2000],
-                    ['misc', '其他', '零散调用', 1200],
-                  ].map(([key, label, hint, def]) =>
-                    h(
-                      'div',
-                      { className: 'sim-tok-row', key },
-                      h('span', { className: 'n' }, label),
-                      h('input', {
-                        type: 'number',
-                        min: 200,
-                        max: 65536,
-                        step: 500,
-                        // 非受控（defaultValue）：受控 value 每次按键都触发 onChange，
-                        // 而每次 onChange 都跑一遍 run(...) 会跟后端返回的状态打架，
-                        // 输入框里的数字被刷回去 —— 这就是「改不了」。改成失焦才存。
-                        // key 带当前存档值：存完之后组件重挂载，框里显示的就是真值。
-                        key: key + ':' + String((dcfg.tokens && dcfg.tokens[key] != null) ? dcfg.tokens[key] : def),
-                        defaultValue: (dcfg.tokens && dcfg.tokens[key] != null) ? dcfg.tokens[key] : def,
-                        onBlur: (e) => {
-                          const rawV = Number(e.target.value);
-                          const cfg2 = Object.assign({}, dcfg);
-                          const t2 = Object.assign({}, cfg2.tokens || {});
-                          if (Number.isFinite(rawV) && rawV > 0) t2[key] = Math.floor(rawV);
-                          else delete t2[key];        // 清空 = 回退默认
-                          cfg2.tokens = t2;
-                          upd({ config: cfg2 });
-                          run(call('saveTokens', { tokens: t2 }, gameId));
-                        },
-                      }),
-                      h('span', { className: 'h' }, hint),
-                    )
-                  )
-                ),
+                h('div', { style: { fontWeight: 600, marginBottom: 8 } }, '角色列表'),
+                h(Field, {
+                  label: '多久没露面就收进档案',
+                  value: dcfg.rosterArchiveRounds == null ? 20 : dcfg.rosterArchiveRounds,
+                  onChange: (v) => {
+                    const c = Object.assign({}, dcfg);
+                    c.rosterArchiveRounds = Math.max(1, Math.min(200, Math.floor(Number(v) || 20)));
+                    upd({ config: c });
+                    run(call('saveConfig', { config: c }, gameId));
+                  },
+                }),
+                h('div', { className: 'sim-hint' }, '按轮算。没标「重要」的角色超过这么多轮没露面，就收进角色页的「档案」。只是移位置，不删。')
               )
             ),
-
+              group('manualMemory','手动整理','本局 · 调用模型',
+                h('div',{className:'sim-hint'},'整理和合并可能产生费用。'),
+                h('div', { className: 'sim-acts' },
+                  h(Btn, { disabled: busy, onClick: () => run(call('runSummary', {}, gameId)) }, '整理未总结的部分'),
+                  h(Btn, { disabled: busy, onClick: () => run(call('mergeSummaries', {}, gameId)) }, '合并旧总结'),
+                )),
+            ),
+            settingPage==='存档' && settingPane('存档',
+              h('div', { className: 'sim-card' },
+                h('div', { style: { fontWeight: 600, marginBottom: 4 } }, '这一局的存档'),
+                stInfo
+                  ? h('div', null,
+                      h('div', { className: 'sim-hint' },
+                        fmtKB(stInfo.bytes) + ' · ' + (stInfo.turns || 0) + ' 轮 · 平均 ' + fmtKB((stInfo.bytes || 0) / Math.max(1, stInfo.turns || 1)) + '/轮'),
+                      h('div', { className: 'sim-hint' },
+                        '备份 ' + (stInfo.bakBytes ? fmtKB(stInfo.bakBytes) : '还没生成') + ' · 每 ' + (stInfo.backupEvery || 8) + ' 轮更新一份'),
+                    )
+                  : h('div', { className: 'sim-hint' }, '正在读取…')
+              ),
+              group('snapshots','快照管理',snaps.length+' / '+snapMax,
+            h('div', { className: 'sim-card' },
+              h('div', { style: { fontWeight: 600, marginBottom: 6 } }, '快照'),
+              h('div', { className: 'sim-hint' }, '把当前进度整份存下来，随时回到这一刻。最多 ' + snapMax + ' 份。'),
+              h('div', { className: 'sim-acts' },
+                h(Btn, { primary: true, disabled: busy, onClick: () => { loadSnaps(); snapSave(); } }, snapNote || '📌 存快照')
+              ),
+              snaps.length
+                ? h(
+                    'div',
+                    { className: 'sim-snap-list' },
+                    snaps.map((s) =>
+                      h(
+                        'div',
+                        { className: 'sim-snap', key: s.id },
+                        h('span', { className: 'nm' }, s.name),
+                        h('span', { className: 'meta' }, Math.max(0, s.seq) + ' 轮 · ' + fmtSnapTime(s.at)),
+                        h('button', { className: 'go', title: '回到这一刻', onClick: () => snapRestore(s.id, s.name) }, '回到这里'),
+                        h('button', { className: 'x', title: '删掉', onClick: () => snapRemove(s.id, s.name) }, '✕')
+                      )
+                    )
+                  )
+                : h('div', { className: 'sim-hint', style: { marginTop: 8 } }, '还没有快照。'),
+            ),
+              ),
             /* ── 存档文件 ── */
             group(
               'io',
-              '存档文件',
-              '把这一局导出成 JSON，或从文件导入。',
+              '导入与导出',
+              '完整存档 / 正文',
               h(
                 'div',
                 { className: 'sim-card' },
@@ -16023,6 +16185,7 @@ function thinkDrifted(t) {
                           })
                           .then((s) => {
                             setBusy(false);
+                              setPendingRules({}); setQualityReport(null); setMaintenanceNote('');
                             if (s && typeof s === 'object') {
                               setState(s);
                               setDps(JSON.parse(JSON.stringify(s)));
@@ -16039,147 +16202,40 @@ function thinkDrifted(t) {
                     };
                     inp.click();
                   } }, '导入存档'),
-                  h(Btn, { disabled: busy, onClick: () => {
-                    ask('给这一局里缺回退依据的变量变化补上标记？补完会保存。').then((ok) => {
-                      if (!ok) return;
-                      setBusy(true); setErr(''); setBfNote('');
-                      Promise.resolve(call('backfillDiffs', {}, gameId))
-                        .then((r) => {
-                          setBusy(false);
-                          const fixed = Number(r && r.fixed) || 0;
-                          const sus = Number(r && r.suspicious) || 0;
-                          if (r && r.state) { setState(r.state); setDraft(r.state); setDps(r.state); }
-                          setBfNote(fixed ? ('已补 ' + fixed + ' 条' + (sus ? '，' + sus + ' 条补不准' : '')) : '没有要补的');
-                          window.setTimeout(() => setBfNote(''), 6000);
-                        })
-                        .catch((e) => { setBusy(false); setErr(String((e && e.message) || e)); });
-                    });
-                  } }, bfNote || '补全回退依据'),
                 )
-              )
               ),
-
-            /* ── 上下文与记忆 ── */
-            group(
-              'ctx',
-              '上下文与记忆',
-              '基线 ' + String(dcfg.baseline || '').split(',').filter(Boolean).length + ' 项 · 附带 ' +
-                ((Number(dcfg.recentRounds) > 0 ? dcfg.recentRounds : (dcfg.summaryOpts && dcfg.summaryOpts.every) || 10)) + ' 轮',
-              h('div', { className: 'sim-card' },
-                h('div', { style: { fontWeight: 600, marginBottom: 8 } }, '注入规则'),
-                h(Field, { label: '最小基线字段', value: dcfg.baseline, ph: '姓名,性别', onChange: (v) => { const c = Object.assign({}, dcfg); c.baseline = v; upd({ config: c }); } }),
-                h(Field, { label: '单轮命中上限', value: dcfg.retrieveMax, onChange: (v) => { const c = Object.assign({}, dcfg); c.retrieveMax = Number(v) || 24; upd({ config: c }); } }),
-                h('div', { className: 'sim-hint' }, '最小基线：无论检索结果如何都会发的字段；开局那一次不受此限制（发全量）。'),
-                h('div', { className: 'sim-hint' }, '单轮命中上限：既是给检索模型的条数约束，也是硬性截断（防止上下文爆掉）。')
-              ),
-              SummaryCfg(),
-              h('div', { className: 'sim-card' },
-                h('div', { style: { fontWeight: 600, marginBottom: 8 } }, '角色列表'),
-                h(Field, {
-                  label: '多久没露面就收进档案',
-                  value: dcfg.rosterArchiveRounds == null ? 20 : dcfg.rosterArchiveRounds,
-                  onChange: (v) => {
-                    const c = Object.assign({}, dcfg);
-                    c.rosterArchiveRounds = Math.max(1, Math.min(200, Math.floor(Number(v) || 20)));
-                    upd({ config: c });
-                    run(call('saveConfig', { config: c }, gameId));
-                  },
-                }),
-                h('div', { className: 'sim-hint' }, '按轮算。没标「重要」的角色超过这么多轮没露面，就收进角色页的「档案」。只是移位置，不删。')
+            h('div', { className: 'sim-card' },
+              h('div', { style: { fontWeight: 600, marginBottom: 6 } }, '导出'),
+              h('div', { className: 'sim-hint' }, '把这一局的正文导出成 Markdown。只含正文与角色表。'),
+              h('div', { className: 'sim-acts' },
+                h(Btn, { disabled: busy, onClick: exportStory }, '📄 导出正文'),
               )
             ),
-
-            /* ── 本局与调试 ── */
-            group(
-              'local',
-              '本局与调试',
-              stInfo ? fmtKB(stInfo.bytes) + ' · ' + (stInfo.turns || 0) + ' 轮' : '',
-              h('div', { className: 'sim-card' },
-                h('div', { style: { fontWeight: 600, marginBottom: 6 } }, '资料核对'),
-                h(Btn, { disabled: dataRepairBusy, onClick: repairBasicDataNow }, dataRepairBusy ? '正在核对…' : '核对资料')
               ),
-              /* ── 历史小结 ── */
-              h('div', { className: 'sim-card' },
-                h('div', { style: { fontSize: 'var(--sim-fs-4)', fontWeight: 600, marginBottom: 6 } }, '重建历史小结'),
-                h('div', { className: 'sim-hint', style: { lineHeight: 1.8, marginBottom: 12 } }, '把每一轮的小结按「时间／地点／发生的事」重写一遍。' + String((state && state.transcript ? state.transcript.filter(function (t) { return t && t.role !== 'user' && String(t.body || '').trim(); }).length : 0)) + ' 轮，会跑一会儿。'),
-                h(Btn, {
-                  primary: true,
-                  disabled: !!rebuildBusy,
-                  onClick: function () {
-                    ask('重写全部历史小结？会先备份一份 .bak，能回滚。').then(function (o) {
-                      if (o !== true) return;
-                      setRebuildBusy(true);
-                      // 先把按钮放开再刷新 —— 原来写的是 return load(true)，
-                      // 刷新一旦卡住或抛错，setRebuildBusy(false) 就轮不到执行，
-                      // 界面上那个按钮会一直停在「正在重建…」。
-                      call('rebuildSummaries', {}, gameId)
-                        .then(function (r) {
-                          setRebuildBusy(false);
-                          setMaintenanceNote('重建完成：' + (r && r.已重写 != null ? r.已重写 : '?') + ' / ' + (r && r.总轮数 != null ? r.总轮数 : '?') + ' 条');
-                          Promise.resolve(call('getState', {}, gameId)).then(setState).catch((error) => setMaintenanceNote('刷新失败：' + String(error && error.message || error)));
-                        })
-                        .catch(function (e) {
-                          setRebuildBusy(false);
-                          setMaintenanceNote('重建失败：' + String((e && e.message) || e));
-                        });
-                    });
-                  },
-                }, rebuildBusy ? '正在重建…' : '开始重建')
-              ),
-
-              maintenanceNote ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, maintenanceNote) : null,
-
-              /* ── 旧档补电话 ── */
-              h('div', { className: 'sim-card', style: { marginTop: 14 } },
-                h('div', { style: { fontSize: 'var(--sim-fs-4)', fontWeight: 600, marginBottom: 6 } }, '补齐电话'),
-                h('div', { className: 'sim-hint', style: { lineHeight: 1.8, marginBottom: 12 } }, '旧存档没存号码的联系人，按正文推断补上。已经有号的不动。'),
-                h(Btn, {
-                  disabled: !!phoneFillBusy,
-                  onClick: function () {
-                    if (phoneFillBusy) return;
-                    setPhoneFillBusy(true);
-                    call('backfillPhones', {}, gameId)
-                      .then(function (r) {
-                        setPhoneFillBusy(false);
-                        var 补 = r && r.已补 != null ? r.已补 : '?';
-                        var 待 = r && r.待补 != null ? r.待补 : '?';
-                        var 空 = r && r.留空 != null ? r.留空 : 0;
-                        setPhoneFillInfo({ 补: 补, 待: 待, 空: 空, 文件: (r && r.文件) || '', 说明: (r && r.说明) || '' });
-                        setMaintenanceNote(待 === 0 ? '所有人都有电话了' : '补了 ' + 补 + ' / ' + 待 + ' 人' + (空 ? '，' + 空 + ' 人留空' : ''));
-                        Promise.resolve(call('getState', {}, gameId)).then(setState).catch((error) => setMaintenanceNote('刷新失败：' + String(error && error.message || error)));
-                      })
-                      .catch(function (e) {
-                        setPhoneFillBusy(false);
-                        setMaintenanceNote('补电话失败：' + String((e && e.message) || e));
-                      });
-                  },
-                }, phoneFillBusy ? '正在补…' : '补齐电话'),
-                // 结果和存档路径 —— 留空的人要玩家自己去那份 JSON 里填
-                phoneFillInfo ? h('div', { style: { marginTop: 10, fontSize: 12, lineHeight: 1.9, color: '#888' } },
-                  h('div', null, '补了 ' + phoneFillInfo.补 + ' / ' + phoneFillInfo.待 + ' 人' + (phoneFillInfo.空 ? '，' + phoneFillInfo.空 + ' 人留空' : '')),
-                  phoneFillInfo.说明 ? h('div', { style: { color: '#b26a00' } }, phoneFillInfo.说明) : null,
-                  phoneFillInfo.空 ? h('div', null, '留空的人已经建好空号位，可以到下面这份文件里手填：') : null,
-                  phoneFillInfo.文件 ? h('div', { style: { wordBreak: 'break-all', color: '#666', marginTop: 2 } }, phoneFillInfo.文件) : null
-                ) : null,
-              ),
-
-              h('div', { className: 'sim-card' },
-                h('div', { style: { fontWeight: 600, marginBottom: 4 } }, '这一局的存档'),
-                stInfo
-                  ? h('div', null,
-                      h('div', { className: 'sim-hint' },
-                        fmtKB(stInfo.bytes) + ' · ' + (stInfo.turns || 0) + ' 轮 · 平均 ' + fmtKB((stInfo.bytes || 0) / Math.max(1, stInfo.turns || 1)) + '/轮'),
-                      h('div', { className: 'sim-hint' },
-                        '备份 ' + (stInfo.bakBytes ? fmtKB(stInfo.bakBytes) : '还没生成') + ' · 每 ' + (stInfo.backupEvery || 8) + ' 轮更新一份'),
-                      h('div', { className: 'sim-hint' }, String(stInfo.file || ''))
-                    )
-                  : h('div', { className: 'sim-hint' }, '正在读取…')
-              ),
+              qualityView,
+              maintenanceNote ? h('p',{className:'sim-hint',role:'status'},maintenanceNote) : null,
+              maintenance && (maintenance.diffs || maintenance.phones || maintenance.summaries) ? h('details',{className:'sim-group',key:'legacy'},
+                h('summary',null,'旧版存档兼容工具'),h('div',{className:'sim-group-b'},
+                  h('p',{className:'sim-hint'},'仅限迁移旧档，建议先存快照。缺少号码不代表剧情中一定有联系方式。'),
+                  maintenance.diffs>0 && h(Btn,{disabled:locked,onClick:()=>legacyAction('backfillDiffs','尝试补全 '+maintenance.diffs+' 条回退依据？可能需要人工核对，完成后保存。')},'补全回退依据'),
+                  maintenance.phones>0 && h(Btn,{disabled:locked,onClick:()=>legacyAction('backfillPhones','为 '+maintenance.phones+' 名无号码角色推断电话？会写入本局，调用模型可能产生费用。')},'补齐电话 · 调用模型'),
+                  maintenance.summaries>0 && h(Btn,{disabled:locked,onClick:()=>legacyAction('rebuildSummaries','备份后重建 '+maintenance.summaries+' 条非标准小结？将分批调用模型，可能产生多次费用。')},'重建历史小结 · 调用模型')
+                )) : null,
+              h('details',{className:'sim-group sim-setting-danger',key:'danger'},h('summary',null,'危险操作'),
+                h('div',{className:'sim-group-b'},resetOptions.map(([kind,label,detail])=>h('div',{key:kind,className:'sim-card'},
+                  h('p',{className:'sim-hint'},detail),h(Btn,{danger:true,disabled:locked||!!state.recoveryInfo,onClick:()=>resetFromSettings(kind,label,detail)},label))))),
+            ),
+            settingPage==='更多' && settingPane('更多',
+              performanceView,
+              group('trace','运行日志',null,
               h('div', { className: 'sim-card' },
                 h('div', { style: { fontWeight: 600, marginBottom: 4 } }, '日志'),
                 h('div', { className: 'sim-hint' }, '调用流水：每次调用用的模型、起止时刻与耗时。运行日志：结算、参考资料注入等。'),
                 h('div', { className: 'sim-acts', style: { marginTop: 8 } }, h(Btn, { onClick: () => setLogOpen(true) }, '查看日志'))
               ),
+              ),
+              group('debugPreview','上下文与系统提示词预览','调用模型',
+                h('p',{className:'sim-hint'},'实际检索可能产生费用，不会生成正文。'),
               h('div', { className: 'sim-card' },
                 h('div', { style: { fontWeight: 600, marginBottom: 2 } }, '上下文注入预览'),
                 h('div', { className: 'sim-hint', style: { marginBottom: 8 } }, '输入一句话，真实跑一遍检索，看本轮会发给模型哪些条目。'),
@@ -16242,77 +16298,10 @@ sysMeta ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, sysMeta) 
                   sysOut ? h('div', { className: 'sim-pre', style: { marginTop: 10, maxHeight: 420 } }, sysOut) : null
                 ),
               ),
-              h('div', { className: 'sim-card' },
-                h('div', { style: { fontWeight: 600, marginBottom: 8 } }, '重置'),
-                h('div', { className: 'sim-acts' },
-                  h(Btn, { disabled: busy, onClick: () => run(call('runSummary', {}, gameId)) }, '整理未总结的部分'),
-                  h(Btn, { disabled: busy, onClick: () => run(call('mergeSummaries', {}, gameId)) }, '合并旧总结'),
-                  h(Btn, { disabled: busy, onClick: () => { ask('回到主角创建？将清空主角、NPC、技能物品与正文，保留世界观。预设不会丢。').then((ok) => { if (!ok) return; setTab('setup'); run(call('resetPhase', { phase: 'character' }, gameId), true); }); } }, '回到主角创建'),
-                  h(Btn, { danger: true, disabled: busy, onClick: () => { ask('完全重新开始？将清空世界观、主角与正文。预设不会丢。').then((ok) => { if (!ok) return; setTab('setup'); run(call('resetPhase', { phase: 'world' }, gameId), true); }); } }, '完全重新开始')
-                )
-              )
-            ),
-
-            /* ── 开发 ── */
-            group(
-              'dev',
-              '开发',
-              null,
-              h(GitCfg, { ask }),
-            h('div', { className: 'sim-card' },
-              h('div', { style: { fontWeight: 600, marginBottom: 6 } }, '快照'),
-              h('div', { className: 'sim-hint' }, '把当前进度整份存下来，随时回到这一刻。最多 ' + snapMax + ' 份。'),
-              h('div', { className: 'sim-acts' },
-                h(Btn, { primary: true, disabled: busy, onClick: () => { loadSnaps(); snapSave(); } }, snapNote || '📌 存快照')
               ),
-              snaps.length
-                ? h(
-                    'div',
-                    { className: 'sim-snap-list' },
-                    snaps.map((s) =>
-                      h(
-                        'div',
-                        { className: 'sim-snap', key: s.id },
-                        h('span', { className: 'nm' }, s.name),
-                        h('span', { className: 'meta' }, Math.max(0, s.seq) + ' 轮 · ' + fmtSnapTime(s.at)),
-                        h('button', { className: 'go', title: '回到这一刻', onClick: () => snapRestore(s.id, s.name) }, '回到这里'),
-                        h('button', { className: 'x', title: '删掉', onClick: () => snapRemove(s.id, s.name) }, '✕')
-                      )
-                    )
-                  )
-                : h('div', { className: 'sim-hint', style: { marginTop: 8 } }, '还没有快照。'),
-            ),
-            h('div', { className: 'sim-card' },
-              h('div', { style: { fontWeight: 600, marginBottom: 6 } }, '导出'),
-              h('div', { className: 'sim-hint' }, '把这一局的正文导出成 Markdown。只含正文与角色表。'),
-              h('div', { className: 'sim-acts' },
-                h(Btn, { disabled: busy, onClick: exportStory }, '📄 导出正文'),
-              )
-            ),
-              h('div', { className: 'sim-card' },
-                h('div', { style: { fontWeight: 600, marginBottom: 6 } }, '清空本局'),
-                h('div', { className: 'sim-hint' }, '清空【本局】的全部数据（世界观 / 主角 / 正文 / 资产 / NPC），回到空白创建状态。测试时反复用。'),
-                h('div', { className: 'sim-hint' }, '想开新的世界线：用 Tavern 左上角「＋ 选择人物卡 · 新开游玩」开一个新故事，插件会为它单独存档，预设是共用的。'),
-                h('div', { className: 'sim-acts' },
-                  h(Btn, { danger: true, disabled: busy, onClick: () => {
-                    ask('清空本局数据？所有内容会被抹掉（会先留一份 .deleted 备份）。').then((ok) => {
-                      if (!ok) return;
-                      setTab('setup');
-                      run(call('resetAll', {}, gameId), true);
-                    });
-                  } }, '🗑 清空本局数据')
-                )
-              )
-            ),
-
-            h('div', { className: 'sim-acts', style: { marginTop: 14 } },
-              h(Btn, { primary: true, disabled: busy, onClick: () => run(call('saveConfig', { config: dcfg }, gameId)) }, '保存设定'),
-              // 临时：生图探测按钮（验证能不能吐图片块，验完删）
-              h(Btn, { disabled: busy || probeBusy, onClick: probeImageNow }, probeBusy ? '探测中…' : '🧪 试生图'),
-          ),
-          // 临时：探测结果（验完删）
-          probeOut ? h('div', { className: 'sim-hint', style: { whiteSpace: 'pre-wrap', marginTop: 10, fontFamily: 'ui-monospace,Menlo,monospace', fontSize: 11, lineHeight: 1.6 } }, probeOut) : null,
-        );
+              group('advanced','高级调试',null,h(GitCfg,{ask}),stInfo?.file?h('p',{className:'sim-hint'},stInfo.file):null),
+            )
+          );
 
           // ── 选页 ──
           let view = null;
@@ -16692,6 +16681,7 @@ sysMeta ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, sysMeta) 
               'div',
               { className: 'sim-main' },
               top,
+              settingsNav,
               // 正文内搜索栏：放在滚动容器外面，滚正文时它不动
               tab === 'play'
                 ? h(
@@ -16737,6 +16727,7 @@ sysMeta ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, sysMeta) 
                 // 它是滚动容器的一部分，玩家在页面底部操作时它已经滚到上面去了。
                 view
               ),
+              settingsBar,
               inputBar,
               // 报错固定在视口底部：不管正文滚到哪儿都看得见。点 ✕ 关掉。
               err

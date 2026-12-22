@@ -1112,6 +1112,7 @@ async function activeWritingSkill() {
     s.starting = src.starting && typeof src.starting === 'object' ? src.starting : null;
     s.gameId = gameId;
     s._revision = Number.isSafeInteger(Number(s._revision)) && Number(s._revision) >= 0 ? Number(s._revision) : 0;
+    if (!raw) s._revision = revisions.get(String(gameId)) || 0;
     revisions.set(String(gameId), Math.max(revisions.get(String(gameId)) || 0, s._revision));
     s.weiboPending = mergeWeiboActions(s.weiboPending);
     WB_PENDING[String(gameId)] = s.weiboPending;
@@ -4808,6 +4809,7 @@ function guessSockStrength(txt, scent, seed) {
    * 能确定的（from 有值）一律补成 _had:true / _prev:from，和现有兼容分支等价但更明确；
    * 疑似把「不存在」记成 0 或空串的那些单独计数，报告给玩家 —— 那些确实补不准。
    */
+  function needsBackfill(d) { return Array.isArray(d?.path) && d.path.length > 0 && d._had === undefined; }
   function backfillDiffs(s) {
     let fixed = 0;
     let suspicious = 0;
@@ -4816,8 +4818,7 @@ function guessSockStrength(txt, scent, seed) {
       const ds = (t && t.diffs) || [];
       for (let i = 0; i < ds.length; i++) {
         const d = ds[i];
-        if (!d || !Array.isArray(d.path) || !d.path.length) continue;
-        if (d._had !== undefined) continue;   // 已经有了，不动
+        if (!needsBackfill(d)) continue;
         const had = d.from !== undefined;
         d._had = had;
         try {
@@ -8832,6 +8833,7 @@ if (微博新条.length) {
   reg('ping', async ({ gameId }) => ({
     protocol: 16,
     ok: true,
+    resetBackup: true,
     rev: REV,
     plugin: name,
     apiVersion: ctx.tavern.apiVersion,
@@ -8863,22 +8865,29 @@ if (微博新条.length) {
 
   /** 开发用：清空【这一局】的全部数据（世界观/主角/正文/资产），回到空白创建状态。
    * 想开新的世界线，请用 Tavern 左上角「＋ 选择人物卡 · 新开游玩」。 */
-  reg('resetAll', async ({ gameId }) => {
-    const existing = await readJson(statePath(gameId));
-    if (existing) {
-      try {
-        await writeJson(STORE_DIR + 'simulator-' + safeId(gameId) + '.deleted.json', existing);
-      } catch (e) {
-        /* 留底失败不阻塞 */
-      }
-    }
-    try {
-      const t = await fs.resolve(statePath(gameId));
-      await fs.writeText(t, '');
-    } catch (e) {
-      /* 文件不在就算了 */
-    }
-    return withKeyStatus(await loadState(gameId));
+  async function backupForReset(gameId, current, label, expectedRevision) {
+    if (!gameId || RUNNING.has(String(gameId))) throw Error('请等待本局操作结束');
+    const raw = await readJson(statePath(gameId));
+    const revision = raw ? current._revision : revisions.get(String(gameId)) || 0;
+    if (expectedRevision != null && Number(expectedRevision) !== Number(revision)) throw Error('本局已变化，请刷新后重新确认');
+    if (current.recoveryInfo) throw Error('请先恢复存档再重置');
+    const source = raw || current;
+    validateImportState(source);
+    const id = await saveSnapshot(gameId,source,label+'前 · 第'+(source.story?.current_message_index||0)+'轮');
+    const backup = await readJson(snapFile(gameId,id));
+    if (backup?.id !== id || JSON.stringify(backup.state) !== JSON.stringify(persistentStateOf(source))) throw Error('重置前快照校验失败，未改存档');
+    return raw;
+  }
+  reg('resetAll', async ({ gameId, expectedRevision }) => {
+    const current = await loadState(gameId);
+    const existing = await backupForReset(gameId,current,'清空本局',expectedRevision);
+    if (existing) await writeJson(STORE_DIR + 'simulator-' + safeId(gameId) + '.deleted.json', existing);
+    const target = await fs.resolve(statePath(gameId));
+    await fs.writeText(target, '');
+    const empty = await loadState(gameId);
+    empty._revision = Math.max(Date.now(),(revisions.get(String(gameId))||0)+1);
+    revisions.set(String(gameId),empty._revision);
+    return withKeyStatus(empty);
   });
 
 
@@ -8991,9 +9000,19 @@ if (微博新条.length) {
       } catch { missingAvatars.push({ key, file }); }
     }
     const report = buildDataQualityReport(s, { missingAvatars });
+    report.revision = s._revision || 0;
     if (s.phase === 'play' && !s.recoveryInfo && raw) {
       const plan = carePlan(raw);
       report.repair = { token:careToken(gameId,raw,plan), tasks:plan.tasks, rows:plan.rows.map(({label,detail,manual})=>({label,detail,manual})) };
+      // 与各工具复用同一判断。只返回数量，不发送隐私资料、不调用模型。
+      const seq = Math.max(0,(s.story?.current_message_index || 0)-1);
+      const basic = completionPlan(s,'',seq,true);
+      report.maintenance = {
+        basic: basic.wardrobes.length + basic.events.length + npcProfileTasks(s,{seq,force:true}).length,
+        phones: missingPhones(s.npcs || []).length,
+        diffs: (s.transcript || []).reduce((n,t)=>n+(Array.isArray(t?.diffs)?t.diffs.filter(needsBackfill).length:0),0),
+        summaries: oldSummaryTurns(s).length,
+      };
     }
     return report;
   });
@@ -9715,9 +9734,11 @@ reg('saveOracleAgent', async ({ gameId, on }) => {
     return withKeyStatus(s);
   });
 
-  reg('resetPhase', async ({ gameId, phase }) => {
+  reg('resetPhase', async ({ gameId, phase, expectedRevision }) => {
     const s = await loadState(gameId);
     const ph = phase || 'world';
+    if (!['character','world'].includes(ph)) throw Error('无效的重置范围');
+    await backupForReset(gameId,s,ph==='character'?'重建主角':'重置世界',expectedRevision);
     if (ph === 'world') {
       s.world = EMPTY_WORLD();
       s.extraInfo = '';
@@ -11004,67 +11025,6 @@ const HUMAN_MSG = [
     return { ok: true, 成员: current.成员 };
   });
 
-  /**
-   * 探测：用指定的 provider / model 要一张图，把返回的块结构原样记进日志。
-   *
-   * 图像模型（Gemini 的 image 版这类）不是走 /v1/images/generations，
-   * 而是在对话回复里直接返回图片块。各家结构不一样，所以这里不做归一化 ——
-   * 先看清楚它到底长什么样，再决定后面怎么存、怎么嵌进界面。
-   */
-  /**
-   * 探测：把候选模型和几种 prompt 全跑一遍，chunk 结构原样记进日志。
-   *
-   * 图像模型在对话回复里返回图片块，但聚合服务未必转成 DSH 认的 chunk，
-   * 所以穷举：换模型变体 + 换 prompt 措辞，看哪种组合真能吐东西。
-   */
-  reg('probeImage', async ({ gameId, provider, model, prompt }) => {
-    const prov = String(provider || '').trim();
-    if (!prov) throw new Error('要指定 provider');
-  
-    const 模型们 = [String(model || 'agy-gemini-3.1-flash-image')];
-    const 提示们 = [String(prompt || '画一张图：一只橘猫坐在窗台上，暖色调，写实照片风格')];
-  
-    const 结果 = [];
-    const t0 = Date.now();
-  
-    for (const mdl of 模型们) {
-      for (const p of 提示们) {
-        const 一条 = { 模型: mdl, 提示: p.slice(0, 22) };
-        try {
-          const r = await callMainModel([{ role: 'user', content: p }], {
-            provider: prov, model: mdl, maxTokens: 8000, purpose: '生图探测',
-          });
-          一条.文字长度 = String(r.text || '').length;
-          一条.文字前60 = String(r.text || '').slice(0, 60);
-          一条.图片数 = (r.images || []).length;
-          一条.chunk类型 = r.chunkTypes || [];
-          一条.finish = r.finish;
-          一条.图块 = (r.images || []).map((x) => {
-            const o = { 键: Object.keys(x) };
-            if (x.type) o.type = x.type;
-            if (x.attachment) o.attachment = x.attachment;
-            if (x.data) o.data长度 = String(x.data).length;
-            if (x.url) o.url = String(x.url).slice(0, 100);
-            return o;
-          });
-          一条.结果 = (一条.图片数 > 0) ? '✓ 出图' : (一条.文字长度 > 0 ? '只有文字' : '空');
-        } catch (err) {
-          一条.结果 = '失败：' + String((err && err.message) || err).slice(0, 110);
-        }
-        结果.push(一条);
-        await turnLog('[生图探测] ' + JSON.stringify(一条));
-      }
-    }
-  
-    const 汇总 = {
-      总耗时秒: Math.round((Date.now() - t0) / 100) / 10,
-      试了几组: 结果.length,
-      出图数: 结果.filter(function (x) { return x.图片数 > 0; }).length,
-    };
-    await turnLog('[生图探测] 汇总 ' + JSON.stringify(汇总));
-    return { ok: true, 汇总, 结果 };
-  });
-
   reg('phoneCandidates', async ({ gameId, 平台 }) => {
     const s = await loadState(gameId);
     const p = phonePlatform(平台 || 'wechat');
@@ -11933,12 +11893,13 @@ reg('moreWeibo', async ({ gameId }) => {
  * 这里用手机槽位按正文推断：谁跟主角互相存了号，号段还得卡那个年代。
  * 只填空的 —— 已经有号的绝不动，撞号的直接丢。
  */
+function missingPhones(npcs) { return npcs.filter(n=>n && String(n.姓名||'').trim() && !phoneOf(n).电话); }
 reg('backfillPhones', async ({ gameId }) => {
   const s = await loadState(gameId);
   const npcs = Array.isArray(s.npcs) ? s.npcs : [];
   if (!npcs.length) throw new Error('这一局还没有角色');
 
-  const 缺 = npcs.filter((n) => n && String(n.姓名 || '').trim() && !phoneOf(n).电话);
+  const 缺 = missingPhones(npcs);
   if (!缺.length) return { 总数: npcs.length, 待补: 0, 已补: 0, 明细: ['所有人都有电话了'] };
 
   const p = s.protagonist || {};
@@ -11990,27 +11951,9 @@ reg('backfillPhones', async ({ gameId }) => {
     { role: 'user', content: '按上面的要求给他们补电话。只输出那个 JSON。' },
   ], { maxTokens: 12000, temperature: 0.3, timeoutMs: 300000, stallMs: 180000, tag: '补电话' });
 
-  let 文 = String(回 && typeof 回 === 'object' && 回.text != null ? 回.text : 回 == null ? '' : 回);
-  let obj = parseJsonLoose(文);
-  // deepseek 这类推理模型偶尔思考完就不给正文，callSlot 会把整段思维链冒充成答案。
-  // 命中这个前缀就再问一次，明确要求「不要思考、直接给 JSON」。
-  if (!obj && /^（这一轮模型只输出了思考过程/.test(文)) {
-    await turnLog('[补电话] 模型只给了思考过程（' + 文.length + ' 字），重试一次');
-    try {
-      const 回2 = await callSlot(s, 'phone', [
-        { role: 'system', content: '不要输出任何思考过程、说明或前言。直接输出 JSON 对象，第一个字符是 {，最后一个字符是 }。' },
-        { role: 'user', content: 系统 + '\n\n直接给 JSON，不要解释。' },
-      ], { maxTokens: 12000, temperature: 0.2, timeoutMs: 300000, stallMs: 180000, tag: '补电话·重试' });
-      文 = String(回2 && typeof 回2 === 'object' && 回2.text != null ? 回2.text : 回2 == null ? '' : 回2);
-      obj = parseJsonLoose(文);
-    } catch (e) {
-      await turnLog('[补电话] 重试也失败：' + String((e && e.message) || e));
-    }
-  }
-  // 拿不到 JSON 也不中断 —— 空位照建，玩家自己填
-  if (!obj || typeof obj !== 'object') {
-    await turnLog('[补电话] 没拿到 JSON，只建空位。前 200 字：' + 文.slice(0, 200).replace(/\s+/g, ' '));
-  }
+  const 文 = String(回?.text ?? 回 ?? '');
+  const obj = /^（这一轮模型只输出了思考过程/.test(文) ? null : parseJsonLoose(文);
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) throw Error('补齐电话失败：没有可用的号码结果，未重试或写档');
 
   // 已有的号先占位，新的不能撞上
   const 已用 = new Set();
@@ -12051,7 +11994,7 @@ reg('backfillPhones', async ({ gameId }) => {
 
   await saveState(s);
   await turnLog('[补电话] ' + 补 + '/' + 缺.length + ' 人：' + 明细.slice(0, 12).join('，') + (明细.length > 12 ? ' …' : ''));
-  return { 总数: npcs.length, 待补: 缺.length, 已补: 补, 留空: 缺.length - 补, 文件: statePath(gameId), 说明: 补 ? '' : (obj ? '模型判断这些人都没有号码' : '模型没给出号码，已建好空位'), 明细 };
+  return { 总数: npcs.length, 待补: 缺.length, 已补: 补, 留空: 缺.length - 补, 文件: statePath(gameId), 说明: 补 ? '' : '模型未给出可用号码', 明细 };
 });
 
 reg('setStarMode', async ({ gameId, on }) => {
@@ -12071,16 +12014,15 @@ reg('setStarMode', async ({ gameId, on }) => {
 });
 
 /** 把历史每轮的 summary 按新格式重跑。每批 12 轮，先备份再动；只补还不是三段式的。 */
+function oldSummaryTurns(s) {
+  return contextTranscript(s).filter(t => t && t.role !== 'user' && String(t.body || '').trim() &&
+    !['时间：','地点：','发生的事：'].every(k=>String(t.summary || '').includes(k)));
+}
 reg('rebuildSummaries', async ({ gameId }) => {
   const s = await loadState(gameId);
   // 只挑还不是三段式的轮次 —— 中途失败后再点，只补剩下的，不重复烧调用。
-  // 判据：时间/地点/发生的事 三项齐全就算已完成。
-  const 已是三段式 = (t) => {
-    const c = String(t.summary || '');
-    return c.indexOf('时间：') >= 0 && c.indexOf('地点：') >= 0 && c.indexOf('发生的事：') >= 0;
-  };
   const 全助 = contextTranscript(s).filter((t) => t && t.role !== 'user' && String(t.body || '').trim());
-  const 助 = 全助.filter((t) => !已是三段式(t));
+  const 助 = oldSummaryTurns(s);
   const 跳过 = 全助.length - 助.length;
   if (!全助.length) throw new Error('这局还没有正文');
   if (!助.length) return { 总轮数: 全助.length, 已重写: 0, 失败批: 0, 说明: '全部已是三段式，无需重跑' };
@@ -12112,25 +12054,9 @@ reg('rebuildSummaries', async ({ gameId }) => {
         { role: 'system', content: 系统 },
         { role: 'user', content: 输入 },
       ], { maxTokens: 9000, temperature: 0.2, timeoutMs: 900000, stallMs: 600000, tag: '重建小结' });
-      let 文 = String(回 == null ? '' : 回);
-      // callSlot 有个兜底：正文为空但有 reasoning 时，会把「（这一轮模型只输出了思考过程…）」
-      // + 整段思维链冒充答案。思维链里偶尔恰好带了 JSON，先试抠一次。
-      let 数 = 抠JSON数组(文);
-      const 只给了思考 = /^（这一轮模型只输出了思考过程/.test(文);
-      if (!数 && 只给了思考) {
-        await turnLog('[重建] 第 ' + (Math.floor(k / 每批) + 1) + ' 批只给了思考过程，重试一次（强制只输出 JSON）…');
-        try {
-          const 回2 = await callSlot(s, 'summary', [
-            { role: 'system', content: '只输出 JSON 数组。不要输出任何思考过程、说明、前言或代码块标记。第一个字符必须是 [，最后一个必须是 ]。' },
-            { role: 'user', content: 系统 + '\n\n' + 输入 },
-          ], { maxTokens: 9000, temperature: 0.2, timeoutMs: 900000, stallMs: 600000, tag: '重建小结·重试' });
-          文 = String(回2 == null ? '' : 回2);
-          数 = 抠JSON数组(文);
-        } catch (e) {
-          await turnLog('[重建] 重试也失败：' + String((e && e.message) || e));
-        }
-      }
-      if (!数) await turnLog('[重建] 返回不是数组，前 300 字：' + 文.slice(0, 300).replace(/\s+/g, ' '));
+      const 文 = String(回 ?? '');
+      const 数 = /^（这一轮模型只输出了思考过程/.test(文) ? null : 抠JSON数组(文);
+      if (!数) await turnLog('[重建] 未返回有效小结，跳过本批，不自动重试');
       if (Array.isArray(数)) {
         数.forEach((x, 序) => {
           if (!x) return;

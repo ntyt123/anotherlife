@@ -24,6 +24,7 @@ async function fixture(issues = baseIssues) {
     return state;
   });
   client.render().functions.initLoaded(state); client.render().functions.openGenericTab('settings');
+  walk(client.render().tree).find(n => n.type==='button' && words(n)==='存档' && 'aria-pressed' in n.props).props.onClick();
   return { state, client, calls, report };
 }
 async function openReport(f) {
