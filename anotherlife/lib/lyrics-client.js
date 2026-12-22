@@ -1,12 +1,12 @@
-import {lyricGuide,lyricPlain,lyricLineCount,lyricHeading,lyricCredits,lyricMark,lyricTitle,lyricFields,lyricGroups,lyricSpans,lyricSource} from './lyrics.mjs';
+import {lyricGuide,lyricPlain,lyricLineCount,lyricSection,lyricCredits,lyricMark,lyricTitle,lyricFields,lyricGroups,lyricSpans,lyricSource} from './lyrics.mjs';
 
-export const LYRIC_CSS=`
+import {scoreRows,scoreBar,SCORE_CSS} from './lyrics-score.js';
+export const LYRIC_CSS=SCORE_CSS+`
 .sim-acts-inline{max-width:100%;flex-wrap:wrap;justify-content:flex-end}.sim-role:has(.sim-song-extract){flex-wrap:wrap}
 .sim-song{position:relative;min-width:0;margin:1.2em 0;padding:1.25em 1.4em;border:1px solid var(--sim-bd);border-radius:16px;background:linear-gradient(140deg,#c1935517,transparent 55%,#859dd015),var(--sim-bg2);color:var(--sim-t);overflow-wrap:anywhere;white-space:normal;text-indent:0;line-height:1.9}
 .sim-song:before{content:'';position:absolute;right:1em;top:1em;width:4.2em;height:4.2em;border-radius:50%;background:radial-gradient(circle,transparent 5%,var(--sim-ac) 6% 24%,transparent 25%),repeating-radial-gradient(circle,currentColor 0 1px,transparent 2px 4px);opacity:.14;pointer-events:none}
 .sim-song-head{padding-right:4em;line-height:1.55;margin-bottom:.7em}.sim-song-title{font-family:Georgia,'Noto Serif SC','Songti SC',serif;font-weight:700;font-size:1.28em;letter-spacing:.04em}
 .sim-song-meta{font-size:.83em;opacity:.8;white-space:pre-wrap}.sim-song-lines{white-space:pre-wrap;line-height:1.95;letter-spacing:.03em;padding:.7em 0;text-indent:0;border-top:1px solid var(--sim-bd);user-select:text}
-.sim-song-key{margin-top:.6em;line-height:1.65}.sim-song-guide,.sim-song-tune{font-size:.88em;letter-spacing:normal;overflow-wrap:anywhere;font-weight:400}.sim-song-guide{opacity:.84}.sim-song-tune{font-family:ui-monospace,monospace;color:var(--sim-ac);font-variant-numeric:tabular-nums;word-spacing:.13em}
 .sim-song-section{display:inline-block;letter-spacing:.08em;font-size:.82em;font-weight:bold;color:var(--sim-ac);padding-top:.45em}.sim-song-chorus{font-weight:600}.sim-song.compact{padding:.6em 1em;border-left:3px solid var(--sim-ac);border-radius:4px}.sim-song.compact:before{display:none}.sim-song.compact .sim-song-lines{border:0}
 .sim-song-tools{display:flex;flex-wrap:wrap;align-items:center;gap:8px;white-space:normal}.sim-song-tools button,.sim-song-pick button{font:inherit;font-size:var(--sim-fs-2);color:inherit;padding:6px 11px;min-height:34px;border:1px solid var(--sim-bd);background:var(--sim-bg);border-radius:10px;cursor:pointer;overflow-wrap:anywhere}.sim-song-tools button:first-child{color:var(--sim-ac);font-weight:700}
 .sim-song-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,155px),1fr));gap:8px;margin:8px 0}.sim-song-fields label,.sim-song-pick{font-size:var(--sim-fs-2);display:grid;gap:4px;min-width:0;overflow-wrap:anywhere}.sim-song-fields input,.sim-song-fields select,.sim-song-draft{display:block;width:100%;min-width:0;box-sizing:border-box;background:var(--sim-bg);border:1px solid var(--sim-bd);color:var(--sim-t);padding:8px;border-radius:8px;font:inherit}
@@ -36,15 +36,29 @@ export function createLyricViews(React){
   const [status,setStatus]=React.useState(''),[closed,setClosed]=React.useState(false),[reading,setReading]=React.useState(false);
   const lines=song.body.split('\n'),compact=lines.length<=4&&!note;
   const copy=async(full=false)=>{try{await navigator.clipboard.writeText(full?[song.title&&'歌名：'+song.title,info(song),fullBody||song.body].filter(Boolean).join('\n'):lyricPlain(fullBody||song.body));setStatus('已复制');}catch{setStatus('复制失败，请选中文字复制');}};
-  let chorus=false;
-  const words=h('div',{className:'sim-song-lines'},lines.map((line,i)=>{
-   const guide=line.trim().match(lyricGuide)?.[1],heading=lyricHeading.test(line.trim());if(heading)chorus=/副歌|chorus/i.test(line);
-   return h('span',{key:i},h('span',{className:guide==='哼唱'?'sim-song-tune':guide?'sim-song-guide':heading?'sim-song-section':chorus?'sim-song-chorus':''},line),i<lines.length-1?'\n':'');
-  }));
-  const guide=lines.some(x=>x.trim().startsWith('〔哼唱〕'))?h('div',{className:'sim-song-meta sim-song-key'},
-   '1 2 3 4 5 6 7 = do re mi fa sol la si · ′ 高八度 · 每音一拍 · ( ) 共一拍 · — 延一拍 · 0 休一拍 · ／ 断句 · ｜ 小节'):null;
-  const heading=h('div',{className:'sim-song-head'},h('div',{className:'sim-song-title'},'♫ '+(song.title||'歌词')),info(song)?h('div',{className:'sim-song-meta'},info(song)):null,guide);
-  return h('section',{className:'sim-song'+(compact?' compact':'')},heading,closed?null:words,
+  const [mode,setMode]=React.useState('五线谱');
+  const formatted=lines.some(x=>lyricGuide.test(x.trim()));
+  const rows=formatted&&(!closed||reading)?scoreRows(lines):[],canScore=rows.some(x=>x.bars);
+  const tabs=formatted?h('div',{className:'sim-score-tabs'},(canScore?['五线谱','简谱','纯歌词']:['原文','纯歌词']).map(label=>
+   h('button',{type:'button',key:label,'aria-pressed':label===(mode==='纯歌词'?mode:canScore?(mode==='简谱'?mode:'五线谱'):'原文'),onClick:()=>setMode(label)},label))):null;
+  const plain=mode==='纯歌词';let chorus=false;
+  const content=closed&&!reading?null:!formatted||plain?(plain?lyricPlain(song.body).split('\n'):lines).map((line,i,all)=>{
+   const heading=lyricSection(line.trim());if(heading)chorus=/副歌|chorus/i.test(line);
+   return h('span',{key:i},h('span',{className:heading?'sim-song-section':chorus?'sim-song-chorus':''},line),i<all.length-1?'\n':'');
+  }):rows.map(({line,bars,key,kind,heading,arr},i)=>{
+   if(arr)return h('div',{key:i,className:'sim-score-arr'},arr.map((fields,j)=>{
+    const [range,instrument,...detail]=fields;
+    return h('div',{key:j},fields.length>=3?h('span',null,h('small',null,range),h('b',null,instrument)):null,fields.length>=3?detail.join(' · '):fields.join(' · '));
+   }));
+   if(bars)return h('div',{key:i,className:'sim-score-phrase','aria-label':line},bars.map((bar,j)=>scoreBar(h,bar,key,j,mode==='简谱')));
+   if(heading)chorus=/副歌|chorus/i.test(line);
+   if(kind==='拍感')return h('div',{key:i,className:'sim-score-caption'},line.trim().slice(4).trim());
+   if(kind)return h('div',{key:i,className:'sim-score-raw'},line);
+   return h('div',{key:i,className:heading?'sim-song-section':chorus?'sim-score-text sim-song-chorus':'sim-score-text'},line);
+  });
+  const words=h('div',{className:'sim-song-lines'+(formatted?' sim-score':'')},tabs,content);
+  const heading=h('div',{className:'sim-song-head'},h('div',{className:'sim-song-title'},'♫ '+(song.title||'歌词')),info(song)?h('div',{className:'sim-song-meta'},info(song)):null);
+  return h('section',{className:'sim-song'+(compact&&!formatted?' compact':'')},heading,closed?null:words,
    h('div',{className:'sim-song-tools'},note?null:saved?btn('♥ 已收藏 · 查看笔记',()=>view(saved)):btn('♡ 收藏歌词',collect),
     btn('复制纯歌词',()=>copy()),note?btn('复制完整资料',()=>copy(true)):btn('阅读模式',()=>setReading(true)),
     note?back?btn('返回原文',back):h('span',null,'来源已变更或失效'):btn(closed?'展开全部 '+lines.length+' 行':'收起',()=>setClosed(!closed)),

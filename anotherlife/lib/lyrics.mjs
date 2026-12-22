@@ -2,15 +2,17 @@
 export const lyricCredits=['作词','作曲','编曲','演唱'];
 export const lyricHeading=/^(?:\[|【|（|\()?(?:主歌|副歌|预副歌|桥段|尾声|前奏|间奏|间唱|尾奏|verse|pre[- ]?chorus|chorus|bridge|intro|outro|hook|refrain|rap)\s*(?:[一二三四五六]|\d+|[AB])?(?:\]|】|）|\))?[:：]?$/i;
 // 只认专用行首标记；说明和简谱留在原文与完整收藏，不参与首句取名和词行计数。
-export const lyricGuide=/^〔(拍感|配器|旋律|哼唱)〕/;
-const sungLine=x=>x.trim()&&!lyricHeading.test(clean(x))&&!lyricGuide.test(x.trim());
+export const lyricGuide=/^〔(拍感|配器|旋律|哼唱|乐谱)〕/;
+// 只在已识别的歌词内接受自由段名，不扩展旧文自动识别的触发条件。
+export const lyricSection=x=>lyricHeading.test(x)||/^\[[^\[\]\r\n]{1,48}\]$/.test(x);
+const sungLine=x=>x.trim()&&!lyricSection(clean(x))&&!lyricGuide.test(x.trim());
 export const lyricLineCount=body=>body.split('\n').filter(sungLine).length;
 export function lyricPlain(body){
  const lines=body.split('\n');
  const out=[];
  for(const [i,line] of lines.entries()){
   if(lyricGuide.test(line.trim()))continue;
-  out.push(lines[i+1]?.trim().startsWith('〔哼唱〕')?line.replaceAll('／',''):line);
+  out.push(/^〔(?:哼唱|乐谱)〕/.test(lines[i+1]?.trim()||'')?line.replaceAll('／',''):line);
  }
  return out.join('\n');
 }
