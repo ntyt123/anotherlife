@@ -2542,16 +2542,25 @@ async function receiveStateReply(response, {read, release, timeoutMs = 20000, sa
           if (name !== 'ping') {
             if (!hostCompatibility) hostCompatibility = Promise.resolve(ui.callHost(NS + 'ping', { gameId: payload.gameId })).then((host) => {
               if (!host || host.protocol !== 16) throw new Error('模拟器已更新，请重启 DSH');
+              return host;
             }).catch((error) => { hostCompatibility = null; throw error; });
-            await hostCompatibility;
+            const host = await hostCompatibility;
+            if (name === 'saveTokens' && payload.tokenKey !== undefined && host.tokenReceipt !== 1) throw Error('请完整重启服务端 DSH 后再修改输出上限');
           }
-          if (name === 'generateStory' && synchronizedStates.has(String(payload.gameId))) payload.syncBasis = stateBasis(synchronizedStates.get(String(payload.gameId)));
+          if ((name === 'generateStory' || (name === 'saveTokens' && payload.tokenKey !== undefined)) && synchronizedStates.has(String(payload.gameId))) payload.syncBasis = stateBasis(synchronizedStates.get(String(payload.gameId)));
           const response = await ui.callHost(NS + toApi(name), payload);
           let value = await receiveStateReply(response, {
             read: (id, index) => ui.callHost(NS + 'reply-chunk', {gameId: payload.gameId, id, index}),
             release: id => ui.callHost(NS + 'release-reply', {gameId: payload.gameId, id}),
             saved: name === 'generateStory',
           });
+          if (name === 'saveTokens' && payload.tokenKey !== undefined) {
+            if (value?.tokenReceipt !== 1 || value.gameId !== payload.gameId || value.tokenKey !== payload.tokenKey ||
+                !Number.isSafeInteger(value.previousRevision) || !Number.isSafeInteger(value.revision) || value.revision <= value.previousRevision ||
+                !value.tokens || (value.tokens[payload.tokenKey] ?? null) !== payload.tokens[payload.tokenKey]) throw Error('未收到有效保存确认，请刷新页面核对');
+            const cached = synchronizedStates.get(String(payload.gameId));
+            if (value.unchanged === true && cached && sameStateBasis(stateBasis(cached), payload.syncBasis) && value.previousRevision === payload.syncBasis.revision) cached._revision = value.revision;
+          }
           if (value && value.__simulatorDelta === 1) {
             try { value = mergeTurnReply(synchronizedStates.get(String(payload.gameId)), value); }
             catch (_) {
@@ -6132,11 +6141,14 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
           const [relZoom, setRelZoom] = React.useState(1);
           const [tab, setTab] = React.useState('setup');
           const [settingPage, setSettingPage] = React.useState('常规');
+          const [tokenNote, setTokenNote] = React.useState(null);
+          const tokenQueue = React.useRef(null);
           const [writingVisited, setWritingVisited] = React.useState(false);
           const [pendingRules, setPendingRules] = React.useState({});
           const [rulesSaved, setRulesSaved] = React.useState(false);
           React.useEffect(() => {
             setSettingPage('常规'); setWritingVisited(false); setPendingRules({}); setRulesSaved(false);
+            setTokenNote(null); tokenQueue.current = null;
             setMaintenanceNote(''); setStInfo(null); setSnaps([]); setSlotPick({});
           }, [gameId]);
           React.useEffect(() => {
@@ -15415,6 +15427,36 @@ function toggleFans(npc) {
             if (cur && !seen.has(cur)) out.unshift({ id: cur });
             return out;
           }
+          // 连续切换输入框按失焦顺序保存。只在确认后更新配置，不复制大档，也不碰全局生成锁。
+          function saveTokenLimit(key, label, value, shown) {
+            const prior = tokenQueue.current;
+            if (!prior && (value === shown || (value === null && dcfg.tokens?.[key] == null))) return;
+            const task = (prior || Promise.resolve()).then(async () => {
+              if (activeGameRef.current !== gameId) return;
+              setErr(old => old?.startsWith?.(label + ' · 保存未确认：') ? '' : old);
+              setTokenNote({ text: label + ' · 正在保存…' });
+              try {
+                const reply = await call('saveTokens', { tokenKey: key, tokens: { [key]: value } }, gameId);
+                if (activeGameRef.current !== gameId) return;
+                const merge = old => {
+                  if (!old || Number(old._revision || 0) >= reply.revision) return old;
+                  // 其它设备已改过剧情时不能把旧正文冒充成新版本。
+                  const revision = Number(old._revision || 0) === reply.previousRevision ? reply.revision : old._revision;
+                  return { ...old, _revision: revision, config: { ...old.config, tokens: reply.tokens } };
+                };
+                setState(merge); setDraft(merge); setDps(merge);
+                setTokenNote({ text: label + ' · ' + (value === null ? '已恢复默认' : '已保存 ' + value + ' token') });
+              } catch (error) {
+                if (activeGameRef.current === gameId) {
+                  const message = label + ' · 保存未确认：' + msg(error);
+                  setTokenNote({ error: true, text: message });
+                  setErr(message);
+                }
+              }
+            }).finally(() => { if (tokenQueue.current === task) tokenQueue.current = null; });
+            tokenQueue.current = task;
+            return task;
+          }
           function ModelCfg({ slot, title, sub, row }) {
             const saved = (dcfg && dcfg[slot]) || { provider: '', model: '' };
             // 正在编辑的选择（还没点「切换」）。没有就用已保存的。
@@ -15429,18 +15471,6 @@ function toggleFans(npc) {
              * 「切换」= 把这个槽位的服务与模型写进配置并立即落盘。
              * 和主模型那一块一致：选完要按一下，才知道到底成没成。
              */
-            /** 改输出 token 上限：立即落盘（同思考强度，字段小不必点「切换」） */
-            function pickTokens(key, raw) {
-              const cfg = Object.assign({}, dcfg);
-              const t = Object.assign({}, cfg.tokens || {});
-              const v = Number(raw);
-              if (Number.isFinite(v) && v > 0) t[key] = Math.floor(v);
-              else delete t[key];        // 清空 = 回退默认
-              cfg.tokens = t;
-              upd({ config: cfg });
-              return run(call('saveTokens', { tokens: t }, gameId));
-            }
-
             /** 改思考强度：立即落盘（这个字段小，不必像模型那样点「切换」） */
             function pickReason(v) {
                 const cfg = Object.assign({}, dcfg);
@@ -16150,6 +16180,7 @@ function thinkDrifted(t) {
               h('details',{className:'sim-setting-help'},h('summary',null,'高级参数 · 输出上限'),
                 h('div',{className:'sim-card'},
                   h('div', { className: 'sim-hint', style: { marginBottom: 10 } }, '每个用途最多让模型输出多少 token。思考也算在里面 —— 推理模型想得太久，正式内容就没预算了。留空用默认值。'),
+                  tokenNote ? h('div', { className: tokenNote.error ? 'sim-err' : 'sim-hint', role: tokenNote.error ? 'alert' : 'status', style: { marginBottom: 8 } }, tokenNote.text) : null,
                   [
                     ['retrieve', '检索', '挑上下文条目', 6000],
                     ['story', '正文', '单轮正文（中文 1 字≈1.5 token）', 12000],
@@ -16173,21 +16204,16 @@ function thinkDrifted(t) {
                         min: 200,
                         max: 65536,
                         step: 500,
-                        // 非受控（defaultValue）：受控 value 每次按键都触发 onChange，
-                        // 而每次 onChange 都跑一遍 run(...) 会跟后端返回的状态打架，
-                        // 输入框里的数字被刷回去 —— 这就是「改不了」。改成失焦才存。
-                        // key 带当前存档值：存完之后组件重挂载，框里显示的就是真值。
-                        key: key + ':' + String((dcfg.tokens && dcfg.tokens[key] != null) ? dcfg.tokens[key] : def),
-                        defaultValue: (dcfg.tokens && dcfg.tokens[key] != null) ? dcfg.tokens[key] : def,
+                        'aria-label': label + '输出上限',
+                        key: gameId + ':' + key + ':' + String(dcfg.tokens?.[key] ?? def),
+                        defaultValue: dcfg.tokens?.[key] ?? def,
                         onBlur: (e) => {
-                          const rawV = Number(e.target.value);
-                          const cfg2 = Object.assign({}, dcfg);
-                          const t2 = Object.assign({}, cfg2.tokens || {});
-                          if (Number.isFinite(rawV) && rawV > 0) t2[key] = Math.floor(rawV);
-                          else delete t2[key];        // 清空 = 回退默认
-                          cfg2.tokens = t2;
-                          upd({ config: cfg2 });
-                          run(call('saveTokens', { tokens: t2 }, gameId));
+                          const shown = dcfg.tokens?.[key] ?? def, raw = e.target.value;
+                          // 不让空值或越界数残留在非受控输入框上。
+                          const n = Number(raw);
+                          const value = Number.isFinite(n) && n > 0 ? Math.max(200, Math.min(65536, Math.floor(n))) : null;
+                          e.target.value = String(value ?? def);
+                          return saveTokenLimit(key, label, value, shown);
                         },
                       }),
                       h('span', { className: 'h' }, hint),

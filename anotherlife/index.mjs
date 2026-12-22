@@ -8837,6 +8837,7 @@ if (微博新条.length) {
     protocol: 16,
     ok: true,
     resetBackup: true,
+    tokenReceipt: 1,
     rev: REV,
     plugin: name,
     apiVersion: ctx.tavern.apiVersion,
@@ -9096,18 +9097,29 @@ if (微博新条.length) {
   });
 
 /** 输出 token 上限：config.tokens 存这里，读的时候用 tokOf(s, key) */
-reg('saveTokens', async ({ gameId, tokens }) => {
+reg('saveTokens', async ({ gameId, tokens, tokenKey, syncBasis }) => {
+  // 旧客户端仍按整表保存并获取完整状态。新版只合并本次失焦的字段，避免跨端覆盖其它上限。
+  const single = tokenKey !== undefined;
+  if (single && (typeof tokenKey !== 'string' || (!Object.hasOwn(TOKEN_DEFAULTS, tokenKey) && tokenKey !== 'phone') || !Object.hasOwn(tokens || {}, tokenKey))) throw Error('输出上限字段无效');
   const s = await loadState(gameId);
   if (!s.config || typeof s.config !== 'object') s.config = {};
-  const t = tokens && typeof tokens === 'object' ? tokens : {};
+  const input = tokens && typeof tokens === 'object' ? tokens : {};
+  const t = single ? { ...s.config.tokens, [tokenKey]: input[tokenKey] } : input;
+  const base = single ? captureTurnBase(s, syncBasis) : null;
+  const previousRevision = s._revision;
   const out = {};
-  Object.keys(TOKEN_DEFAULTS).forEach((k) => {
+  [...Object.keys(TOKEN_DEFAULTS), 'phone'].forEach((k) => {
     const v = Number(t[k]);
     // 留空 / 非数字 / 0 都不写：让它回退到默认值
     if (Number.isFinite(v) && v > 0) out[k] = Math.max(200, Math.min(65536, Math.floor(v)));
   });
   s.config.tokens = out;
   await saveState(s);
+  if (single) {
+    // 存盘可能顺带归档旧轮诊断信息。仅在历史逐项未变时允许客户端沿用增量基线。
+    const unchanged = !!base && turnReply(s, base).transcript.changes.length === 0 && base.entries.length === s.transcript.length;
+    return { tokenReceipt: 1, gameId, tokenKey, tokens: out, previousRevision, revision: s._revision, unchanged };
+  }
   return withKeyStatus(s);
 });
 

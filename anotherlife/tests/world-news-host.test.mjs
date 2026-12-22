@@ -38,6 +38,16 @@ test('只更新合格栏目，旧栏保留原正文版本，失败间隔后再�
   assert.equal(newsRequests(e).length,3);assert.equal(e.getState('test').simulation.news.error,'');
   for(let i=0;i<4;i++)await step();assert.equal(newsRequests(e).length,3);await step();assert.equal(newsRequests(e).length,4);
 });
+test('世界新闻单项轻量保存不生成新闻，下次请求读取新预算，清空恢复20000',async t=>{
+  const {e,s}=await rig();t.after(e.cleanup);
+  const save=news=>e.call('saveTokens',{gameId:'test',tokenKey:'news',tokens:{news}});
+  const reply=await save(24576);assert.equal(reply.tokens.news,24576);assert.equal(reply.tokenReceipt,1);
+  assert.equal(e.requests.length,0);assert.equal(reply.__simulatorReply,undefined);
+  await open(e,s);assert.equal(newsRequests(e).at(-1).maxTokens,24576);
+  const count=e.requests.length;await save(null);assert.equal(e.requests.length,count);
+  await e.call('simulationRefresh',{gameId:'test',kind:'news'});
+  assert.equal(newsRequests(e).length,2);assert.equal(newsRequests(e).at(-1).maxTokens,20000);
+});
 test('独立新闻槽位使用指定模型、预算与思考强度，结算配置保持不变',async t=>{
   const {e,s}=await rig();t.after(e.cleanup);
   const config={news:{provider:'test',model:'world-news'},tokens:{news:24321},reasoning:{news:'low',settle:'high'}};

@@ -169,3 +169,56 @@ test('连续点击两次以前一次保存确认值为回退基准，不丢失�
   pending[0].resolve({...s,config:{...s.config,sound:{on:false}}});await first;assert.equal(quick().props['aria-pressed'],true);
   pending[1].reject(new Error('存盘失败'));await second;assert.equal(quick().props['aria-pressed'],false);
 });
+
+test('远端大档：旧协议模拟丢分片复现超时，新界面保存世界新闻只收小回执且下一轮仍走增量',async t=>{
+  const {receiveStateReply,stateBasis}=await import('../lib/state-transfer.mjs');
+  const {e,s,c,calls,page,nodes}=await rig(t);
+  s.config.tokens={story:12345,news:21000};s.story.current_message_index=99;
+  s.transcript=Array.from({length:100},(_,seq)=>({seq,role:'assistant',body:'测试'.repeat(4000),textVersion:'v'+seq,diffs:[]}));
+  e.seed(gameId,s);
+  const old=await e.call('saveTokens',{gameId,tokens:s.config.tokens});assert.ok(old.__simulatorReply.parts>1);
+  await assert.rejects(receiveStateReply(old,{timeoutMs:10,read:()=>new Promise(()=>{}),release:id=>e.call('releaseReply',{gameId,id})}),/存档读取超时/);
+  assert.equal(e.getState(gameId).config.tokens.news,21000);
+  const loaded=await c.api.call('getState',{},gameId);c.render().functions.initLoaded(loaded);page('模型');calls.length=0;
+  const news=()=>nodes().find(n=>n.props?.['aria-label']==='世界新闻输出上限');
+  await news().props.onBlur({target:{value:'21000'}});assert.equal(calls.length,0);
+  const before=c.render().functions.getState();await news().props.onBlur({target:{value:'24576'}});
+  assert.deepEqual(calls.map(x=>x[0]),['saveTokens']);assert.deepEqual(clone(calls[0][1].tokens),{news:24576});
+  const after=c.render().functions.getState();assert.equal(before.transcript,after.transcript);assert.equal(after.transcript.length,100);
+  assert.equal(news().props.defaultValue,24576);assert.equal(after.config.tokens.story,12345);assert.equal(after._revision,e.getState(gameId)._revision);
+  assert.match(text(nodes()),/世界新闻 · 已保存 24576 token/);assert.equal(e.requests.length,0);
+  await news().props.onBlur({target:{value:''}});assert.equal(news().props.defaultValue,20000);
+  assert.deepEqual(clone(calls[1][1].syncBasis),stateBasis(after));assert.equal(e.getState(gameId).config.tokens.news,undefined);
+  assert.equal(e.getState(gameId).config.tokens.story,12345);assert.equal(calls.length,2);
+});
+
+test('远端按项确认：连续修改不覆盖其他设备刚保存的设置，越界显示真实上限',async t=>{
+  const {e,s,c,page,nodes,calls}=await rig(t);page('模型');
+  const other=await e.call('saveTokens',{gameId,tokenKey:'summary',tokens:{summary:8888,story:3333}});
+  assert.ok(JSON.stringify(other).length<512);assert.equal(other.transcript,undefined);assert.deepEqual(clone(other.tokens),{summary:8888});
+  const input=label=>nodes().find(n=>n.props?.['aria-label']===label+'输出上限');
+  const first=input('世界新闻').props.onBlur({target:{value:'999999'}}),second=input('正文').props.onBlur({target:{value:'12345'}});
+  await Promise.all([first,second]);assert.deepEqual(calls.filter(x=>x[0]==='saveTokens').map(x=>x[1].tokenKey),['news','story']);
+  assert.deepEqual(e.getState(gameId).config.tokens,{summary:8888,story:12345,news:65536});assert.equal(input('世界新闻').props.defaultValue,65536);
+  assert.equal(c.render().functions.getState()._revision,s._revision);assert.equal(e.requests.length,0);
+  const revision=e.getState(gameId)._revision;
+  await assert.rejects(e.call('saveTokens',{gameId,tokenKey:'__proto__',tokens:{}}),/字段无效/);
+  await assert.rejects(e.call('saveTokens',{gameId,tokenKey:'news',tokens:{}}),/字段无效/);
+  assert.equal(e.getState(gameId)._revision,revision);
+});
+
+test('旧宿主不能接收新版单项提交；写盘失败、错局确认不冒充保存成功',async t=>{
+  for(const failure of ['old','disk','wrong']){
+    const {e,c,page,nodes,calls}=await rig(t,{},(api,args)=>{
+      if(api==='ping'&&failure==='old')return {protocol:16};
+      if(api!=='saveTokens')return;
+      if(failure==='disk')throw Error('测试写盘失败');
+      return {gameId:'another',tokenReceipt:1,tokenKey:'news',tokens:args.tokens,previousRevision:7,revision:8};
+    });
+    page('模型');const before=c.render().functions.getState();
+    await nodes().find(n=>n.props?.['aria-label']==='世界新闻输出上限').props.onBlur({target:{value:'24444'}});
+    assert.equal(c.render().functions.getState(),before);assert.equal(c.render().functions.getBusy(),false);
+    assert.match(text(nodes()),failure==='old'?/重启服务端 DSH/:failure==='disk'?/测试写盘失败/:/未收到有效保存确认/);
+    assert.equal(calls.filter(([api])=>api==='saveTokens').length,failure==='old'?0:1);assert.equal(e.requests.length,0);
+  }
+});
