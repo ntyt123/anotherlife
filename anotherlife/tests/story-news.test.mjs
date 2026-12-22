@@ -5,13 +5,13 @@ import { applyBackgroundResult, createSimulation, simulationBasis, SIMULATION_BA
 
 const body='某八卦账号曝光罗伊与田曦薇签署的协议，相关截图已经公开，双方暂未回应。';
 const state=()=>({world:{世界观类型:'现代',当前日期时间:'2023年11月17日'},protagonist:{姓名:'罗伊'},npcs:[{姓名:'田曦薇'}],transcript:[{role:'assistant',seq:1,textVersion:'v1',body}],simulation:{...createSimulation(),news:{...createSimulation().news,storyScanSeq:0}}});
-const globals=()=>[...Array.from({length:5},(_,i)=>({kind:'rumor',time:'2023年11月',content:'其他公众人物的新传闻'+i})),...Array.from({length:5},(_,i)=>({kind:'event',time:'2023年11月',content:'公开大事'+i}))];
+const globals=()=>[...Array.from({length:5},(_,i)=>({origin:'real',kind:'rumor',time:'2023年11月',content:'其他公众人物的新传闻'+i})),...Array.from({length:5},(_,i)=>({origin:'real',kind:'event',time:'2023年11月',content:'公开大事'+i}))];
 const story=(overrides={})=>({kind:'rumor',time:'2023年11月17日',content:'有账号称罗伊与田曦薇的协议已经曝光，双方暂未回应。',sourceSeq:1,sourceEvidence:'某八卦账号曝光罗伊与田曦薇签署的协议',...overrides});
 
 test('公开剧情必须有正文证据，未提及曝光和角色名旁路均被过滤',()=>{
  const s=state(),valid=mergeStoryNews(s,{news:globals(),storyNews:[story()]});assert.equal(valid.news.length,11);assert.match(valid.news.at(-1).content,/协议已经曝光/);
  const invalid=mergeStoryNews(s,{news:globals(),storyNews:[story({sourceEvidence:'正文从未提到的曝光原文。'})]});assert.equal(invalid.news.length,10);
- const bypass=mergeStoryNews(s,{news:[{kind:'rumor',time:'2023年11月',content:'罗伊被传私下签署协议。'},...globals()],storyNews:[]});assert.equal(bypass.news.length,10);assert.ok(!bypass.news.some(x=>x.content.includes('罗伊')));
+ const bypass=mergeStoryNews(s,{news:[{origin:'real',kind:'rumor',time:'2023年11月',content:'罗伊被传私下签署协议。'},...globals()],storyNews:[]});assert.equal(bypass.news.length,10);assert.ok(!bypass.news.some(x=>x.content.includes('罗伊')));
 });
 
 test('没有公开剧情时storySources为空，成功后不重复扫描旧曝光',()=>{

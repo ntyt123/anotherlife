@@ -18,7 +18,7 @@ const clone = value => JSON.parse(JSON.stringify(value));
 const make = (latest = 50, updated = latest) => {
   const state = { gameId: 'paper-test', phase: 'play', world: { 世界观类型: '现代', 时代与年份: '2026年', 当前日期时间: '2026年1月1日 上午' }, transcript: Array.from({ length: latest + 1 }, (_, seq) => ({ seq, role: 'assistant', textVersion: 'v' + seq, body: '普通正文。', diffs: [], simulationTurnComplete: true })) };
   state.simulation = updateSimulationSettings(createSimulation(), { settings: { managementEnabled: false, boundSystemEnabled: false, worldNewsEnabled: true, worldNewsInterval: 5 } });
-  state.simulation.news = { lastAttemptTurn: updated, lastSuccessTurn: updated, lastSuccessSeq: updated, error: '', basis: 'edition-' + updated, items: Array.from({ length: 10 }, (_, i) => ({ id: 'news-' + updated + '-' + i, kind: i < 5 ? 'event' : 'rumor', time: '2026年1月1日', content: i < 5 ? '公共图书馆公布了本周的开放安排。' : '居民正在讨论增设一间社区阅读室。', turn: updated, sourceSeq: updated, sourceTextVersion: 'v' + updated, worldKey: worldNewsKey(state, state.simulation) })) };
+  state.simulation.news = { lastAttemptTurn: updated, lastSuccessTurn: updated, lastSuccessSeq: updated, error: '', basis: 'edition-' + updated, items: Array.from({ length: 10 }, (_, i) => ({ id: 'news-' + updated + '-' + i, origin: 'real', kind: i < 5 ? 'event' : 'rumor', time: '2026年1月1日', content: i < 5 ? '公共图书馆公布了本周的开放安排。' : '居民正在讨论增设一间社区阅读室。', turn: updated, sourceSeq: updated, sourceTextVersion: 'v' + updated, worldKey: worldNewsKey(state, state.simulation) })) };
   return state;
 };
 const render = (state, entry = state.transcript.at(-1)) => {
@@ -154,11 +154,11 @@ test('实际侧栏明确显示最近更新于45轮和每5轮更新，不显示�
 });
 
 test('实际宿主每5次成功正文更新，返回状态当轮可展开且下一轮不误报', async () => {
-  const payload = { news: Array.from({ length: 10 }, (_, i) => ({ kind: i < 5 ? 'event' : 'rumor', time: '2026年1月1日', content: '第'+i+'区：'+(i < 5 ? '公共图书馆公布了本周开放安排。' : '居民正在讨论增设社区阅读室。') })) };
+  let issue = 0; const payload = { news: Array.from({ length: 10 }, (_, i) => ({ origin: 'real', kind: i < 5 ? 'event' : 'rumor', time: '2026年1月1日', content: '第'+i+'区：'+(i < 5 ? '公共图书馆公布了本周开放安排。' : '居民正在讨论增设社区阅读室。') })) };
   const tool = (name, args) => (async function* () { yield { type: 'tool-call-delta', id: name, index: 0, name, argumentsDelta: JSON.stringify(args) }; yield { type: 'finish', reason: { kind: 'tool-calls' } }; })();
   const e = await createHarness({ stream: request => {
     const names = (request.tools || []).map(item => item.name);
-    if (names.includes('emit_simulation_background')) return tool('emit_simulation_background', payload);
+    if (names.includes('emit_simulation_background')) { issue++; return tool('emit_simulation_background', {news:payload.news.map(x=>({...x,content:'第'+issue+'期：'+x.content}))}); }
     if (names.includes('game')) return tool('game', { game_content: '你在窗前整理今天的日程。', think: '', summary: '你整理了日程。', options: [] });
     return (async function* () { yield { type: 'text-delta', index: 0, text: JSON.stringify(names.includes('emit_state_update') ? { summary: '你整理了日程。' } : { chars: [], profiles: [] }) }; yield { type: 'finish', reason: { kind: 'stop' } }; })();
   } });

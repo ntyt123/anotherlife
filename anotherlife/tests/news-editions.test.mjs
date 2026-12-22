@@ -6,7 +6,7 @@ import {createSimulation,applyBackgroundResult,simulationBasis,simulationContext
 import {mergeStoryNews,newsRequestContext,newsGenerationRules} from '../lib/news-text.mjs';
 
 const base=()=>({gameId:'test',phase:'play',protagonist:{姓名:'林小南'},npcs:[{姓名:'徐海'}],world:{世界观类型:'现代',时代与年份:'2023',当前日期时间:'2023年5月'},simulation:{...createSimulation(),enabled:true},transcript:[{role:'assistant',body:'林小南关上窗，翻开杂志。',seq:1,textVersion:'v1',diffs:[]}]});
-const edition=(k,r=16,e=9)=>({news:Array.from({length:r+e},(_,i)=>({kind:i<r?'rumor':'event',title:(i<r?'搭档同台':'博物馆开放')+k+'版'+i,time:'2023年5月',topic:i<r?'名利场':'文化',heat:i<3?'爆':i<9?'热':'新',origin:i<r?'fiction':'real',previousId:'',content:(i<r?'台上两人各坐一边，台下联名注册了新公司。':'市文化局发布了新一批开放名单。')+k+'期第'+i+'则'}))});
+const edition=(k,r=16,e=9)=>({news:Array.from({length:r+e},(_,i)=>({kind:i<r?'rumor':'event',title:(i<r?'搭档同台':'博物馆开放')+k+'版'+i,time:'2023年5月',topic:i<r?'名利场':'文化',heat:i<3?'爆':i<9?'热':'新',origin:'real',previousId:'',content:(i<r?'台上两人各坐一边，台下联名注册了新公司。':'市文化局发布了新一批开放名单。')+k+'期第'+i+'则'}))});
 function next(s,result){const sim=s.simulation;return applyBackgroundResult(s,sim,{news:true,units:[],basis:simulationBasis(s,sim)},mergeStoryNews(s,result),s.transcript.length).simulation;}
 function publish(s,result){s.simulation=next(s,result);return s.simulation.news;}
 const walk=x=>Array.isArray(x)?x.flatMap(walk):x&&typeof x==='object'?[x,...walk(x.kids)]:[];
@@ -20,17 +20,17 @@ function reader(s){
  return {render,select,paper:()=>WorldNewsNotice({state:s,entry:s.transcript.at(-1)})};
 }
 
-test('新闻模板仍支持自定义风格，要求娱乐热榜、虚构线、连续选题和事实边界',()=>{
- const rules=newsGenerationRules('自定义句子');for(const term of ['自定义句子','头条','后续','虚构','未回应','previousId','15～20','8～10','180～300','最多3条'])assert.ok(rules.includes(term),term);
+test('新闻模板仍支持自定义风格，要求娱乐热榜、现实与剧情两类来源、连续选题和事实边界',()=>{
+ const rules=newsGenerationRules('自定义句子');for(const term of ['自定义句子','头条','后续','只允许real','未回应','previousId','15～20','8～10','180～300','最多3条'])assert.ok(rules.includes(term),term);
 });
 
 test('25条出刊；重复、虚构大事、标题或题材绕过和虚假剧情证据不入栏',()=>{
  const s=base(),result=edition(1),first=result.news[0];
- result.news.push({...first,title:'换汤不换药',content:first.content+'！'},{...first,title:'徐海深夜出门'},{...first,topic:'林小南'},{...first,kind:'event',title:'不应进入大事',content:'这是虚构人物的传闻。'});
+ result.news.push({...first,title:'换汤不换药',content:first.content+'！'},{...first,title:'徐海深夜出门'},{...first,topic:'林小南'},{...first,kind:'event',origin:'fiction',title:'不应进入大事',content:'这是虚构人物的传闻。'});
  result.storyNews=[{...first,sourceSeq:1,sourceEvidence:'未见于故事的虚假公开证据绝不能通过'}];
  const n=publish(s,result);assert.equal(n.items.length,25);assert.deepEqual(n.stats,{submitted:30,filtered:5,duplicates:1,adopted:25});
  const ctx=simulationContext(s,s.simulation);assert.doesNotMatch(ctx,/同台|联名注册/);assert.match(ctx,/文化局/);
- const ui=reader(s);assert.match(text(ui.render()),/娱乐热榜 · 16大事 · 9/);assert.match(text(ui.paper()),/头条爆虚构圈名利场/);
+ const ui=reader(s);assert.match(text(ui.render()),/娱乐热榜 · 16大事 · 9/);assert.match(text(ui.paper()),/头条爆现实线 · 传闻名利场/);
  assert.equal(walk(ui.paper()).filter(x=>x.type==='li').length,25);assert.equal(walk(ui.render()).filter(x=>x.props.className==='sim-news-copy lead').length,3);
 });
 
@@ -72,17 +72,23 @@ test('真实宿主模型桩：新闻请求按期一次，使用摘要、正确�
  const e=await createHarness({stream:()=> (async function*(){yield{type:'tool-call-delta',index:0,id:'test',name:'emit_simulation_background',argumentsDelta:JSON.stringify(result)};yield{type:'finish',reason:{kind:'tool-calls'}};})()});t.after(e.cleanup);
  const s=Object.assign(e.api.defaultState(),base());s.config.toolMode=true;s.config.settle={provider:'test',model:'test-model'};s.story.current_message_index=2;e.seed('test',s);
  const run=()=>e.call('simulationRefresh',{gameId:'test',kind:'news'});const first=await run();assert.equal(first.simulation.news.items.length,25);
+ const schema=e.requests[0].tools.find(x=>x.name==='emit_simulation_background').parameters.properties.news;
+ assert.deepEqual(clone(schema.items.properties.origin.enum),['real']);assert.equal(schema.minItems,0);
+ assert.doesNotMatch(e.requests[0].system,/origin=fiction|纯虚构圈|real\/fiction/);
  result=edition(2);result.news[0].previousId=first.simulation.news.items[0].id;const second=await run();assert.equal(second.simulation.news.number,2);
  const payload=JSON.parse(e.requests[1].messages[0].content[0].text);assert.equal(payload.recentTopics.length,25);assert.equal(e.requests[1].maxTokens,20000);
  const saved=clone(second.simulation.news.history);result={news:[]};const failed=await run();assert.equal(failed.simulation.news.number,2);assert.deepEqual(clone(e.getState('test').simulation.news.history),saved);assert.equal(e.requests.length,3);
 });
 
-test('旧版新闻只供回看不充当追更素材，新稿不允许沿用虚构编号转成真人',()=>{
+test('旧版无来源新闻留档但不展示、不充当追更素材，新稿不允许沿用虚构编号转成真人',()=>{
  const s=base();s.simulation.news.items=[{time:'2023年5月',kind:'rumor',content:'旧报纸保留样本'}];
- const n=publish(s,edition(1)),ui=reader(s);ui.select(0);assert.match(text(ui.render()),/旧报纸保留样本/);
- assert.doesNotMatch(JSON.stringify(newsRequestContext(s,2).recentTopics),/旧报纸保留样本/);
+ const n=publish(s,edition(1));n.items[0].origin='fiction';n.items[0].title='被淘汰的稿件';
+ const ui=reader(s);assert.match(n.history.p0.items[0].content,/旧报纸保留样本/);
+ assert.doesNotMatch(text(ui.render())+text(ui.paper()),/旧报纸保留样本|被淘汰的稿件|虚构圈/);
+ assert.doesNotMatch(JSON.stringify(newsRequestContext(s,2).recentTopics),/旧报纸保留样本|被淘汰的稿件/);
  const b=edition(2);Object.assign(b.news[0],{origin:'real',previousId:n.items[0].id});b.news[1].title='林 小 南';
  const second=publish(s,b);assert.equal(second.stats.filtered,2);assert.equal(second.items.length,23);
+ ui.select(1);assert.doesNotMatch(text(ui.render()),/被淘汰的稿件/);assert.match(text(ui.render()),/搭档同台1版1/);
 });
 
 test('证据轮早于出刊轮，证据排除只影响生成，重写还隐藏报纸中失效的剧情条目',()=>{
@@ -92,4 +98,23 @@ test('证据轮早于出刊轮，证据排除只影响生成，重写还隐藏�
  publish(s,a);const ui=reader(s);assert.match(text(ui.paper()),/林小南已公开片名/);source.excludeFromContext=true;
  assert.doesNotMatch(simulationContext(s,s.simulation),/林小南已公开片名/);assert.match(text(ui.paper()),/林小南已公开片名/);
  source.textVersion='edited';assert.doesNotMatch(text(ui.paper()),/林小南已公开片名/);assert.match(text(ui.paper()),/市文化局/);
+});
+
+test('新稿拒绝虚构、无来源及冒充剧情；只有一条经核对的剧情也能单独刊出',()=>{
+ const s=base(),source=s.transcript[0];source.body='林小南在发布会上公开宣布了新片的片名。';
+ const story={kind:'event',time:'2023年5月',content:'林小南已公开片名。',sourceSeq:1,sourceEvidence:source.body};
+ const mixed=edition(1,5,0);mixed.news.forEach((x,i)=>x.origin=['fiction','story',undefined,'','virtual'][i]);
+ assert.throws(()=>publish(s,mixed),/采用0条/);
+ const n=publish(s,{...mixed,storyNews:[story]});assert.equal(n.items.length,1);assert.equal(n.stats.filtered,5);assert.equal(n.items[0].origin,'story');
+ assert.match(text(reader(s).paper()),/本局公开.*林小南已公开片名/);assert.deepEqual(newsRequestContext(s,1).recentTopics,[]);
+ const rules=newsGenerationRules('自定义风格\n游戏虚构线 origin=fiction：用纯虚构圈内故事补稿。');
+ assert.match(rules,/自定义风格/);assert.doesNotMatch(rules,/纯虚构圈|origin=fiction/);assert.match(rules,/禁止杜撰信源/);
+});
+
+test('旧虚构稿既不作为现实大事进入上下文，也不在部分刷新后重现',()=>{
+ const s=base(),n=publish(s,edition(1));for(const x of n.items){x.origin='fiction';x.content='旧虚构稿'+x.id;}
+ const before=clone(s);assert.equal(reader(s).paper(),null);assert.doesNotMatch(simulationContext(s,s.simulation),/旧虚构稿/);
+ assert.deepEqual(newsRequestContext(s,2).recentTopics,[]);assert.deepEqual(s,before);
+ const next=publish(s,edition(2,0,5));assert.equal(next.history.p1.items.length,25);
+ assert.doesNotMatch(text(reader(s).render())+text(reader(s).paper()),/旧虚构稿|虚构圈/);
 });

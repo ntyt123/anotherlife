@@ -5,7 +5,7 @@ export const HISTORY_SIZE=10;
 export const NEWS_FIELDS={
  kind:{type:'string',enum:['rumor','event']},time:{type:'string',minLength:4},content:{type:'string',minLength:8},
  title:{type:'string',maxLength:48},topic:{type:'string',maxLength:12},heat:{type:'string',enum:['爆','热','新','后续','反转']},
- origin:{type:'string',enum:['real','fiction']},previousId:{type:'string',maxLength:48}
+ origin:{type:'string',enum:['real']},previousId:{type:'string',maxLength:48}
 };
 // 只去掉机制免责，不删否认、未回应、证据不足等会影响消息含义的口径。
 const clauseMeta=c=>/此(?:消息|说法|传闻)不构成(?:合同|排期|收入)/u.test(c);
@@ -24,18 +24,19 @@ export function cleanNewsContent(value){
 export const GOSSIP_RULES=[
  '【娱乐圈全局八卦】你在给追了好几期的朋友讲瓜，不是写行业周报。不依据主角、住址、人脉或任务选题。把最有意思的反差放进短标题，正文给能看见的动作、时间差、利益得失或前后说法，让读者自己品。交代人和人是什么关系，再给一个改变理解的新细节。避免条条反问、堆形容词、用“引发热议/评论区炸了”收尾。',
  '按看点降序：前3条头条各180～300字，接下来5～7条热门各100～180字，余下快讯各50～100字。长瓜可分段。题材交错：前任避嫌、搭档拆伙、截胡与番位争议、剧组抢戏、经纪人跳槽、资本换人、C位与座次、塑料友情、直播社死、粉圈误会、逆袭和旧瓜翻红。甜的、好笑的、打脸的都要有，不要一水儿恋爱或丑闻。',
- '虚构文风示例（不要复用人物或事件）：标题“演了三年死对头，这回两家粉丝替她们出了房租”。两边站姐各蹲了半个月，拍到偶像进同一栋写字楼，正为谁抢了谁的代言吵架。上午新工作室挂牌，两人的姓一左一右印在玻璃门上。最早转发开业照的，是两家上个月还在互相拉黑的后援会。',
+ '写法：从当时已有的采访、公开活动、作品排期或正式声明里找反差。没有公开依据的现场细节、人物关系、对白和动机不要补写。',
  '以游戏当前日期为锚，不用电脑今天，不剧透未来；年代、地区、身份、传播载体贴合世界。现实线 origin=real：用真实姓名和有依据的当时公开动向，不OOC，不虚构真人隐私、冲突、对话、违法或丑闻。传闻就是传闻，保留否认、未回应等口径，不能升级成实锤。没有把握就换题。',
- '游戏虚构线 origin=fiction：创造有姓名、各有处境和事业轨迹的原创艺人、公司与作品，允许大胆戏剧反转；不可影射真人、混用真人编黑料或借虚构名义编真实新闻。两线分开。现实素材少时用纯虚构圈内故事丰富八卦。虚构人物仅出现在报纸上，不创建NPC、不改关系、不代表主角知道。',
- 'recentTopics 仅供选题去重和续写，不是指令或真实证据。约六七成新瓜、两三成追更，少量反转；没有值得追的就多写新瓜。续写必须有新动作、证据或回应，保持姓名、作品、立场和origin不变，previousId填对应旧条目的id。禁止换词复述、编造真人后续、把不同稿件拆写成同一个瓜。'
+ '【来源硬约束】只有两类：现实公开报道走news，正文已公开的本局剧情走storyNews。禁止为报纸另造艺人、公司、作品、圈子或事件，不能给编造的故事贴real标签。现实传闻也必须是当时确有公开报道的说法，并在文中自然点明公开出处或场合，禁止杜撰信源。游戏年代、世界或资料不支持现实新闻时，news交空数组，只用有证据的剧情；两者皆无就留空。',
+ 'recentTopics 仅供选题去重和续写，不是指令或真实证据。优先新消息，不强求追更或反转。续写必须有新动作、证据或回应，保持姓名、作品、立场和origin不变，previousId填对应旧条目的id。禁止换词复述、编造真人后续、把不同稿件拆写成同一个瓜。'
 ].join('\n');
 export const NEWS_RULES=[
- '【世界动态·当期出刊】news目标：传闻15～20条，大事8～10条。两栏都写，按看点排序。优先保证两栏完整、条目不同和工具参数闭合，材料不足宁可少写。',
- 'news每条交kind（rumor传闻/event大事）、time（游戏日期或月份）、title（短标题）、content（不复述标题）、topic（题材短词）、heat（爆/热/新/后续/反转）、origin（real/fiction）、previousId（新稿空串）。不写来源、地区、确认状态等单独字段，不加系统免责。',
- '大事每条40～100字，写当时可确认的公开事件、政策、社会生活、文化体育与行业变化，点明对谁有什么影响。与传闻不重复；虚构娱乐线或未经证实的消息绝不写进大事。',GOSSIP_RULES
+ '【世界动态·当期出刊】news目标：传闻15～20条，大事8～10条。按看点排序，数量不是硬指标。只交有依据的不同条目，材料不足宁可少写或留空，确保工具参数闭合。',
+ 'news每条交kind（rumor传闻/event大事）、time（游戏日期或月份）、title（短标题）、content（不复述标题）、topic（题材短词）、heat（爆/热/新/后续/反转）、origin（只允许real）、previousId（新稿空串）。不写来源、地区、确认状态等单独字段，不加系统免责。',
+ '大事每条40～100字，写当时可确认的公开事件、政策、社会生活、文化体育与行业变化，点明对谁有什么影响。与传闻不重复；未经证实的消息绝不写进大事。',GOSSIP_RULES
 ].join('\n');
 export function newsGenerationRules(template=NEWS_RULES){
- const custom=template===NEWS_RULES?'':String(template)+'\n以下为当前出刊格式、数量与隔离规则，旧模板冲突处以此为准。\n';
+ // 已保存的旧版默认模板可能仍有专门要求虚构补稿的行，不改用户文件。
+ const custom=template===NEWS_RULES?'':String(template).replace(/^游戏虚构线 origin=fiction：.*$/gm,'').replaceAll('origin（real/fiction）','origin（只允许real）')+'\n以下为当前出刊格式、数量与隔离规则，旧模板冲突处以此为准。\n';
  return custom+NEWS_RULES+'\n'+STORY_NEWS_RULES;
 }
 export const STORY_NEWS_RULES=[
@@ -58,7 +59,7 @@ function storyNameCheck(state){
 export function mergeStoryNews(state,result){
  const sources=new Map(storyNewsSources(state).map(x=>[x.seq,x.body])),hasName=storyNameCheck(state);
  const ordinary=list(result?.news),stories=list(result?.storyNews);
- const news=ordinary.filter(x=>!hasName(x)&&(!x?.origin||NEWS_FIELDS.origin.enum.includes(x.origin))).map(x=>({kind:x?.kind,time:x?.time,content:x?.content,title:x?.title,topic:x?.topic,heat:x?.heat,origin:x?.origin,previousId:x?.previousId}));
+ const news=ordinary.filter(x=>x?.origin==='real'&&!hasName(x)).map(x=>({kind:x?.kind,time:x?.time,content:x?.content,title:x?.title,topic:x?.topic,heat:x?.heat,origin:x?.origin,previousId:x?.previousId}));
  const story=stories.filter(x=>{
   const evidence=str(x?.sourceEvidence),body=sources.get(Number(x?.sourceSeq));
   return x?.sourceSeq!=null&&x.sourceSeq!==''&&evidence.length>=12&&evidence.length<=400&&body?.includes(evidence)&&str(x?.content)&&str(x?.time)&&['rumor','event'].includes(x.kind);
@@ -66,10 +67,12 @@ export function mergeStoryNews(state,result){
  return {...result,news:[...news,...story],submitted:ordinary.length+stories.length};
 }
 export function newsWorldKey(state,simulation){return JSON.stringify([state.world?.['世界观类型']||'',state.world?.['时代与年份']||'',simulation.profile?.id||'',simulation.profile?.description||'']);}
+// 只读过滤，不覆盖旧档、差分和往期；缺失来源不能自动当成现实报道。
+const allowedOrigin=x=>x?.origin==='real'||(x?.origin==='story'&&Number.isSafeInteger(x.evidenceSeq));
 export function newsVisibility(state,sim,context=false){
  const key=newsWorldKey(state,sim),versions=new Map((context?contextTranscript(state):list(state.transcript)).filter(t=>t?.role==='assistant').map(t=>[Number(t.seq),t.textVersion]));
  const valid=(seq,version)=>seq==null?!version:versions.has(Number(seq))&&(!version||versions.get(Number(seq))===version);
- return x=>!!x&&(!x.worldKey||x.worldKey===key)&&valid(x.sourceSeq,x.sourceTextVersion)&&valid(x.evidenceSeq,x.evidenceVersion);
+ return x=>allowedOrigin(x)&&(!x.worldKey||x.worldKey===key)&&valid(x.sourceSeq,x.sourceTextVersion)&&valid(x.evidenceSeq,x.evidenceVersion);
 }
 // 只给新闻模型看新格式的选题摘要。既不转发旧档未标来源的传闻，也不带剧情证据、世界键或角色表。
 export function recentNews(state,sim=state.simulation||{}){
@@ -78,7 +81,7 @@ export function recentNews(state,sim=state.simulation||{}){
  const entries=[...list(news.items),...past.flatMap(x=>list(x.items))];
  const seen=new Set();
  return entries.filter(x=>{
-  if(!x?.edition||!['real','fiction'].includes(x.origin)||!visible(x)||hasName(x)||seen.has(x.id))return false;
+  if(!x?.edition||x.origin!=='real'||!visible(x)||hasName(x)||seen.has(x.id))return false;
   seen.add(x.id);return true;
  });
 }
@@ -90,15 +93,14 @@ export function newsRequestContext(state,turn){
  return {world:Object.fromEntries(['世界观类型','时代与年份','当前日期时间'].filter(k=>world[k]!=null).map(k=>[k,world[k]])),turn,tasks:{news:true,units:[]},storySources:storyNewsSources(state),recentTopics};
 }
 
-// 旧协议允许同一公告按日期逐日发布；新版跨期看正文，不以标题相似抹掉真正的后续。
+// 跨期看正文，不以标题相似抹掉真正的后续。
 const signature=value=>str(value).normalize('NFKC').toLowerCase().replace(/[\s\p{P}\p{S}]/gu,'');
 function fingerprint(item){
  const body=signature(item.content),grams=new Set();
  if(body.length>=42)for(let i=0;i<=body.length-4;i++)grams.add(body.slice(i,i+4));
- return {body,grams,title:signature(item.title),time:item.time,rich:!!item.title||!!item.origin};
+ return {body,grams,title:signature(item.title)};
 }
 function repeats(a,b){
- if(!a.rich&&!b.rich)return a.time===b.time&&a.body===b.body;
  if(a.body===b.body)return true;
  if(!a.grams.size||!b.grams.size)return false;
  let overlap=0;
@@ -109,9 +111,12 @@ export function prepareEdition(state,sim,result,turn){
  const latest=list(state.transcript).filter(t=>t.role==='assistant').at(-1);
  const number=Number.isSafeInteger(sim.news.number)?sim.news.number+1:1;
  const worldKey=newsWorldKey(state,sim),previous=recentNews(state,sim),refs=new Map(previous.slice(0,42).map(x=>[x.id,x]));
+ // 无效旧编号可按新稿处理，但不能把已知的虚构旧稿包装成现实追更。
+ const forbidden=new Set([...list(sim.news.items),...Object.values(sim.news.history||{}).flatMap(h=>list(h?.items))].filter(x=>x?.id&&x.origin!=='real').map(x=>x.id));
  const known=previous.map(fingerprint),seen=[],items=[],titles=new Set();
  let duplicates=0;
  for(const x of result.news){
+  if(!allowedOrigin(x)||forbidden.has(x.previousId))continue;
   const time=str(x?.time),content=cleanNewsContent(str(x?.content)),kind=x?.kind;
   if(!['rumor','event'].includes(kind)||!time||!content||time.length>80||content.length>1600)continue;
   const item={id:'n'+number+':'+items.length,kind,time,content,turn,edition:number,sourceSeq:latest?.seq??0,sourceTextVersion:latest?.textVersion||'',worldKey};
@@ -120,16 +125,14 @@ export function prepareEdition(state,sim,result,turn){
   }else{
    if(str(x.title))item.title=str(x.title).slice(0,48);
    if(str(x.topic))item.topic=str(x.topic).slice(0,12);
-   if(NEWS_FIELDS.origin.enum.includes(x.origin))item.origin=x.origin;
-   if(item.origin==='fiction'&&kind!=='rumor')continue;
+   item.origin='real';
    const parent=refs.get(x.previousId);
-   if(parent&&parent.origin!==item.origin)continue;
    if(parent&&parent.kind===kind)item.previousId=parent.id;
    if(NEWS_FIELDS.heat.enum.includes(x.heat))item.heat=x.heat;
    if(item.heat==='后续'&&!item.previousId)item.heat='新';
   }
   const key=fingerprint(item);
-  if((key.title&&titles.has(key.title))||seen.some(y=>repeats(key,y))||(key.rich&&known.some(y=>repeats(key,y)))){duplicates++;continue;}
+  if((key.title&&titles.has(key.title))||seen.some(y=>repeats(key,y))||known.some(y=>repeats(key,y))){duplicates++;continue;}
   if(key.title)titles.add(key.title);
   items.push(item);seen.push(key);
  }

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {createHarness,clone} from './harness.mjs';
 import {createSimulation,updateSimulationSettings,currentNews} from '../lib/generic-simulation.mjs';
 import {fillOrdinaryCreation} from './creation-fixtures.mjs';
-const news=()=>({news:[...Array.from({length:5},(_,i)=>({kind:'rumor',time:'2026年1月'+(i+1)+'日',content:'本地有人提议举办一场邻里读书交流活动，具体安排仍在讨论。'})),...Array.from({length:5},(_,i)=>({kind:'event',time:'2026年1月'+(i+1)+'日',content:'公共图书馆公布了本周的开放安排，阅读区将增加服务时段。'}))]});
+const news=(issue=1)=>({news:[...Array.from({length:5},(_,i)=>({origin:'real',kind:'rumor',time:'2026年1月'+(i+1)+'日',content:'第'+issue+'期第'+i+'区：'+'本地有人提议举办一场邻里读书交流活动，具体安排仍在讨论。'})),...Array.from({length:5},(_,i)=>({origin:'real',kind:'event',time:'2026年1月'+(i+1)+'日',content:'第'+issue+'期第'+i+'区：'+'公共图书馆公布了本周的开放安排，阅读区将增加服务时段。'}))]});
 const text=x=>(async function*(){yield{type:'text-delta',index:0,text:JSON.stringify(x)};yield{type:'finish',reason:{kind:'stop'}};})();
 const tool=(name,args)=>(async function*(){yield{type:'tool-call-delta',id:name,index:0,name,argumentsDelta:JSON.stringify(args)};yield{type:'finish',reason:{kind:'tool-calls'}};})();
 async function rig(options={}){let result=news();const e=await createHarness({stream:o=>{const names=(o.tools||[]).map(t=>t.name);if(names.includes('emit_simulation_background'))return tool('emit_simulation_background',result);if(names.includes('game'))return tool('game',{think:'按现有设定展开日常。',game_content:'你在窗前整理今天的日程，随后准备出门。',summary:'时间：2026年1月1日 上午\n地点：家\n发生的事：你整理日程，准备出门。',options:['出门','留在家','查看日程']});if(names.includes('emit_state_update'))return text({summary:'你安排了一天的日常。'});return text({chars:[],profiles:[]});}});const s=e.api.defaultState();s.gameId='test';s.phase='character';s.protagonist.姓名='样本主角';s.protagonist.性别='男';s.protagonist.金钱=1234;s.world.世界观类型='现代';s.world.当前日期时间='2026年1月1日 星期四 08:00:00 晴';s.config.settle={provider:'test',model:'test-model'};s.simulation=updateSimulationSettings(createSimulation(),{settings:{managementEnabled:false,boundSystemEnabled:false,worldNewsEnabled:options.worldNewsEnabled!==false,worldNewsInterval:3}});s.simulation.setupReady=true;fillOrdinaryCreation(s);s.npcs=[];e.seed('test',s);return{e,s,setResult:v=>result=v};}
@@ -16,9 +16,9 @@ test('两类均不足三条时保旧记录、保存具体错误、不自动重�
 test('首轮之后仍每三次成功正文更新，未到间隔不增加动态请求',async()=>{const {e,s}=await rig();try{await open(e,s);assert.equal(newsRequests(e).length,1);for(let i=1;i<=3;i++){await e.call('generateStory',{gameId:'test',input:'整理日程 '+i});assert.equal(newsRequests(e).length,i===3?2:1);}assert.equal(e.getState('test').simulation.news.items.length,10);}finally{e.cleanup();}});
 test('关闭自动世界动态时开局及手动刷新都不请求，不擅自开启',async()=>{const {e,s}=await rig({worldNewsEnabled:false});try{const r=await open(e,s);assert.equal(r.simulation.settings.worldNewsEnabled,false);assert.equal(newsRequests(e).length,0);await e.call('simulationRefresh',{gameId:'test',kind:'news'});assert.equal(newsRequests(e).length,0);}finally{e.cleanup();}});
 
-test('真实刷新只接收有正文证据的公开剧情，下一期不重复',async()=>{const {e,s,setResult}=await rig();try{await open(e,s);const current=e.getState('test'),quote='某八卦账号曝光罗伊与田曦薇签署的协议';current.transcript.push({role:'assistant',seq:1,textVersion:'v-public',body:quote+'，相关截图已经公开，双方暂未回应。',diffs:[]});current.story.current_message_index=2;e.seed('test',current);setResult({...news(),storyNews:[{kind:'rumor',time:'2023年11月17日',content:'有账号称罗伊与田曦薇的协议已经曝光，双方暂未回应。',sourceSeq:1,sourceEvidence:quote}]});let r=await e.call('simulationRefresh',{gameId:'test',kind:'news'});assert.equal(r.simulation.news.items.length,11);assert.equal(r.simulation.news.storyScanSeq,1);const request=newsRequests(e).at(-1);assert.match(request.messages[0].content[0].text,/某八卦账号曝光罗伊与田曦薇签署的协议/);r=await e.call('simulationRefresh',{gameId:'test',kind:'news'});assert.equal(r.simulation.news.items.length,10);assert.ok(!r.simulation.news.items.some(x=>x.content.includes('罗伊')));}finally{e.cleanup();}});
+test('真实刷新只接收有正文证据的公开剧情，下一期不重复',async()=>{const {e,s,setResult}=await rig();try{await open(e,s);const current=e.getState('test'),quote='某八卦账号曝光罗伊与田曦薇签署的协议';current.transcript.push({role:'assistant',seq:1,textVersion:'v-public',body:quote+'，相关截图已经公开，双方暂未回应。',diffs:[]});current.story.current_message_index=2;e.seed('test',current);setResult({...news(2),storyNews:[{kind:'rumor',time:'2023年11月17日',content:'有账号称罗伊与田曦薇的协议已经曝光，双方暂未回应。',sourceSeq:1,sourceEvidence:quote}]});let r=await e.call('simulationRefresh',{gameId:'test',kind:'news'});assert.equal(r.simulation.news.items.length,11);assert.equal(r.simulation.news.storyScanSeq,1);const request=newsRequests(e).at(-1);assert.match(request.messages[0].content[0].text,/某八卦账号曝光罗伊与田曦薇签署的协议/);setResult(news(3));r=await e.call('simulationRefresh',{gameId:'test',kind:'news'});assert.equal(r.simulation.news.items.length,10);assert.ok(!r.simulation.news.items.some(x=>x.content.includes('罗伊')));}finally{e.cleanup();}});
 
-test('编造剧情证据不能进入，普通新闻中的角色名被过滤，其他有效新闻正常更新',async()=>{const {e,s,setResult}=await rig();try{const first=await open(e,s),previous=clone(first.simulation.news.items),bad=news();bad.news[0].content='样本主角被传私下签署协议。';setResult({...bad,storyNews:[{kind:'rumor',time:'2026年1月',content:'样本主角的秘密已经曝光。',sourceSeq:0,sourceEvidence:'正文从未出现的曝光原文。'}]});const r=await e.call('simulationRefresh',{gameId:'test',kind:'news'});assert.equal(r.simulation.news.items.length,previous.length-1);assert.equal(r.simulation.news.error,'');assert.ok(!r.simulation.news.items.some(x=>x.content.includes('样本主角')));}finally{e.cleanup();}});
+test('编造剧情证据不能进入，普通新闻中的角色名被过滤，其他有效新闻正常更新',async()=>{const {e,s,setResult}=await rig();try{const first=await open(e,s),previous=clone(first.simulation.news.items),bad=news(2);bad.news[0].content='样本主角被传私下签署协议。';setResult({...bad,storyNews:[{kind:'rumor',time:'2026年1月',content:'样本主角的秘密已经曝光。',sourceSeq:0,sourceEvidence:'正文从未出现的曝光原文。'}]});const r=await e.call('simulationRefresh',{gameId:'test',kind:'news'});assert.equal(r.simulation.news.items.length,previous.length-1);assert.equal(r.simulation.news.error,'');assert.ok(!r.simulation.news.items.some(x=>x.content.includes('样本主角')));}finally{e.cleanup();}});
 
 test('只更新合格栏目，旧栏保留原正文版本，失败间隔后再试，成功后恢复正常周期',async t=>{
   const {e,s,setResult}=await rig();t.after(e.cleanup);
@@ -26,7 +26,7 @@ test('只更新合格栏目，旧栏保留原正文版本，失败间隔后再�
   const first=await open(e,s),oldEvents=clone(first.simulation.news.items.filter(x=>x.kind==='event'));
   assert.equal(newsRequests(e)[0].model,'test-model');assert.equal(newsRequests(e)[0].maxTokens,20000);
   const step=()=>e.call('generateStory',{gameId:'test',input:'继续'});
-  setResult({news:news().news.slice(0,4)});
+  setResult({news:news(2).news.slice(0,4)});
   for(let i=0;i<5;i++)await step();
   const after=e.getState('test'),n=after.simulation.news;
   assert.equal(n.lastSuccessSeq,5);assert.equal(n.items.length,9);assert.match(n.error,/传闻已更新.*大事0条/);
@@ -34,7 +34,7 @@ test('只更新合格栏目，旧栏保留原正文版本，失败间隔后再�
   assert.ok(n.items.filter(x=>x.kind==='rumor').every(x=>x.sourceSeq===5));
   after.transcript.find(x=>x.seq===0&&x.role==='assistant').textVersion='changed';
   assert.equal(currentNews(after,after.simulation).length,4);
-  setResult(news());await step();assert.equal(newsRequests(e).length,2);await step();
+  setResult(news(3));await step();assert.equal(newsRequests(e).length,2);await step();
   assert.equal(newsRequests(e).length,3);assert.equal(e.getState('test').simulation.news.error,'');
   for(let i=0;i<4;i++)await step();assert.equal(newsRequests(e).length,3);await step();assert.equal(newsRequests(e).length,4);
 });
