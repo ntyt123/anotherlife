@@ -47,7 +47,7 @@ test('同轮刷新：新鲜后续可展开前情，重复旧稿不过栏，沿�
 
 test('追更只读有限摘要，不沿用剧情证据或排除、重写、跨世界的记录',()=>{
  const s=base(),a=edition(1);const evidence='徐海通过剧组的公开账号发布了定档消息。';s.transcript[0].body=evidence;
- a.storyNews=Array.from({length:4},(_,i)=>({kind:'rumor',time:'2023年5月',sourceSeq:1,sourceEvidence:evidence,content:'剧情专用内容'+i}));
+ a.storyNews=Array.from({length:4},(_,i)=>({kind:'rumor',time:'2023年5月',sourceSeq:1,sourceEvidence:evidence,audience:'public',newsValue:'entertainment',publicChannel:'公开账号',content:'剧情专用内容'+i}));
  a.news[0].content+='长文'.repeat(45)+'不传整篇正文'+'转折'.repeat(45)+'最后一刻取消发布会';const n=publish(s,a);assert.equal(n.items.filter(x=>x.origin==='story').length,3);
  let topics=newsRequestContext(s,1).recentTopics;assert.equal(topics.length,25);assert.match(topics[0].brief,/最后一刻取消发布会/);assert.doesNotMatch(JSON.stringify(topics),/不传整篇正文|剧情专用内容|徐海|worldKey|evidence/);
  s.transcript[0].excludeFromContext=true;assert.deepEqual(newsRequestContext(s,1).recentTopics,[]);assert.ok(reader(s).paper());
@@ -94,7 +94,7 @@ test('旧版无来源新闻留档但不展示、不充当追更素材，新稿�
 test('证据轮早于出刊轮，证据排除只影响生成，重写还隐藏报纸中失效的剧情条目',()=>{
  const s=base(),a=edition(1),source=s.transcript[0];source.body='林小南在发布会上公开宣布了新片的片名。';
  s.transcript.push({role:'assistant',seq:2,textVersion:'v2',body:'随后大家散场。'});
- a.storyNews=[{time:'2023年5月',kind:'event',content:'林小南已公开片名。',sourceSeq:1,sourceEvidence:source.body}];
+ a.storyNews=[{time:'2023年5月',kind:'event',content:'林小南已公开片名。',sourceSeq:1,sourceEvidence:source.body,audience:'public',newsValue:'publicImpact',publicChannel:'发布会'}];
  publish(s,a);const ui=reader(s);assert.match(text(ui.paper()),/林小南已公开片名/);source.excludeFromContext=true;
  assert.doesNotMatch(simulationContext(s,s.simulation),/林小南已公开片名/);assert.match(text(ui.paper()),/林小南已公开片名/);
  source.textVersion='edited';assert.doesNotMatch(text(ui.paper()),/林小南已公开片名/);assert.match(text(ui.paper()),/市文化局/);
@@ -102,7 +102,7 @@ test('证据轮早于出刊轮，证据排除只影响生成，重写还隐藏�
 
 test('新稿拒绝虚构、无来源及冒充剧情；只有一条经核对的剧情也能单独刊出',()=>{
  const s=base(),source=s.transcript[0];source.body='林小南在发布会上公开宣布了新片的片名。';
- const story={kind:'event',time:'2023年5月',content:'林小南已公开片名。',sourceSeq:1,sourceEvidence:source.body};
+ const story={kind:'event',time:'2023年5月',content:'林小南已公开片名。',sourceSeq:1,sourceEvidence:source.body,audience:'public',newsValue:'publicImpact',publicChannel:'发布会'};
  const mixed=edition(1,5,0);mixed.news.forEach((x,i)=>x.origin=['fiction','story',undefined,'','virtual'][i]);
  assert.throws(()=>publish(s,mixed),/采用0条/);
  const n=publish(s,{...mixed,storyNews:[story]});assert.equal(n.items.length,1);assert.equal(n.stats.filtered,5);assert.equal(n.items[0].origin,'story');

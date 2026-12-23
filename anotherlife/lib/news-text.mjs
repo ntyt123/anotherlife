@@ -44,8 +44,10 @@ export function newsGenerationRules(template=NEWS_RULES){
 export const STORY_NEWS_RULES=[
  '【剧情公开消息】除普通news外，可另交storyNews；没有符合以下条件的消息时必须省略或返回空数组，不得为凑数主动曝光。',
  '仅可整理storySources中明确已经发生且已经公开曝光的事件。正文只提到私下协议、秘密关系、隐藏计划或当事人内心，不等于公开曝光；不得把“存在秘密”写成“秘密被曝光”。',
- '每条storyNews必须含kind、time、content、sourceSeq、sourceEvidence。sourceSeq必须是输入来源轮次；sourceEvidence必须逐字复制该轮一段连续原文（12至400字），这段原文本身要同时包含事件与公开曝光事实，不能只摘人名、协议名称或私密内容。',
- 'content只能转述该公开证据已经披露的信息，不添加协议原文、私密对话、未公开动机、新的泄露者或新的媒体动作。未经证实的曝光写rumor并保留传闻口径，公开确认才写event。只需提交上述五个字段，每次最多3条，没有公开事件就不写。',
+ '判断整条稿件的受众 audience：每一项事实均已向不特定公众披露才是public。家长群、工作群、亲友圈、内部会议等仅限特定成员的交流是limited，私下信息是private，混有未公开细节是mixed，范围不明是unknown。群内多人知情不等于社会公开。若后来有公开报道，只据后来的公开片段写。',
+ '判断新闻价值 newsValue：换成同等知名度与身份的其他人，还值得报道吗？event须有明确的公共、行业或文化等影响（publicImpact），写出对谁有什么影响。rumor须有公众可见的娱乐看点（entertainment）或公共影响，不能把已确认的琐事改成传闻。普通个人动态即使公开也属routine，依据不足为unknown。非public、琐事或不确定时不要交稿。',
+ '每条storyNews交kind、time、content、sourceSeq、sourceEvidence、publicChannel、audience、newsValue。sourceSeq必须是输入来源轮次；sourceEvidence必须逐字复制该轮一段连续原文（12至400字），这段原文本身要同时包含事件与公开曝光事实，不能只摘人名、协议名称或私密内容。',
+ 'content只能转述该公开证据已经披露的信息，不添加协议原文、私密对话、未公开动机、新的泄露者或新的媒体动作。未经证实的曝光写rumor并保留传闻口径，公开确认才写event。不得用“没有透露某事”等写法反向披露未公开的内容。publicChannel从sourceEvidence中逐字摘出能看出面向公众传播的渠道或场合（2至100字），不能用猜测或笼统标签补足。每次最多3条，没有公开事件就不写。',
  '普通news仍按全局八卦规则选题，不得出现主角或故事NPC；他们只能经storyNews的正文证据链进入，不能用普通news绕过。'
 ].join('\n');
 export function storyNewsSources(state){const raw=Number(state?.simulation?.news?.storyScanSeq),scan=Number.isFinite(raw)?raw:-1;return contextTranscript(state).filter(x=>x?.role==='assistant'&&Number(x.seq)>scan&&String(x.body||'').trim()).slice(-5).map(x=>({seq:Number(x.seq),body:String(x.body)}));}
@@ -58,14 +60,26 @@ function storyNameCheck(state){
   return names.some(name=>text.includes(name.replace(/\s/gu,'')));
  });
 }
+// 模型判断传播范围及报道价值；程序核对声明、分类和引文归属，不按题材或群名猜测。
+export const STORY_PUBLIC_FIELDS={
+ publicChannel:{type:'string',minLength:2,maxLength:100,description:'引文中面向公众的传播渠道或场合原文'},
+ audience:{type:'string',enum:['public','limited','private','mixed','unknown'],description:'整条稿件所披露信息的公开范围'},
+ newsValue:{type:'string',enum:['publicImpact','entertainment','routine','unknown'],description:'公共影响、娱乐看点、日常琐事或依据不足'}
+};
+function publishableStory(x,sources){
+ if(x?.audience!=='public'||!str(x.content)||!str(x.time))return false;
+ if(x.kind!=='event'&&x.kind!=='rumor')return false;
+ if(x.newsValue!=='publicImpact'&&!(x.kind==='rumor'&&x.newsValue==='entertainment'))return false;
+ const evidence=str(x.sourceEvidence),channel=str(x.publicChannel);
+ if(channel.length<2||channel.length>100||!evidence.includes(channel))return false;
+ const seq=typeof x.sourceSeq==='number'?x.sourceSeq:/^\d+$/.test(str(x.sourceSeq))?Number(x.sourceSeq):NaN;
+ return Number.isSafeInteger(seq)&&evidence.length>=12&&evidence.length<=400&&sources.get(seq)?.includes(evidence);
+}
 export function mergeStoryNews(state,result){
  const sources=new Map(storyNewsSources(state).map(x=>[x.seq,x.body])),hasName=storyNameCheck(state);
  const ordinary=list(result?.news),stories=list(result?.storyNews);
  const news=ordinary.filter(x=>x?.origin==='real'&&!hasName(x)).map(x=>({kind:x?.kind,time:x?.time,content:x?.content,title:x?.title,topic:x?.topic,heat:x?.heat,origin:x?.origin,previousId:x?.previousId}));
- const story=stories.filter(x=>{
-  const evidence=str(x?.sourceEvidence),body=sources.get(Number(x?.sourceSeq));
-  return x?.sourceSeq!=null&&x.sourceSeq!==''&&evidence.length>=12&&evidence.length<=400&&body?.includes(evidence)&&str(x?.content)&&str(x?.time)&&['rumor','event'].includes(x.kind);
- }).slice(0,3).map(x=>({kind:x.kind,time:x.time,content:x.content,origin:'story',evidenceSeq:Number(x.sourceSeq),evidenceVersion:list(state.transcript).find(t=>t.role==='assistant'&&Number(t.seq)===Number(x.sourceSeq))?.textVersion||''}));
+ const story=stories.filter(x=>publishableStory(x,sources)).slice(0,3).map(x=>({kind:x.kind,time:x.time,content:x.content,origin:'story',evidenceSeq:Number(x.sourceSeq),evidenceVersion:list(state.transcript).find(t=>t.role==='assistant'&&Number(t.seq)===Number(x.sourceSeq))?.textVersion||''}));
  return {...result,news:[...news,...story],submitted:ordinary.length+stories.length};
 }
 export function newsWorldKey(state,simulation){return JSON.stringify([state.world?.['世界观类型']||'',state.world?.['时代与年份']||'',simulation.profile?.id||'',simulation.profile?.description||'']);}
