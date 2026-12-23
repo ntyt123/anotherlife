@@ -1,6 +1,8 @@
 ﻿import { createHash } from 'node:crypto';
 import * as local from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import {promptState} from './save-care.mjs';
 import { storyHistory, isExcludedFromContext } from './context-exclusion.mjs';
 import { readJsonFile } from './runtime-core.mjs';
@@ -121,25 +123,53 @@ const evaluate = '只评估给出的正文。按 theme 和 boundaries 判断核�
 
 const planName = id => 'anotherlife-planning-' + digest(id) + '.json';
 
+// processPath 是服务执行环境的路径；只有经过目录、目标身份和本机文件核对后才可用于删除。
+function providerPath(fs, target) {
+  const processFile = fs.processPath?.(target);
+  if (processFile && path.isAbsolute(processFile)) return path.resolve(processFile);
+  const url = fs.fileUrl?.(target);
+  if (url && /^file:/i.test(url)) return path.resolve(fileURLToPath(url));
+}
+
 // 部分宿主没有 deleteFile。仅兼容插件自己在本机 STORE_DIR 中写出的同一份普通文件。
 // 不从 RPC、displayPath 或不透明的 targetKey 取得删除路径，也不在宿主拒绝删除后降级。
 async function removeLocalPlan(fs, directory, { id, target, info, db }) {
   const name = planName(id);
-  const file = path.resolve(directory + name);
-  const unsupported = () => Error('当前宿主无法安全删除本局策划，请更新 DSH 后重试');
-  if (!path.isAbsolute(directory) || file !== path.resolve(directory,name)) throw unsupported();
-  if (typeof fs.processPathFromHostPath === 'function') {
-    const mapped = fs.processPathFromHostPath(file);
-    if (!mapped || !target.targetKey || (await fs.resolve(mapped)).targetKey !== target.targetKey) throw unsupported();
-  } else if (typeof fs.processPath === 'function' && path.resolve(fs.processPath(target)) !== file) {
-    throw unsupported();
+  const unsupported = reason => Error('无法安全删除本局策划：' + reason);
+  // 相对路径相对于服务工作区，不是插件进程的 cwd。只取目录，文件名始终从 gameId 生成。
+  const absolute = path.isAbsolute(directory);
+  const configured = absolute ? path.resolve(directory, name) : null;
+  const mapped = configured && fs.processPathFromHostPath?.(configured);
+  let root = absolute ? path.resolve(directory) : null;
+  if (!mapped) {
+    const resolved = providerPath(fs,target);
+    if (!configured || (resolved && path.relative(configured,resolved))) {
+      if (!resolved) throw unsupported('宿主没有提供相对目录的绝对位置');
+      if (path.basename(resolved) !== name) throw unsupported('策划文件名不匹配');
+      const parent = providerPath(fs,await fs.resolve(directory));
+      if (!parent || path.relative(parent,path.dirname(resolved))) throw unsupported('存储目录不匹配');
+      root = parent;
+    }
+  }
+  const file = path.join(root,name);
+  // 缺省的反向映射可返回 undefined；用绝对路径回查，而不是把缺省值当成映射冲突。
+  const check = await fs.resolve(mapped || file);
+  if (target.targetKey != null || check.targetKey != null) {
+    if (!target.targetKey || check.targetKey !== target.targetKey) throw unsupported('宿主和本机的策划文件目标不匹配');
+  } else {
+    // 旧接口没有不透明键时，两次解析必须给出相同的绝对路径，不能用内容相似代替身份。
+    const original = providerPath(fs,target), verified = providerPath(fs,check);
+    if (!original || !verified || path.relative(original,verified)) throw unsupported('宿主未能确认同一文件路径');
   }
   const changed = () => Error('本局策划已变化，未删除，请重新打开后确认');
   const current = await fs.stat(target);
-  if (!current || current.version !== info.version) throw changed();
+  if (!current || !isDeepStrictEqual(current.version,info.version)) throw changed();
   // 最后一次检查到 unlink 之间不让出事件循环，旧服务不提供版本时也要核对已验证的内容。
   const stat = local.lstatSync(file,{throwIfNoEntry:false});
-  if (!stat?.isFile() || local.realpathSync(file) !== path.join(local.realpathSync(directory),name)) throw unsupported();
+  if (!stat) throw unsupported('宿主可读，但插件进程看不到该文件，请检查存储目录映射');
+  if (!stat.isFile() || path.relative(local.realpathSync(file),path.join(local.realpathSync(root),name))) {
+    throw unsupported('目标不是本局普通文件或路径含链接');
+  }
   const text = local.readFileSync(file,'utf8').replace(/^\uFEFF/,'');
   if (JSON.stringify(JSON.parse(text)) !== JSON.stringify(db)) throw changed();
   local.unlinkSync(file);
