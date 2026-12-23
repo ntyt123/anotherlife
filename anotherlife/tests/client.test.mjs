@@ -102,7 +102,7 @@ test('剧情策划支持拖动、关闭恢复、手动评估、确认删除且�
     }
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(host.requests.length,0);
-    const button = title => nodes(byClass('sim-plan-float')).find(n=>n.kids[0]===title);
+    const button = title => nodes(byClass('sim-plan-float')).find(n=>n.kids.flat().includes(title));
     const click = async title => {
       const b=button(title); assert.ok(b,title);assert.ok(!b.props.disabled,title);
       await b.props.onClick(); await new Promise(resolve=>setImmediate(resolve));
@@ -130,4 +130,53 @@ test('剧情策划支持拖动、关闭恢复、手动评估、确认删除且�
     assert.doesNotMatch(css, /\.sim-plan-list\{[^}]*overflow-y:auto/);
     assert.match(css, /\.sim-plan-float\{width:calc\(100vw - 20px\)/);
   } finally { host.cleanup(); }
+});
+
+
+test('策划长回复定位开头，输入框在滚动区外，双方分色并安全渲染 Markdown', async t => {
+  const input = '**我的想法**\n- 不去海边';
+  const reply = ['## **“起点”**', '> 约定', '1. 出发', '2. 进站', '---', '|地点|人物|', '|---|---|', '|车站|小叶|',
+    '```text', '<img src=x>', '```', '*尾声*\n'.repeat(100)].join('\n');
+  const host = await createHarness({stream:()=> (async function*(){
+    yield {type:'text-delta',index:0,text:reply}; yield {type:'finish',reason:{kind:'stop'}};
+  })()});
+  t.after(()=>host.cleanup());
+  const state = host.api.defaultState(); state.gameId='test'; state.phase='play'; host.seed('test',state);
+  await host.call('planningChat',{gameId:'test',text:'先讨论'});
+  const client = loadClient((name,args)=>host.handles.get(name)(args));
+  client.setViewport(320, 568);
+  client.render().functions.initLoaded(state);
+  const nodes = t => Array.isArray(t) ? t.flatMap(nodes) : t?.kids ? [t, ...nodes(t.kids)] : [];
+  const find = (cls, t = client.render().tree) => nodes(t).find(n => n.props?.className?.split(' ').includes(cls));
+  find('sim-plan-btn').props.onClick();
+  await new Promise(resolve => setImmediate(resolve));
+  const before = find('sim-plan-body').props.ref;
+  find('sim-plan-prompt').props.onChange({target:{value:input}});
+  assert.equal(before, find('sim-plan-body').props.ref);
+  const send = () => nodes(find('sim-plan-actions')).find(n => n.kids[0] === '发送讨论');
+  assert.equal(send().props.disabled, false);
+  send().props.onClick();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(host.requests.length,2);
+  const saved = await host.call('planningGet',{gameId:'test'});
+  assert.equal(saved.discussion[2].content,input); assert.equal(saved.discussion[3].content,reply.trim());
+  const panel = find('sim-plan-panel'), body = find('sim-plan-body',panel), actions = find('sim-plan-actions',panel);
+  assert.ok(!find('sim-plan-prompt',body)); assert.equal(find('sim-plan-prompt',actions).props.value,'');
+  const cards = nodes(body).filter(n => n.type === 'article');
+  assert.equal(cards.length,4);
+  const me = cards[2], ai = cards[3];
+  assert.ok(find('sim-plan-me',me)); assert.ok(find('sim-plan-ai',ai));
+  assert.ok(nodes(me).some(n=>n.type==='ul')); assert.ok(find('sim-md-h',ai));
+  assert.ok(nodes(ai).some(n=>n.type==='strong' && n.kids[0]==='“起点”'));
+  for (const tag of ['ol','hr','table','em','pre','code']) assert.ok(nodes(ai).some(n=>n.type===tag), tag);
+  assert.ok(find('sim-md-q',ai)); assert.ok(!nodes(ai).some(n=>n.type==='img'||n.props?.dangerouslySetInnerHTML));
+  const scroll = {scrollTop:35, scrollHeight:6500, getBoundingClientRect:()=>({top:100}),
+    querySelector(sel){assert.equal(sel,'.sim-plan-ai:last-child');return {getBoundingClientRect:()=>({top:510})};}};
+  assert.notEqual(before, body.props.ref); body.props.ref(scroll); assert.equal(scroll.scrollTop,435);
+  find('sim-plan-prompt').props.onChange({target:{value:'还没发送'}});
+  assert.equal(find('sim-plan-body').props.ref,body.props.ref);
+  const css = client.api.getCSS();
+  assert.match(css,/\.sim-plan-actions \.sim-plan-prompt\{[^}]*flex:0 0 100%/);
+  assert.match(css,/\.sim-plan-me\{[^}]*align-self:flex-end/);
+  assert.match(css,/\.sim-plan-ai\{[^}]*align-self:flex-start/);
 });

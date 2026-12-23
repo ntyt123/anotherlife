@@ -2154,6 +2154,8 @@ return {...createLyricViews(React),css:LYRIC_CSS,useLyrics,mark:lyricMark};
       // 位移的百分比按浮窗实际尺寸计算；展开长弧线、缩放或旋转屏幕后自动回到可视范围。
       '.sim-plan-float{position:fixed;left:0;top:0;width:min(480px,42vw);z-index:100;pointer-events:none;--plan-vh:100vh;--plan-bottom:78px;transform:translate(clamp(6px,var(--plan-x,calc(100vw - 100% - 18px)),calc(100vw - 100% - 6px)),clamp(6px,var(--plan-y,calc(var(--plan-vh) - 100% - var(--plan-bottom))),calc(var(--plan-vh) - 100% - 6px)))}',
       '@supports(height:100dvh){.sim-plan-float{--plan-vh:100dvh}}',
+      '.sim-plan-float.sim-plan-compact{--plan-bottom:6px;top:var(--plan-top,0px)}.sim-plan-compact .sim-modal.sim-plan-panel{max-height:calc(var(--plan-vh) - 12px)}',
+      '.sim-plan-compact .sim-plan-actions{gap:4px;padding:5px 8px}.sim-plan-compact .sim-plan-actions .sim-plan-prompt{resize:none;min-height:38px;height:42px;padding:5px 8px}.sim-plan-compact .sim-modal-h{padding:4px 10px}',
       '.sim-modal.sim-plan-panel{pointer-events:auto;width:100%;max-height:min(760px,calc(var(--plan-vh) - 90px));border-radius:12px;box-shadow:0 12px 36px rgba(0,0,0,.25)}',
       '.sim-plan-panel .sim-modal-h{padding:9px 12px;background:var(--sim-bg2);color:var(--sim-t);border-bottom:1px solid var(--sim-bd);cursor:grab;touch-action:none;user-select:none}',
       '.sim-plan-panel .sim-modal-h:active{cursor:grabbing}.sim-plan-panel .sim-modal-x{color:var(--sim-t);background:var(--sim-bg)}',
@@ -2162,8 +2164,14 @@ return {...createLyricViews(React),css:LYRIC_CSS,useLyrics,mark:lyricMark};
       '.sim-plan-body>*{flex:none;min-width:0}',
       '.sim-plan-prompt{width:100%;box-sizing:border-box;min-height:66px;max-height:140px;resize:vertical;padding:8px 10px;border:1px solid var(--sim-bd);border-radius:8px;background:var(--sim-bg);color:var(--sim-t);font:inherit;line-height:1.55}',
       '.sim-plan-list{display:flex;flex-direction:column;gap:8px}',
+      '.sim-plan-body{overflow-anchor:none}.sim-plan-actions .sim-plan-prompt{flex:0 0 100%;min-width:0;max-height:min(140px,24vh);font-size:max(16px,var(--sim-fs-4))}',
+      '.sim-plan-panel .sim-plan-me{align-self:flex-end;max-width:90%;background:var(--sim-bg2);background:color-mix(in srgb,var(--sim-ac) 11%,var(--sim-bg));border-radius:12px 12px 2px 12px}',
+      '.sim-plan-panel .sim-plan-ai{align-self:flex-start;width:97%;border-left:3px solid var(--sim-ac);border-radius:2px 12px 12px 12px}',
+      '.sim-plan-speaker{align-self:flex-start;line-height:1.5;font-size:var(--sim-fs-2);color:var(--sim-t)}.sim-plan-me .sim-plan-speaker{align-self:flex-end;background:var(--sim-ac);color:var(--sim-acfg);padding:1px 9px;border-radius:10px}',
+      '.sim-plan-md{min-width:0;overflow-wrap:anywhere;font-size:var(--sim-fs-4);line-height:1.7}.sim-plan-md .sim-md-p{margin:0 0 .55em;line-height:inherit;text-indent:0}.sim-plan-md .sim-md-p:last-child{margin:0}',
+      '.sim-plan-md code{background:rgba(128,128,128,.14);padding:1px 4px;border-radius:4px}.sim-plan-md pre,.sim-plan-table{max-width:100%;overflow:auto;margin:.5em 0}.sim-plan-md pre{background:var(--sim-bg2);padding:8px}',
+      '.sim-plan-table table{border-collapse:collapse;width:100%;font-size:.95em}.sim-plan-table th,.sim-plan-table td{min-width:5em;max-width:20em;text-align:left;padding:5px 7px;border:1px solid var(--sim-bd)}.sim-plan-table th{background:var(--sim-bg2)}',
       '.sim-plan-card{flex:none;min-width:0;display:flex;flex-direction:column;gap:7px;padding:9px 10px;border:1px solid var(--sim-bd);border-radius:9px;background:var(--sim-bg)}',
-      '.sim-plan-card-text{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65;font-size:var(--sim-fs-3)}',
       '.sim-plan-text{max-height:42vh}',
       '.sim-plan-body{min-width:0}.sim-plan-text{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.8;font-size:var(--sim-fs-3);max-height:52vh;overflow:auto;padding:10px 12px;border:1px solid var(--sim-bd);border-radius:9px;background:var(--sim-bg)}',
       '.sim-plan-empty{padding:28px 12px;text-align:center;color:var(--sim-mut);line-height:1.7}.sim-plan-actions{flex:none;display:flex;gap:8px;flex-wrap:wrap;padding:10px 12px;border-top:1px solid var(--sim-bd);background:var(--sim-bg2)}',
@@ -2686,6 +2694,7 @@ return {...createLyricViews(React),css:LYRIC_CSS,useLyrics,mark:lyricMark};
       '.sim-face{width:118px;height:148px;font-size:52px}',
       '.sim-modal{max-height:92vh}',
       '.sim-plan-float{width:calc(100vw - 20px);--plan-x:10px;--plan-bottom:70px}.sim-modal.sim-plan-panel{max-height:calc(var(--plan-vh) - 82px)}',
+      '.sim-plan-panel .sim-plan-actions{gap:5px;padding:7px 8px}.sim-plan-actions .sim-btn{flex:1 1 auto;min-width:0;padding:6px 8px}.sim-plan-panel .sim-plan-body{padding:8px}.sim-plan-panel .sim-plan-ai{width:100%}',
       '.sim-optbar{max-height:52vh}',
       '.sim-when-row .v{font-size:var(--sim-fs-6)}',
       '.sim-when-row.sub .v{font-size:var(--sim-fs-4)}',
@@ -4080,13 +4089,13 @@ const WARN_FALLBACK = {
          * 极简 Markdown 行内与块级渲染。
          * 正文段与助手回复共用（原来只给助手用，所以放在 App 内部，正文拿不到）。
          */
-        function mdNodes(text, names, onName) {
+        function mdNodes(text, names, onName, inline = mdInline) {
           const lines = String(text == null ? '' : text).split(/\r?\n/);
           const out = [];
           let list = null; // { ordered, items: [] }
           const flush = () => {
             if (!list) return;
-            const items = list.items.map((it, i) => h('li', { key: i }, mdInline(it, names, onName)));
+            const items = list.items.map((it, i) => h('li', { key: i }, inline(it, names, onName)));
             out.push(
               h(list.ordered ? 'ol' : 'ul', { key: 'l' + out.length, className: 'sim-md-list' }, items)
             );
@@ -4125,12 +4134,12 @@ const WARN_FALLBACK = {
             const hd = /^(#{1,4})\s+(.*)$/.exec(t);
             if (hd) {
               // 记下层级，好让字号分档次（# 比 ### 大）
-              out.push(h('div', { key: i, className: 'sim-md-h lv' + hd[1].length }, mdInline(hd[2], names, onName)));
+              out.push(h('div', { key: i, className: 'sim-md-h lv' + hd[1].length }, inline(hd[2], names, onName)));
               return;
             }
             const qt = /^>\s?(.*)$/.exec(t);
             if (qt) {
-              if (qt[1]) out.push(h('div', { key: i, className: 'sim-md-q' }, mdInline(qt[1], names, onName)));
+              if (qt[1]) out.push(h('div', { key: i, className: 'sim-md-q' }, inline(qt[1], names, onName)));
               return;
             }
             out.push(
@@ -4138,7 +4147,7 @@ const WARN_FALLBACK = {
                 'div',
                 // 对白不按「整段」判 —— 由 mdInline 把引号里的内容单独配色，
                 { key: i, className: 'sim-md-p' },
-                mdInline(t, names, onName)
+                inline(t, names, onName)
               )
             );
           });
@@ -4186,6 +4195,40 @@ const WARN_FALLBACK = {
          * 之前是「整段以引号开头就整段变蓝」，导致一段里叙述和对话一起变蓝 ——
          * 而正文里最常见的恰恰是「”罗伊？“门被推开…」这种叙述夹对话的段落。
          */
+        // 策划讨论保留共用 Markdown 排版，另处理阶段对照表与代码围栏；只创建文本节点和白名单元素。
+        function planMarkdown(text) {
+          const lines = String(text ?? '').split(/\r?\n/);
+          const result = [];
+          const cells = row => row.trim().replace(/^\||\|$/g, '').split('|').map(x => x.trim());
+          let start = 0;
+          function flush(end) {
+            if (end > start) result.push(h(React.Fragment, { key:start }, mdNodes(lines.slice(start,end).join('\n'), null, null, mdInlineCore)));
+          }
+          for (let i = 0; i < lines.length; i++) {
+            const line = lines[i];
+            if (/^\s*```/.test(line)) {
+              flush(i);
+              const from = i + 1;
+              while (++i < lines.length && !/^\s*```\s*$/.test(lines[i])) {}
+              result.push(h('pre', { key:from-1 }, h('code', null, lines.slice(from,i).join('\n'))));
+              start = i + 1;
+              continue;
+            }
+            if (!line.includes('|') || !lines[i+1]?.includes('|')) continue;
+            const columns = cells(lines[i+1]);
+            if (!columns.every(x => /^:?-{3,}:?$/.test(x)) || columns.length !== cells(line).length) continue;
+            flush(i);
+            const row = (value, key, type) => h('tr', { key }, cells(value).map((v,c) => h(type, { key:c }, mdInlineCore(v))));
+            const rows = [], key = i++;
+            while (lines[i+1]?.includes('|') && !/^\s*```/.test(lines[i+1])) rows.push(row(lines[++i], i, 'td'));
+            result.push(h('div', { key, className:'sim-plan-table' }, h('table', null,
+              h('thead', null, row(line, key, 'th')), h('tbody', null, rows))));
+            start = i + 1;
+          }
+          flush(lines.length);
+          return result;
+        }
+
         function mdInline(s, names, onName) {
           const str = String(s == null ? '' : s);
           if (!/[“"「『]/.test(str)) return mdInlineCore(str, names, onName);
@@ -6521,16 +6564,45 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
           const [planData, setPlanData] = React.useState(null);
           const [planConfirm, setPlanConfirm] = React.useState('');
           const planRequest = React.useRef(null);
-          const planBody = React.useRef(null);
+          const planFloat = React.useRef(null);
+          const planMessages = React.useMemo(() => (planOpen && planData?.discussion || []).map((m,i) => {
+            const ai = m.role === 'assistant';
+            return h('article', { key:i, className:'sim-plan-card ' + (ai ? 'sim-plan-ai' : 'sim-plan-me') },
+              h('strong', { className:'sim-plan-speaker' }, ai ? 'AI 策划' : '你'),
+              planDetail(m.content));
+          }), [planOpen, planData]);
+          // 仅在打开、切换模式或拿到新数据后定位。输入和重绘不抢走阅读位置。
+          const planBody = React.useCallback(node => {
+            if (!node) return;
+            const reply = planMode === 'discussion' && node.querySelector('.sim-plan-ai:last-child');
+            node.scrollTop = reply ? Math.max(0, node.scrollTop + reply.getBoundingClientRect().top - node.getBoundingClientRect().top - 10) : 0;
+          }, [planMode, planData, planOpen]);
           React.useEffect(() => {
             planRequest.current = null;
             setPlanOpen(false); setPlanData(null); setPlanBusy(false); setPlanErr('');
             setPlanConfirm(''); setPlanInput(''); setPlanFocus('');
           }, [gameId]);
           React.useEffect(() => {
-            const node = planBody.current;
-            if (node) node.scrollTop = planMode === 'discussion' ? node.scrollHeight : 0;
-          }, [planMode, planData, planOpen]);
+            const panel = planFloat.current;
+            if (!planOpen || !panel) return;
+            // 手机键盘可能仅压缩可视视口，100dvh 仍是键盘弹出前的高度。
+            const view = window.visualViewport;
+            const fit = () => {
+              const height = view?.height || window.innerHeight;
+              const compact = height < 500 || height < window.innerHeight - 80;
+              panel.classList.toggle('sim-plan-compact', compact);
+              if (compact) panel.style.setProperty('--plan-vh', height + 'px');
+              else panel.style.removeProperty('--plan-vh');
+              panel.style.setProperty('--plan-top', (view?.offsetTop || 0) + 'px');
+            };
+            fit();
+            (view || window).addEventListener('resize', fit);
+            view?.addEventListener('scroll', fit);
+            return () => {
+              (view || window).removeEventListener('resize', fit);
+              view?.removeEventListener('scroll', fit);
+            };
+          }, [planOpen]);
           const [models, setModels] = React.useState(loadModelCache()); // 各槽位拉到的模型列表（有缓存就先用缓存）
           const assetDetailsGameRef = React.useRef(gameId);
           assetDetailsGameRef.current = gameId;
@@ -17297,13 +17369,16 @@ sysMeta ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, sysMeta) 
           const discussion = planData?.discussion || [];
           const viewingArc = arc && planMode === 'arc';
           const planLocked = busy || planBusy;
+          function planDetail(text, key) {
+            return h('div', { key, className:'sim-plan-md' }, planMarkdown(text));
+          }
           function planLines(label, items) {
             if (!items?.length) return null;
             return h('div', { className: 'sim-plan-card' }, h('strong', null, label),
-              items.map((line,i) => h('div', { key:i, className:'sim-plan-card-text' }, line)));
+              items.map((line,i) => planDetail(line,i)));
           }
           const planPanel = planOpen && (!planData || planData.gameId === gameId) ? h(
-            'div', { className: 'sim-plan-float' },
+            'div', { className: 'sim-plan-float', ref:planFloat },
             h('div', { className: 'sim-modal sim-plan-panel', onClick: e => e.stopPropagation() },
               h('div', { className:'sim-modal-h', title:'按住标题栏拖动窗口', onPointerDown:planDragStart, onPointerMove:planDragMove,
                 onPointerUp:planDragEnd, onPointerCancel:planDragEnd, onLostPointerCapture:planDragEnd },
@@ -17318,13 +17393,9 @@ sysMeta ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, sysMeta) 
                 !planData ? h('div', { className:'sim-hint' }, planBusy ? '正在读取本局策划…' : '请关闭后重新打开。') :
                 !viewingArc ? h('div', { className:'sim-plan-list' },
                   h('div', { className:'sim-hint' }, arc ? '定稿前的讨论仅供回看。' : '讨论接下来想探索的事。策划只读近期正文和变量，不会替你行动。'),
-                  discussion.map((m,i) => h('div', { className:'sim-plan-card', key:i },
-                    h('strong', null, m.role === 'assistant' ? '策划' : '你'), h('div', { className:'sim-plan-card-text' }, m.content))),
-                  !arc ? h('textarea', { className:'sim-plan-prompt', value:planInput, disabled:planBusy,
-                    placeholder:'这个阶段，我想重点写……（Ctrl / ⌘ + Enter 发送）', onChange:e => setPlanInput(e.target.value),
-                    onKeyDown:e => { e.stopPropagation(); if (!e.isComposing && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); planningChat(); } } }) : null
+                  planMessages
                 ) : h('div', { className:'sim-plan-list' },
-                  h('strong', null, arc.title), h('div', { className:'sim-plan-card-text' }, arc.theme),
+                  h('strong', null, mdInlineCore(arc.title)), planDetail(arc.theme),
                   h('div', { className:'sim-hint' }, '路线可以偏离。只有点击评估才会更新进度，步骤不等于正文轮数。'),
                   planData.needsReview ? h('div', { className:'sim-err' }, '已评估的正文发生变化，以下是旧记录。请手动重新评估。') : null,
                   planData.unchanged ? h('div', { className:'sim-hint' }, '没有新增可评估正文，未调用模型。') : null,
@@ -17337,11 +17408,14 @@ sysMeta ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, sysMeta) 
                     onChange:e => setPlanFocus(e.target.value), onKeyDown:e => e.stopPropagation() }),
                   arc.stages.map((st,i) => h('div', { className:'sim-plan-card', key:i,
                     style:evaluation?.currentStage === i+1 ? { borderColor:'var(--sim-ac)' } : undefined },
-                    h('strong', null, (i+1)+'. '+st.title+' · '+(evaluation?.statuses[i] || '待推进')),
-                    h('div', { className:'sim-plan-card-text' }, st.purpose)))
+                    h('strong', null, ...mdInlineCore((i+1)+'. '+st.title+' · '+(evaluation?.statuses[i] || '待推进'))),
+                    planDetail(st.purpose)))
                 )
               ),
               h('div', { className:'sim-plan-actions' },
+                  planData && !arc && !planConfirm ? h('textarea', { className:'sim-plan-prompt', rows:2, 'aria-label':'剧情讨论输入', value:planInput, disabled:planBusy,
+                    placeholder:'这个阶段，我想重点写……（Ctrl / ⌘ + Enter 发送）', onChange:e => setPlanInput(e.target.value),
+                    onKeyDown:e => { e.stopPropagation(); if (!e.isComposing && !e.nativeEvent?.isComposing && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); planningChat(); } } }) : null,
                 planErr ? h('div', { className:'sim-err', style:{width:'100%',maxHeight:'12vh',overflow:'auto',overflowWrap:'anywhere'} }, planErr) : null,
                 planConfirm ? [
                   h('div', { key:'note', className:'sim-hint' }, '将永久删除本局讨论和弧线，正文与变量不变。'),
