@@ -158,3 +158,63 @@ test('实际生成处理器的模型请求及日志对应同一份指导，无�
     assert.equal(e.getState('test').protagonist.金钱, beforeMoney);
   } finally { e.cleanup(); }
 });
+
+const answer = value => (async function* () {
+  yield { type: 'text-delta', index: 0, text: value };
+  yield { type: 'finish', reason: { kind: 'stop' } };
+})();
+
+for (const toolMode of [false, true]) test('冲突文风不替换人物规则，筛选正文保留性格与行动边界，工具=' + toolMode, async t => {
+  const { e, s } = await setup(() => answer('{"ids":["npc.0"]}'));
+  t.after(() => e.cleanup());
+  Object.assign(s.config, { toolMode, styleBoost: false, baseline: '姓名', retrieveMax: 1, styleNotes: '' });
+  Object.assign(s.protagonist, { 表性格: '对同事直率', 里性格: '看重公平' });
+  s.npcs = [{ 姓名: '小叶', 表性格: '寡言', 里性格: '怕麻烦' }, { 姓名: '场外人', 表性格: '场外标记' }];
+  for (const guide of ['测试甲：所有人把真话咽回去，沉默收场。', '测试乙：所有人直言不讳，当场把话说开。']) {
+    const saved = await e.call('writingStyleSave', { name: guide.slice(0, 3), guide, evidence: [] });
+    await e.call('saveWritingSkill', { id: 'style:' + saved.id });
+    const p = await e.api.storySystemPrompt(s, '我问小叶原因。', { all: false });
+    assert.equal(p.split(guide).length, 2);
+    assert.ok(p.indexOf('【人物与文风】') > p.indexOf(guide));
+    assert.match(p, /对白、消息和内心独白各有声音/);
+    assert.match(p, /不因文风预设人物态度/);
+    for (const value of ['对同事直率', '看重公平', '寡言', '怕麻烦']) assert.ok(p.includes(value), value);
+    assert.ok(!p.includes('场外标记')); assert.equal(s.config.baseline, '姓名');
+  }
+  assert.equal(e.requests.length, 2);
+  assert.match(e.api.STORY_SUBMIT_TOOL.parameters.properties.game_content.description, /心理反应依据人物/);
+});
+
+test('仅重写保留当轮动机与说话分寸，不带入后来的性格', async t => {
+  const { e, s } = await setup(() => answer('“你怎么看？”她坐下，等他回答。'));
+  t.after(() => e.cleanup());
+  s.config.toolMode = false;
+  s.protagonist.里性格 = '后来的性格标记';
+  s.transcript = [{ role: 'user', seq: 0, body: '当面问。' }, { role: 'assistant', seq: 0, body: '她坐下问：“你怎么看？”', diffs: [] }];
+  e.seed('test', s);
+  const guide = '测试：每个人都把话藏在心里。';
+  const saved = await e.call('writingStyleSave', { name: '重写样例', guide, evidence: [] });
+  await e.call('saveWritingSkill', { id: 'style:' + saved.id });
+  await e.call('regenFrom', { gameId: 'test', seq: 0, rewrite: true });
+  assert.equal(e.requests.length, 1);
+  const req = e.requests[0]; assert.ok(req.system.includes(guide));
+  assert.match(req.system, /【人物与文风】/); assert.match(req.system, /保留各人的动机、语气/);
+  assert.ok(!JSON.stringify(req).includes('后来的性格标记'));
+});
+
+test('人物记忆边界覆盖结算、资料、分段总结、长期合并和旧小结补录', async t => {
+  const { e, s } = await setup(() => answer('当事人听到问题，沉默了片刻。'));
+  t.after(() => e.cleanup());
+  for (const p of [await e.api.settleSystemPrompt(s, 'test', '他一时沉默。'), NPC_PROFILE_RULES, NPC_PROFILE_GENERATION_RULES, e.api.summaryRules({})]) {
+    assert.equal(p.split('【人物记忆】').length, 2); assert.match(p, /不把一时反应概括为一贯性格/);
+  }
+  s.config.summary = { provider: 'test', model: 'test' };
+  s.config.summaryOpts = { mergeAt: 2, keepTail: 1 };
+  s.summaries = [0, 1, 2].map(n => ({ start: n, end: n, content: '记录' + n }));
+  s.transcript = s.summaries.map(x => ({ role: 'assistant', seq: x.start, body: x.content }));
+  e.seed('test', s);
+  await e.call('mergeSummaries', { gameId: 'test' });
+  await e.call('rebuildSummaries', { gameId: 'test' });
+  assert.equal(e.requests.length, 2);
+  for (const req of e.requests) assert.match(req.system, /摘要与转述重复同一件事不算新证据/);
+});
