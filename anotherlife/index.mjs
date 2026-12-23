@@ -6111,8 +6111,9 @@ let aiPickFail = '';
     const cfg = (s.config && s.config.retrieve) || {};
     // 只判 model：走 DSH 凭据那套时 baseURL 本来就是空的（老写法会让人永远用不了槽位）
     const useMain = !cfg.model;
-    const maxN = Number(s.config.retrieveMax) || 24;
-    const cat = E.slice(0, 160)
+    const maxN = Math.max(1, Math.floor(Number(s.config.retrieveMax) || 24));
+    // 检索看完整短目录；单轮命中上限只限制选中的资料，不能按建档顺序裁掉候选。
+    const cat = E
       .map((e) => e.id + ' | ' + e.hint)
       .join('\n');
     const recent = visible
@@ -6150,12 +6151,19 @@ let aiPickFail = '';
       aiPickFail = '检索模型返回的内容不是预期的 JSON（拿不到条目 id）';
       return null;
     }
-    const set = {};
-    ids.forEach((x) => {
-      if (typeof x === 'string') set[x.trim()] = true;
-    });
+    const remaining = new Map(E.map(e => [e.id, e]));
+    const picked = [];
+    for (const rawId of ids) {
+      if (typeof rawId !== 'string') continue;
+      const id = rawId.trim();
+      const entry = remaining.get(id);
+      if (!entry) continue;
+      remaining.delete(id);
+      picked.push(entry);
+      if (picked.length >= maxN) break;
+    }
     aiPickFail = '';
-    return { picked: E.filter((e) => set[e.id]).slice(0, maxN), via: useMain ? 'main' : 'retrieve' };
+    return { picked, via: useMain ? 'main' : 'retrieve' };
   }
 
   async function buildStoryContext(s, input, opts) {
