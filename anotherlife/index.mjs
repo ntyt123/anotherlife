@@ -51,6 +51,7 @@ import {promptState,settlementRoster,routeFields,carePlan} from './lib/save-care
 import {buildDataQualityReport, storageBreakdown} from './lib/data-quality.mjs';
 import { ROUTE_NAMES, stripNoteTags, optionLineText, isOptionLine, collectOptionLines, splitTrailingOptions, splitStory, stripStoryPlaceholder } from './lib/story-parser.mjs';
 import { registerPlanning } from './lib/planning.mjs';
+import { messageVersion, checkMessage, paired, deleteMessages } from './lib/message-actions.mjs';
 import { contextTranscript, isExcludedFromContext, omissions, usableSummaries, coverage, invalidateMemory, storyHistory, startOf, endOf } from './lib/context-exclusion.mjs';
 import { oracleDialogue, oracleMemorySystem, oracleExcerpt, recentOracleMessages, plainOracleSystem, plainOracleBackground, recentBodies } from './lib/oracle-context.mjs';
 /**
@@ -83,7 +84,7 @@ const REV = (() => {
   try {
     const version = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version;
     const hash = createHash('sha256');
-    for (const name of ['index.mjs', 'lib/data-quality.mjs', 'lib/lyrics.mjs', 'lib/planning.mjs', 'lib/oracle-context.mjs', 'lib/save-care.mjs', 'lib/runtime-core.mjs', 'lib/story-parser.mjs', 'lib/weibo-core.mjs', 'lib/state-transactions.mjs', 'lib/data-integrity.mjs', 'lib/phone-core.mjs', 'lib/initial-data.mjs', 'lib/feed-core.mjs', 'lib/wardrobe-repair.mjs', 'lib/writing-style-core.mjs', 'lib/writing-style-host.mjs', 'lib/scent-text-sync.mjs']) hash.update(readFileSync(new URL('./' + name, import.meta.url), 'utf8').replace(/\r\n/g, '\n'));
+    for (const name of ['index.mjs', 'lib/data-quality.mjs', 'lib/lyrics.mjs', 'lib/planning.mjs', 'lib/message-actions.mjs', 'lib/oracle-context.mjs', 'lib/save-care.mjs', 'lib/runtime-core.mjs', 'lib/story-parser.mjs', 'lib/weibo-core.mjs', 'lib/state-transactions.mjs', 'lib/data-integrity.mjs', 'lib/phone-core.mjs', 'lib/initial-data.mjs', 'lib/feed-core.mjs', 'lib/wardrobe-repair.mjs', 'lib/writing-style-core.mjs', 'lib/writing-style-host.mjs', 'lib/scent-text-sync.mjs']) hash.update(readFileSync(new URL('./' + name, import.meta.url), 'utf8').replace(/\r\n/g, '\n'));
     return 'host-v71-' + version + '-' + hash.digest('hex').slice(0, 12);
   } catch { return 'host-v71-source-unavailable'; }
 })();
@@ -5815,6 +5816,7 @@ const STYLE_NOTES_DEFAULT = [
           r = await callMainModel(messages, Object.assign({}, noTools, { provider: cfg.provider, model: cfg.model }));
         }
         if ((r?.stopped || (typeof opts.shouldStop === 'function' && opts.shouldStop())) && !['story','assistant'].includes(slot)) throw new Error('已停止生成');
+        if (opts.oracleReplace && r?.truncated) throw Error('新回答被截断，已保留原回复');
         if (opts.wantTools || opts.oracleMemory || slot === 'planner') {
           await apiLog(
             '[槽位·' + tag + '] ' + who + ' → 工具 ' + ((r && r.toolCalls) || []).length + ' 次 / 正文 ' + String((r && r.text) || '').length + ' 字' + '（思考 ' + String((r && r.reasoning) || '').length + '）思考档=' + String(opts.reasoningEffort || '未设') + ' 耗时=' + (Date.now() - t0) + 'ms',
@@ -5904,6 +5906,8 @@ const STYLE_NOTES_DEFAULT = [
     }
     if (!res.ok) throw new Error('HTTP ' + res.status + '：' + String(text).slice(0, 500));
     const data = JSON.parse(text);
+    if (opts.oracleReplace && data.choices?.[0]?.finish_reason === 'length') throw Error('新回答被截断，已保留原回复');
+    if (slot === 'planner' && data.choices?.[0]?.finish_reason === 'length') throw Error('策划输出被截断，已保留原记录');
     if (slot === 'summary' && opts.oracleMemory && data.choices?.[0]?.finish_reason === 'length') throw new Error('神谕摘要截断');
     if (slot === 'news' && data.choices?.[0]?.finish_reason === 'length') throw new Error('世界动态输出被截断，请调高新闻输出上限或降低思考强度');
     const c = data.choices && data.choices[0] && data.choices[0].message;
@@ -13221,7 +13225,7 @@ reg('rebuildSummaries', async ({ gameId }) => {
       if (text) lastText = text;
       if (think) lastThink = think;
       if (!calls.length) {
-        return { text: lastText, think: lastThink, trace };
+        return { text: o.slotOpts?.oracleReplace ? text : lastText, think: lastThink, trace };
       }
       messages.push({ role: 'assistant', content: text, toolCalls: calls });
       for (const tc of calls) {
@@ -13252,7 +13256,7 @@ reg('rebuildSummaries', async ({ gameId }) => {
     return {
       text:
         String(lastText || '').trim() ||
-        '（这次的搜索预算用完了。把问题拆小一点再问，或者直接告诉我你想看哪几轮。）',
+        (o.slotOpts?.oracleReplace ? '' : '（这次的搜索预算用完了。把问题拆小一点再问，或者直接告诉我你想看哪几轮。）'),
       think: lastThink,
       trace,
     };
@@ -13400,12 +13404,28 @@ try {
     return { ok: true, active: db.active };
   });
 
+  const threadVersion = (gameId,t) => messageVersion(['oracle',gameId,t.id],t.messages);
+  const threadTitle = text => String(text || '').replace(/\s+/g,' ').trim().slice(0,24);
+  reg('threadsDeleteMessages', async ({gameId,id,index,version,mode}) => {
+    const db = await readThreads(gameId);
+    const t = db.threads.find(x=>x.id===id);
+    if (!t) throw Error('这个对话已经不在了');
+    checkMessage(t.messages,index,version,threadVersion(gameId,t));
+    const firstQuestion = () => t.messages.find(m=>m.role==='user');
+    const autoTitle = t.title === threadTitle(firstQuestion()?.content);
+    deleteMessages(t.messages,index,mode);
+    if (autoTitle || !t.messages.length) t.title = threadTitle(firstQuestion()?.content);
+    t.updatedAt = Date.now();
+    await writeThreads(gameId,db);
+    return {ok:true,id,title:t.title,updatedAt:t.updatedAt,messages:t.messages,version:threadVersion(gameId,t)};
+  });
+
   /** 读某个对话的消息。不传 id 就读当前激活的那个 */
   reg('threadsGet', async ({ gameId, id }) => {
     const db = await readThreads(gameId);
     const t = db.threads.find((x) => x.id === String(id || db.active));
     if (!t) return { ok: true, id: '', messages: [] };
-    return { ok: true, id: t.id, title: t.title || '', messages: t.messages };
+    return { ok: true, id: t.id, title: t.title || '', messages: t.messages, version:threadVersion(gameId,t) };
   });
 
 
@@ -13835,7 +13855,7 @@ reg('importCommit', async ({ gameId }) => {
     return { ok: true };
   });
 
-  reg('assistantChat', async ({ gameId, threadId, text, regenIndex }) => {
+  reg('assistantChat', async ({ gameId, threadId, text, regenIndex, version }) => {
     const s = await loadState(gameId);
     const say = String(text || '').trim();
     if (!say) return { ok: false, msg: '没有内容' };
@@ -13848,32 +13868,17 @@ reg('importCommit', async ({ gameId }) => {
       db.active = th.id;
     }
 
-    // 重新生成：这次提问「不算数过」——把它的所有痕迹从历史里抹掉，再重新问。
-    //
-    // 不是简单地「截到最后一个用户消息之前」：早先的版本是「追加」，每点一次
-    // 重新生成就往文件里多留一对问答。那种文件长这样：
-    //   [问Q, 答A1(失败), 问Q, 答A2]
-    // 按位置切只能切掉 A2 那一段，A1 还在 —— 模型看得见「我上次说工具不通」，
-    // 于是新回答开头就变成「先更正上一条」。那不是模型的问题，是历史没清干净。
-    //
-    // 所以按内容清：凡是内容等于这次提问的 user 消息，连同它后面紧跟的那条
-    // 回答一起丢掉。同一句话问过三次、五次，也一次清干净。
+    // 只重答指定位置，不能按相同问题文字批量清除其他轮次。
     if (regenIndex != null) {
-      const kept = [];
-      for (let k = 0; k < th.messages.length; k++) {
-        const m = th.messages[k];
-        if (m && m.role === 'user' && String(m.content || '').trim() === say) {
-          k += 1; // 跳过这条提问（下面会重新 push）和它的回答
-          continue;
-        }
-        kept.push(m);
-      }
-      th.messages = kept;
+      if (version !== undefined) checkMessage(th.messages,regenIndex,version,threadVersion(gameId,th));
+      if (!Number.isInteger(regenIndex) || !paired(th.messages,regenIndex-1) ||
+          String(th.messages[regenIndex-1].content).trim() !== say) throw Error('原提问已删除或发生变化，请重新打开对话');
     }
+    const prior = regenIndex == null ? th.messages : th.messages.slice(0,regenIndex-1);
 
     // 只在发给模型的副本中过滤旧版写入的固定失败提示和对应提问，不改原对话。
     const failed = m => m?.role === 'assistant' && /^对话模式没有工具，我翻不到正文。要看具体哪一轮[\s\S]*?\n\n---\n\n它刚才想这么做：/.test(m.content);
-    const history = th.messages.filter((m, i, all) => !failed(m) && !(m.role === 'user' && failed(all[i + 1])));
+    const history = prior.filter((m, i, all) => !failed(m) && !(paired(all,i) && failed(all[i + 1])));
     const hist = await compressOracleHistory(s, history.map(m => ({
       role: m.role === 'assistant' ? 'assistant' : 'user',
       content: String(m.content || ''),
@@ -13895,9 +13900,10 @@ reg('importCommit', async ({ gameId }) => {
     try {
       // 重试复用同一份资料和模式，普通对话不挂载插件工具。
       const ask = async retry => {
-        if (agentOn) return runOracleAgent(s, msgs, { gameId, tag: retry ? '神谕·重试' : '神谕', shouldStop: () => rn.stop });
+        const oracleReplace = regenIndex != null;
+        if (agentOn) return runOracleAgent(s, msgs, { gameId, slotOpts:{oracleReplace}, tag: retry ? '神谕·重试' : '神谕', shouldStop: () => rn.stop });
         const text = await callSlot(s, 'assistant', msgs, {
-          maxTokens: tokOf(s, 'oracle'), tag: retry ? '神谕·对话重试' : '神谕·对话',
+          oracleReplace, maxTokens: tokOf(s, 'oracle'), tag: retry ? '神谕·对话重试' : '神谕·对话',
         });
         return { text: String(text || ''), think: '', trace: [] };
       };
@@ -13918,15 +13924,13 @@ reg('importCommit', async ({ gameId }) => {
       if (!agentOn && !out.text.trim()) {
         return { ok: false, msg: rn.stop ? '已停止生成' : '本次模型未返回有效回答，请重试。' };
       }
-      th.messages.push({ role: 'user', content: say, at: Date.now() });
-      th.messages.push({
-        role: 'assistant',
-        content: String(out.text || ''),
-        think: String(out.think || ''),
-        trace: Array.isArray(out.trace) ? out.trace : [],
-        at: Date.now(),
-      });
-      if (!th.title) th.title = say.replace(/\s+/g, ' ').slice(0, 24);
+      const answer = { role:'assistant', content:String(out.text || ''), think:String(out.think || ''),
+        trace:Array.isArray(out.trace) ? out.trace : [], at:Date.now() };
+      if (regenIndex != null) {
+        if (rn.stop || !answer.content.trim()) return {ok:false,msg:'未取得新回答，已保留原回复'};
+        th.messages[regenIndex] = answer;
+      } else th.messages.push({role:'user',content:say,at:answer.at},answer);
+      if (!th.title) th.title = threadTitle(th.messages.find(m=>m.role==='user')?.content);
       th.updatedAt = Date.now();
       db.active = th.id;
       await writeThreads(gameId, db);
@@ -13936,7 +13940,7 @@ reg('importCommit', async ({ gameId }) => {
         reply: String(out.text || ''),
         think: String(out.think || ''),
         trace: Array.isArray(out.trace) ? out.trace : [],
-        threadId: th.id,
+        threadId: th.id, version:threadVersion(gameId,th),
       };
     } finally { endRun(gameId); }
   });

@@ -1,4 +1,5 @@
 ﻿import { createHash } from 'node:crypto';
+import { messageVersion, checkMessage, paired, deleteMessages } from './message-actions.mjs';
 import * as local from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -197,10 +198,13 @@ export function registerPlanning({ reg, fs, directory, load, ask }) {
     }
     return { id, target, info, db };
   }
+  const revision = (id,db) => messageVersion(['plan',id,!!db.arc],db.discussion);
   function register(name, action) {
     reg(name, async args => {
       const { id, db, target, info } = await open(args.gameId);
-      const s = name === 'planningGet' && !db.arc ? null : await load(id);
+      if (name === 'planningMessage') checkMessage(db.discussion,args.index,args.version,revision(id,db));
+      const localOnly = name === 'planningMessage' && args.action !== 'regenerate';
+      const s = !db.arc && (name === 'planningGet' || localOnly) ? null : await load(id);
       const turns = s ? timeline(s) : [];
       const needsReview = stale(db, turns);
       const result = await action?.({ db, s, turns, needsReview, args });
@@ -208,23 +212,25 @@ export function registerPlanning({ reg, fs, directory, load, ask }) {
         const intent = info ? {kind:'replaceIfVersion',version:info.version} : {kind:'createIfAbsent'};
         await fs.writeText(target, JSON.stringify(db), intent);
       }
-      return { ok:true, discussion:db.discussion, arc:db.arc, lastEvaluatedTurn:db.lastEvaluatedTurn,
-        needsReview:!action && needsReview, ...result };
+      return { ok:true, version:revision(id,db), discussion:db.discussion, arc:db.arc, lastEvaluatedTurn:db.lastEvaluatedTurn,
+        needsReview:(!action || name === 'planningMessage') && needsReview, ...result };
     });
   }
   register('planningGet');
-  function discuss(confirm) {
+  function discuss(confirm, replace=false) {
     return async ({ db, s, turns, args }) => {
-      if (db.arc) throw Error('已有弧线，请先完成或取消');
+      if (db.arc && !replace) throw Error('已有弧线，请先完成或取消');
       if (confirm && !db.discussion.length) throw Error('请先讨论');
-      const text = confirm ? '' : required(args.text);
-      const { prior, playerFocus } = discussionExcerpt(db.discussion);
+      const text = confirm ? '' : required(replace ? db.discussion[args.index-1].content : args.text);
+      const history = replace ? db.discussion.slice(0,args.index-1) : db.discussion;
+      const { prior, playerFocus } = discussionExcerpt(history);
       const focus = [prior, playerFocus, text].join('\n');
       const request = confirm ? '【本次任务】依据玩家已确定的方向定稿，点击定稿不代表全盘采纳此前建议。' : '【本次玩家消息】\n' + text;
       const reply = required(await ask(s, confirm ? '确定弧线' : '讨论', policy + (confirm ? finalize : chat),
         context(s,focus) + '\n【此前讨论·按来源区分，非已发生事实】\n' + prior + '\n' + request, confirm));
       if (!confirm) {
-        db.discussion.push({role:'user',content:text},{role:'assistant',content:reply});
+        if (replace) db.discussion[args.index].content = reply;
+        else db.discussion.push({role:'user',content:text},{role:'assistant',content:reply});
         return { reply };
       }
       db.arc = route(parseReply(reply));
@@ -232,6 +238,17 @@ export function registerPlanning({ reg, fs, directory, load, ask }) {
       db.signature = signature(turns, db.start);
     };
   }
+  register('planningMessage', async ctx => {
+    const { db, args:{ index, action, text, mode } } = ctx;
+    const messages = db.discussion;
+    if (action === 'delete') return deleteMessages(messages,index,mode);
+    if (action === 'edit' && messages[index].role === 'user') {
+      messages[index].content = required(text);
+      return;
+    }
+    if (action === 'regenerate' && paired(messages,index-1)) return discuss(false,true)(ctx);
+    throw Error('该消息不支持此操作或原提问已删除');
+  });
   register('planningChat', discuss(false));
   register('planningFinalize', discuss(true));
   register('planningEvaluate', async ({ db, s, turns, needsReview, args }) => {

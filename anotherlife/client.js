@@ -1348,7 +1348,9 @@ return {...createLyricViews(React),css:LYRIC_CSS,useLyrics,mark:lyricMark};
       '.sim-trace-row .n{color:var(--sim-ac);flex:0 0 auto;font-weight:600}',
       '.sim-trace-row .a{flex:1;min-width:0;color:var(--sim-t2);font-family:ui-monospace,monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
       '.sim-trace-row .c{flex:0 0 auto;color:var(--sim-t3)}',
-      '.sim-as-m:hover .sim-as-acts{opacity:1}',
+      '.sim-as-m{min-width:0;box-sizing:border-box;flex:none}.sim-msg-actions{display:flex;flex-wrap:wrap;gap:5px;align-items:center;justify-content:flex-end;min-width:0;max-width:100%;overflow-wrap:anywhere}',
+      '.sim-msg-actions .sim-btn{min-height:28px;white-space:normal;max-width:100%}.sim-msg-actions strong{margin-right:auto}.sim-as-m .sim-msg-actions{margin-top:5px}.sim-as-m.me .sim-msg-actions{color:var(--sim-acfg)}',
+      '.sim-msg-actions .sim-msg-edit{box-sizing:border-box;width:100%;min-width:0;resize:vertical;max-height:36vh;font-size:max(16px,var(--sim-fs-3))}.sim-msg-actions .sim-msg-notice{flex:1 0 100%;min-width:0;font-size:var(--sim-fs-2)}',
       '.sim-as-foot{display:flex;gap:8px;align-items:flex-end;padding:10px 12px;border-top:1px solid var(--sim-bd)}',
       '.sim-as-in{flex:1 1 auto;min-height:54px;max-height:130px;resize:none;padding:9px 10px;border:1px solid var(--sim-bd);border-radius:10px;background:var(--sim-bg);color:var(--sim-t);font-size:var(--sim-fs-3);line-height:1.55;font-family:inherit}',
       '.sim-as-in:focus{outline:none;border-color:var(--sim-ac)}',
@@ -6565,22 +6567,26 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
           const [planConfirm, setPlanConfirm] = React.useState('');
           const planRequest = React.useRef(null);
           const planFloat = React.useRef(null);
-          const planMessages = React.useMemo(() => (planOpen && planData?.discussion || []).map((m,i) => {
+          const [planMenu,setPlanMenu] = React.useState(null);
+          const planStay = React.useRef(false);
+          const planCards = React.useMemo(() => (planOpen && planData?.discussion || []).map(m=>planDetail(m.content)),[planOpen,planData]);
+          const planMessages = (planOpen && planData?.discussion || []).map((m,i) => {
             const ai = m.role === 'assistant';
             return h('article', { key:i, className:'sim-plan-card ' + (ai ? 'sim-plan-ai' : 'sim-plan-me') },
-              h('strong', { className:'sim-plan-speaker' }, ai ? 'AI 策划' : '你'),
-              planDetail(m.content));
-          }), [planOpen, planData]);
+              messageActions(planData.discussion,i,planMenu,setPlanMenu,planBusy || busy || !!planConfirm || (planMenu?.type==='edit' && planMenu.index!==i),true),
+              planMenu?.index===i && planMenu.type==='edit' ? null : planCards[i]);
+          });
           // 仅在打开、切换模式或拿到新数据后定位。输入和重绘不抢走阅读位置。
           const planBody = React.useCallback(node => {
             if (!node) return;
+            if (planStay.current) { planStay.current=false; return; }
             const reply = planMode === 'discussion' && node.querySelector('.sim-plan-ai:last-child');
             node.scrollTop = reply ? Math.max(0, node.scrollTop + reply.getBoundingClientRect().top - node.getBoundingClientRect().top - 10) : 0;
           }, [planMode, planData, planOpen]);
           React.useEffect(() => {
             planRequest.current = null;
             setPlanOpen(false); setPlanData(null); setPlanBusy(false); setPlanErr('');
-            setPlanConfirm(''); setPlanInput(''); setPlanFocus('');
+            setPlanConfirm(''); setPlanInput(''); setPlanFocus(''); setPlanMenu(null); planStay.current=false;
           }, [gameId]);
           React.useEffect(() => {
             const panel = planFloat.current;
@@ -6612,6 +6618,9 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
           const [avatarEdit, setAvatarEdit] = React.useState(null); // 换头像弹窗：{key,name,emoji}
           const [asOpen, setAsOpen] = React.useState(false); // 助手浮窗
           const [asLog, setAsLog] = React.useState([]); // 助手的对话记录
+          const [asMenu,setAsMenu] = React.useState(null);
+          const [asDeleting,setAsDeleting] = React.useState(false);
+          const asRead = React.useRef(0);
           const [asIn, setAsIn] = React.useState(''); // 助手输入框
           const [asBusy, setAsBusy] = React.useState(false);
           React.useEffect(() => { if(!busy && !asBusy){ setStopping(false); stopRequestRef.current=false; } }, [busy,asBusy,gameId]); // 助手正在等回复
@@ -7347,12 +7356,16 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
             loadSnaps(); loadStateInfo();
           }, [tab, settingPage, gameId, state?._revision]);
  
+ React.useEffect(() => {
+   asRead.current++; asLoadedRef.current=false; setAsMenu(null); setAsDeleting(false);
+   setAsThreadId(''); setAsThreads([]); setAsLog([]); setAsNoteAt(-1); setAsIn(''); setAsBusy(false);
+ },[gameId]);
  // 第一次打开浮窗时拉对话列表（消息由 loadThreads 顺带装进来）
  React.useEffect(() => {
    if (asLoadedRef.current || !asOpen || !state) return;
    asLoadedRef.current = true;
    loadThreads();
- }, [asOpen, state]);
+ }, [asOpen, state, gameId]);
 
           // 解析词（创角时那段自由描述）也存进了存档 —— 回到界面时把它填回输入框，
           // 免得切页签回来变空、又得重打一遍。只在输入框还空着时填，别覆盖正在编辑的内容。
@@ -10206,8 +10219,10 @@ phoneApp('🔥', '微博', () => { setPhoneView('weibo'); phoneLoadHot(false); }
 
           /** 拉对话列表，顺带把当前对话的消息装进来 */
           function loadThreads(keepOpen) {
+            const read = ++asRead.current;
             return call('threadsList', {}, gameId)
               .then((r) => {
+                if (activeGameRef.current!==gameId || read!==asRead.current) return;
                 const list = (r && r.threads) || [];
                 const act = String((r && r.active) || '');
                 setAsThreads(list);
@@ -10219,28 +10234,37 @@ phoneApp('🔥', '微博', () => { setPhoneView('weibo'); phoneLoadHot(false); }
               .catch(() => {});
           }
 
-          /** 读某个对话的消息 */
+          function showThread(r) {
+            setAsMenu(null); setAsNoteAt(-1);
+            setAsLog(r.messages.map(m=>({ ...m, content:String(m.content || ''), savedId:r.id, version:r.version })));
+          }
           function loadMessages(id) {
-            return call('threadsGet', { id: id }, gameId)
-              .then((r) => {
-                const msgs = (r && r.messages) || [];
-                setAsLog(
-                  msgs.map((m) => ({
-                    role: m.role === 'assistant' ? 'assistant' : 'user',
-                    content: String(m.content || ''),
-                    think: String(m.think || ''),
-                    trace: Array.isArray(m.trace) ? m.trace : [],
-                    err: '',
-                  }))
-                );
-              })
-              .catch(() => {});
+            const read = ++asRead.current;
+            return call('threadsGet', { id }, gameId).then(r=>{
+              if (activeGameRef.current===gameId && read===asRead.current && r.id===id) showThread(r);
+            }).catch(()=>{});
+          }
+          async function removeOracleMessage(index,mode) {
+            const m=asLog[index];
+            if (asBusy || asDeleting || !m?.version || m.savedId!==asThreadId) return;
+            setAsDeleting(true);
+            const read = ++asRead.current;
+            try {
+              const r=await call('threadsDeleteMessages',{id:m.savedId,index,mode,version:m.version},gameId);
+              if (activeGameRef.current!==gameId || read!==asRead.current) return;
+              showThread(r);
+              setAsThreads(list=>list.map(t=>t.id===r.id ? {...t,title:r.title,count:r.messages.length,updatedAt:r.updatedAt} : t));
+            } catch(e) {
+              if (activeGameRef.current===gameId && read===asRead.current) setAsMenu({index,type:'notice',text:msg(e)});
+            } finally { if (activeGameRef.current===gameId) setAsDeleting(false); }
           }
 
           /** 新建一个空对话并切过去 */
           function newThread() {
+            const read=++asRead.current;
             call('threadsNew', {}, gameId)
               .then((r) => {
+                if (activeGameRef.current!==gameId || read!==asRead.current) return;
                 const id = String((r && r.id) || '');
                 setAsLog([]);
                 setAsThreadId(id);
@@ -10252,10 +10276,13 @@ phoneApp('🔥', '微博', () => { setPhoneView('weibo'); phoneLoadHot(false); }
 
           /** 切到另一个对话 */
           function switchThread(id) {
+            if (asBusy || asDeleting) return;
             if (!id || id === asThreadId) { setAsListOpen(false); return; }
+            const read=++asRead.current;
             call('threadsSetActive', { id: id }, gameId)
               .then(() => {
-                setAsThreadId(id);
+                if (activeGameRef.current!==gameId || read!==asRead.current) return;
+                setAsMenu(null); setAsLog([]); setAsThreadId(id);
                 setAsListOpen(false);
                 return loadMessages(id);
               })
@@ -10264,6 +10291,7 @@ phoneApp('🔥', '微博', () => { setPhoneView('weibo'); phoneLoadHot(false); }
 
           /** 删掉一个对话 */
           function removeThread(id) {
+            if (asBusy || asDeleting) return;
             ask('删掉这个对话？聊天记录不可恢复。').then((ok) => {
               if (!ok) return;
               call('threadsRemove', { id: id }, gameId)
@@ -10275,15 +10303,18 @@ phoneApp('🔥', '微博', () => { setPhoneView('weibo'); phoneLoadHot(false); }
             });
           }
 
-      function sendAssistant() {
-        const text = String(asIn || '').trim();
-        if (!text || asBusy) return;
-        setAsLog((p) => p.concat([{ role: 'user', content: text }]));
-        setAsIn('');
+      function sendAssistant(retryIndex) {
+        const retry = Number.isInteger(retryIndex);
+        const text = String(retry ? asLog[retryIndex-1]?.content || '' : asIn || '').trim();
+        if (!text || asBusy || asDeleting) return;
+        ++asRead.current; setAsMenu(null);
+        setAsLog((p) => (retry ? p.slice(0,retryIndex-1) : p).concat([{ role: 'user', content: text }]));
+        if (!retry) setAsIn('');
         setAsBusy(true);
         // 历史不再由前端传 —— 后端从对话文件里读，还要按需压缩
         call('assistantChat', { threadId: asThreadId, text: text }, gameId)
           .then((r) => {
+            if (activeGameRef.current!==gameId) return;
             setAsBusy(false);
             if (r && r.ok) {
               setAsLog((p) =>
@@ -10305,92 +10336,30 @@ phoneApp('🔥', '微博', () => { setPhoneView('weibo'); phoneLoadHot(false); }
             }
           })
           .catch((e) => {
+            if (activeGameRef.current!==gameId) return;
             setAsBusy(false);
             setAsLog((p) => p.concat([{ role: 'assistant', content: '', err: msg(e) }]));
           });
       }
-          /**
-           * 重新生成第 i 条助手回复：把它前面那条用户提问再问一遍，用新回复替换它。
-           * 第 i 条之前的对话原样作为历史传下去。
-           */
-      /**
-       * 重新生成第 i 条回复：把它前面那条用户提问再问一遍，用新回复替换它。
-       * 历史由后端从对话文件里取，前端只负责传「重发这一句」。
-       */
-      /**
-       * 重新生成第 i 条回复。
-       * · 点下去立刻把这条清空（留 pending 标记让界面显示「正在重新生成」），
-       *   不等返回 —— 旧内容还挂着会让人以为没点上。
-       * · 后端要一起把「这一条之后」的消息丢掉再重出（regenIndex），
-       *   否则会变成追加新的一轮，越点越长。
-       */
-      function regenAssistant(i) {
-        if (asBusy) return;
-        const upto = asLog.slice(0, i);
-        let q = '';
-        for (let k = upto.length - 1; k >= 0; k--) {
-          if (upto[k].role === 'user') { q = String(upto[k].content || '').trim(); break; }
-        }
-        if (!q) return;
-
-        // 立刻清空，进入 pending
-        setAsLog((p) =>
-          p.map((x, k) =>
-            k === i
-              ? Object.assign({}, x, { content: '', think: '', trace: [], err: '', pending: true })
-              : x
-          )
-        );
-        setAsBusy(true);
-
-        call('assistantChat', { threadId: asThreadId, text: q, regenIndex: i }, gameId)
-          .then((r) => {
-            setAsBusy(false);
-            if (r && r.ok) {
-              setAsLog((p) =>
-                p.map((x, k) =>
-                  k === i
-                    ? Object.assign({}, x, {
-                        content: asText(r.reply),
-                        think: String(r.think || ''),
-                        trace: Array.isArray(r.trace) ? r.trace : [],
-                        err: '',
-                        pending: false,
-                      })
-                    : x
-                )
-              );
-            } else {
-              setAsLog((p) =>
-                p.map((x, k) =>
-                  k === i
-                    ? Object.assign({}, x, { err: (r && r.msg) || '神谕没有回复', pending: false })
-                    : x
-                )
-              );
-            }
-          })
-          .catch((e) => {
-            setAsBusy(false);
-            setAsLog((p) =>
-              p.map((x, k) => (k === i ? Object.assign({}, x, { err: msg(e), pending: false }) : x))
-            );
-          });
-      }
-          /**
-           * 把某条回答存成笔记：标题用「它对应的那个提问」，正文是这条回答。
-           * 往前找最近一条用户消息当标题 —— 神谕的多轮里就是这样一问一答排下来的。
-           */
+          async function regenAssistant(i) {
+            const m=asLog[i];
+            if (asBusy || asDeleting || !m?.version || m.savedId!==asThreadId || !hasPair(asLog,i-1)) return;
+            setAsBusy(true); setAsMenu(null);
+            const read=++asRead.current;
+            try {
+              const r=await call('assistantChat',{threadId:asThreadId,text:asLog[i-1].content,regenIndex:i,version:m.version},gameId);
+              if (activeGameRef.current!==gameId || read!==asRead.current) return;
+              if (!r?.ok) throw Error(r?.msg || '神谕没有回复');
+              setAsLog(log=>log.map((x,k)=>k===i ? {...x,content:asText(r.reply),think:r.think,trace:r.trace,err:'',version:r.version} : {...x,version:r.version}));
+              setAsNoteAt(-1);
+            } catch(e) {
+              if (activeGameRef.current===gameId && read===asRead.current) setAsMenu({index:i,type:'notice',text:msg(e)});
+            } finally { if (activeGameRef.current===gameId) setAsBusy(false); }
+          }
           function saveAsNote(i) {
               const m = asLog[i];
               if (!m) return;
-              let q = '';
-              for (let k = i - 1; k >= 0; k--) {
-                if (asLog[k] && asLog[k].role === 'user') {
-                  q = String(asLog[k].content || '');
-                  break;
-                }
-              }
+              const q = hasPair(asLog,i-1) ? asLog[i-1].content : '';
               const title = String(q || '神谕的回答').replace(/\s+/g, ' ').trim().slice(0, 60);
               const body = String(m.content || '');
               if (!body.trim()) return;
@@ -17348,8 +17317,10 @@ sysMeta ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, sysMeta) 
                 return;
               }
               if (!Array.isArray(result?.discussion)) throw Error('请重启 DSH，加载新版剧情策划');
+              planStay.current = name === 'planningMessage';
+              setPlanMenu(null);
               setPlanData({ ...result, gameId });
-              setPlanMode(result.arc ? 'arc' : 'discussion');
+              setPlanMode(result.arc && name !== 'planningMessage' ? 'arc' : 'discussion');
               if (name === 'planningChat') setPlanInput('');
               if (name === 'planningEvaluate' && !result.unchanged) setPlanFocus('');
             } catch (e) {
@@ -17359,16 +17330,69 @@ sysMeta ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, sysMeta) 
             }
           }
           function openPlanning() {
-            setPlanOpen(true); setPlanData(null); setPlanMode('discussion'); planCall('planningGet');
+            setPlanMenu(null); planStay.current=false; setPlanOpen(true); setPlanData(null); setPlanMode('discussion'); planCall('planningGet');
           }
           function planningChat() {
             const text = planInput.trim();
-            if (text) planCall('planningChat', { text });
+            if (text && !planLocked) planCall('planningChat', { text });
           }
           const arc = planData?.arc, evaluation = arc?.evaluation;
           const discussion = planData?.discussion || [];
           const viewingArc = arc && planMode === 'arc';
-          const planLocked = busy || planBusy;
+          const planLocked = busy || planBusy || planMenu?.type === 'edit';
+          function hasPair(rows,first) {
+            const q=rows[first], a=rows[first+1];
+            return q?.role==='user' && a?.role==='assistant' && !q.unpaired && !a.unpaired;
+          }
+          // 行内确认避免浮窗遮挡；选择范围只预览，确认才修改独立记录。
+          function messageActions(rows,index,menu,setMenu,locked,plan) {
+            const m=rows[index], ai=m.role==='assistant', first=ai ? index-1 : index;
+            const linked=hasPair(rows,first), active=menu?.index===index ? menu : null;
+            const btn=(label,onClick,disabled=false)=>h('button',{type:'button',className:'sim-btn mini',disabled:locked || disabled,onClick},label);
+            const cancel=()=>setMenu(null);
+            const open=(type,extra)=>setMenu({index,type,...extra});
+            const act=(action,extra)=>planCall('planningMessage',{action,index,version:planData.version,...extra});
+            const bar=(...items)=>h('div',{className:'sim-msg-actions'},
+              plan ? h('strong',{className:'sim-plan-speaker'},ai ? 'AI 策划' : '你') : null,...items);
+            const notice=text=>h('span',{className:'sim-msg-notice',role:'status'},text);
+            if (active?.type==='notice') return bar(notice(active.text),btn('知道了',cancel));
+            if (active?.type==='edit') return bar(
+              h('textarea',{className:'sim-msg-edit',rows:5,'aria-label':'编辑讨论消息',value:active.text,disabled:locked,
+                onKeyDown:e=>e.stopPropagation(),onChange:e=>open('edit',{text:e.target.value})}),
+              notice('只改这条提问，不自动重写回复。'),
+              btn('保存修改',()=>act('edit',{text:active.text}),!active.text.trim()),btn('取消编辑',cancel));
+            if (active?.type==='manual') return bar(notice('浏览器未允许自动复制，请选中原文复制。'),
+              h('textarea',{className:'sim-msg-edit',readOnly:true,rows:4,value:m.content,onFocus:e=>e.target.select()}),btn('收起原文',cancel));
+            if (active?.type==='delete') {
+              const select=(mode,label)=>open('confirm',{mode,label});
+              return bar(btn('仅删除此条',()=>select('single','仅删除此条')),
+                btn('删除本轮问答',()=>select('pair','删除本轮问答'),!linked),
+                btn('从此处删除',()=>select('tail','删除此条及之后的消息')),btn('取消删除',cancel));
+            }
+            if (active?.type==='confirm') {
+              const start=active.mode==='pair'?first:index;
+              const count=active.mode==='pair'?2:active.mode==='tail'?rows.length-index:1;
+              return bar(notice(active.label+'：第'+(start+1)+'条起，共'+count+'条。不可恢复。'),
+                btn('确认删除',()=>plan ? act('delete',{mode:active.mode}) : removeOracleMessage(index,active.mode)),btn('取消删除',cancel));
+            }
+            const copy=async()=>{
+              try {
+                await navigator.clipboard.writeText(m.content);
+                setMenu({index,type:'notice',text:'已复制'});
+              } catch { open('manual'); }
+            };
+            const saved=plan ? planData.version : m.version && m.savedId===asThreadId;
+            if (!saved) {
+              if (!plan && ai && m.err && linked && !rows[first].version && index===rows.length-1) {
+                return bar(btn('重试发送',()=>sendAssistant(index)),btn('移除未保存问答',()=>setAsLog(log=>log.slice(0,first))));
+              }
+              return plan ? bar(notice('请完整重启服务端 DSH 以管理消息')) : null;
+            }
+            return bar(plan && !ai ? btn('编辑',()=>open('edit',{text:m.content})) : null,
+              ai ? btn('重新生成',()=>plan ? act('regenerate') : regenAssistant(index),!linked) : null,
+              plan ? btn('复制',copy) : ai ? btn(asNoteAt===index?'已存 ✓':'存为笔记',()=>saveAsNote(index)) : null,
+              btn('删除',()=>open('delete')));
+          }
           function planDetail(text, key) {
             return h('div', { key, className:'sim-plan-md' }, planMarkdown(text));
           }
@@ -17388,11 +17412,11 @@ sysMeta ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, sysMeta) 
               h('div', { className:'sim-modal-b sim-plan-body', ref:planBody, tabIndex:0, role:'region', 'aria-label':'剧情讨论与弧线' },
                 h('div', { className:'sim-acts' },
                   h(Btn, { primary:!viewingArc, disabled:planBusy, onClick:() => setPlanMode('discussion') }, arc ? '讨论记录' : '讨论'),
-                  h(Btn, { primary:!!viewingArc, disabled:planBusy || !arc, onClick:() => setPlanMode('arc') }, '当前弧线')
+                  h(Btn, { primary:!!viewingArc, disabled:planBusy || !arc || planMenu?.type==='edit', onClick:() => setPlanMode('arc') }, '当前弧线')
                 ),
                 !planData ? h('div', { className:'sim-hint' }, planBusy ? '正在读取本局策划…' : '请关闭后重新打开。') :
                 !viewingArc ? h('div', { className:'sim-plan-list' },
-                  h('div', { className:'sim-hint' }, arc ? '定稿前的讨论仅供回看。' : '讨论接下来想探索的事。策划只读近期正文和变量，不会替你行动。'),
+                  h('div', { className:'sim-hint' }, arc ? '这里只改讨论记录，不会重写已确定的弧线和评估。' : '讨论接下来想探索的事。策划只读近期正文和变量，不会替你行动。'),
                   planMessages
                 ) : h('div', { className:'sim-plan-list' },
                   h('strong', null, mdInlineCore(arc.title)), planDetail(arc.theme),
@@ -17426,7 +17450,7 @@ sysMeta ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, sysMeta) 
                   planData && !arc ? h(Btn, { key:'final', disabled:planLocked || !discussion.length || !!planInput.trim(), onClick:() => planCall('planningFinalize') }, '确定为剧情弧线') : null,
                   viewingArc ? h(Btn, { key:'evaluate', primary:true, disabled:planLocked, onClick:() => planCall('planningEvaluate',{focus:planFocus.trim()}) }, '评估当前进度') : null,
                   viewingArc ? h(Btn, { key:'complete', disabled:planBusy, onClick:() => setPlanConfirm('complete') }, '完成并删除') : null,
-                  discussion.length ? h(Btn, { key:'cancel', disabled:planBusy, onClick:() => setPlanConfirm('cancel') }, '取消并删除') : null,
+                  (discussion.length || arc) ? h(Btn, { key:'cancel', disabled:planBusy, onClick:() => setPlanConfirm('cancel') }, '取消并删除') : null,
                   h(Btn, { key:'hide', onClick:() => setPlanOpen(false) }, planBusy ? '处理中 · 收起' : '关闭')
                 ]
               )
@@ -17836,7 +17860,7 @@ sysMeta ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, sysMeta) 
                       (state.config && state.config.oracleAgent === false) ? '💬' : '🧭'
                     ),
                     // 新建对话 / 对话列表
-                    h('button', { className: 'sim-as-ib', title: '新建对话', disabled: asBusy, onClick: newThread }, '＋'),
+                    h('button', { className: 'sim-as-ib', title: '新建对话', disabled: asBusy || asDeleting, onClick: newThread }, '＋'),
                     h('button', { className: 'sim-as-ib' + (asListOpen ? ' on' : ''), title: '对话列表（' + asThreads.length + '）', onClick: () => setAsListOpen((v) => !v) }, '☰'),
                   ),
                   // 对话列表（浮层，盖在消息区上方）
@@ -17912,14 +17936,7 @@ sysMeta ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, sysMeta) 
                               ? h('div', { className: 'sim-as-pending' }, '重新生成中…')
                               : h('div', { className: 'sim-as-txt' }, mdNodes(m.content)),
                             m.err ? h('div', { className: 'sim-as-err' }, m.err) : null,
-                            m.role === 'user'
-                              ? null
-                              : h(
-                                  'div',
-                                  { className: 'sim-as-acts' },
-                                  h('button', { className: 'sim-btn mini', disabled: asBusy, onClick: () => regenAssistant(i) }, '重新生成'),
-                                  h('button', { className: 'sim-btn mini', disabled: asBusy, onClick: () => saveAsNote(i) }, asNoteAt === i ? '已存 ✓' : '存为笔记')
-                                )
+                            messageActions(asLog,i,asMenu,setAsMenu,asBusy || asDeleting,false)
                           )
                         )
                       : h('div', { className: 'sim-as-empty' }, '剧情、设定、下一步怎么走 —— 问点什么吧。')
@@ -17949,7 +17966,7 @@ sysMeta ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, sysMeta) 
                     }),
                     asBusy
                       ? h(Btn, { disabled: stopping, onClick: requestStop }, stopping ? '停止中…' : '停止')
-                      : h(Btn, { primary: true, disabled: !String(asIn).trim(), onClick: () => sendAssistant() }, '发送')
+                      : h(Btn, { primary: true, disabled: asDeleting || !String(asIn).trim(), onClick: () => sendAssistant() }, '发送')
                   ),
                   // 右下角缩放手柄
                   h(
