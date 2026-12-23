@@ -1,4 +1,6 @@
 ﻿import { createHash } from 'node:crypto';
+import * as local from 'node:fs';
+import path from 'node:path';
 import {promptState} from './save-care.mjs';
 import { storyHistory, isExcludedFromContext } from './context-exclusion.mjs';
 import { readJsonFile } from './runtime-core.mjs';
@@ -117,12 +119,38 @@ const chat = discussionRules + '直接回应玩家本次问题，默认讨论主
 const finalize = discussionRules + '按玩家最终意向整理约20步（16至24步）的可选弧线。theme 写作者要探索的核心，boundaries 仅收明确约定与限制（含信息边界和排除方向），不把未采纳建议或猜测写成前提。未定处保持开放，可围绕目标提出可替换的进展。每步给出可辨认的变化，不对应固定轮数；一次交流可以跨多步，局部进展不等于整个关系改变。只输出 JSON：{"title":"标题","theme":"这段故事希望探索什么","boundaries":["边界"],"stages":[{"title":"阶段名","purpose":"可能的进展及判断标志"}]}。';
 const evaluate = '只评估给出的正文。按 theme 和 boundaries 判断核心意图与边界，步骤是可偏离、合并、跳过的参考。换场景或换实现方式不等于偏题，符合主题也不等于某个具体事件已发生。真实偏离如实记录，不要求拉回原路线。玩家关注点决定评估侧重，不是剧情证据。上次判断是可修正的参考，不能把旧推测当成新增事实。返回累计完整快照，保留仍成立的已确认进度和偏离，不因轮次推移判定达成。currentStage 从1开始，statuses 按原步骤顺序每步一项，值仅限待推进、进行中、已达成、已跳过、已失效。progress 引用轮次与事实，validity 说明哪些仍可行或已失效及原因，next 仅提可选方向。只输出 JSON：{"currentStage":1,"statuses":[],"progress":[],"deviations":[],"validity":"判断","next":[]}。';
 
+const planName = id => 'anotherlife-planning-' + digest(id) + '.json';
+
+// 部分宿主没有 deleteFile。仅兼容插件自己在本机 STORE_DIR 中写出的同一份普通文件。
+// 不从 RPC、displayPath 或不透明的 targetKey 取得删除路径，也不在宿主拒绝删除后降级。
+async function removeLocalPlan(fs, directory, { id, target, info, db }) {
+  const name = planName(id);
+  const file = path.resolve(directory + name);
+  const unsupported = () => Error('当前宿主无法安全删除本局策划，请更新 DSH 后重试');
+  if (!path.isAbsolute(directory) || file !== path.resolve(directory,name)) throw unsupported();
+  if (typeof fs.processPathFromHostPath === 'function') {
+    const mapped = fs.processPathFromHostPath(file);
+    if (!mapped || !target.targetKey || (await fs.resolve(mapped)).targetKey !== target.targetKey) throw unsupported();
+  } else if (typeof fs.processPath === 'function' && path.resolve(fs.processPath(target)) !== file) {
+    throw unsupported();
+  }
+  const changed = () => Error('本局策划已变化，未删除，请重新打开后确认');
+  const current = await fs.stat(target);
+  if (!current || current.version !== info.version) throw changed();
+  // 最后一次检查到 unlink 之间不让出事件循环，旧服务不提供版本时也要核对已验证的内容。
+  const stat = local.lstatSync(file,{throwIfNoEntry:false});
+  if (!stat?.isFile() || local.realpathSync(file) !== path.join(local.realpathSync(directory),name)) throw unsupported();
+  const text = local.readFileSync(file,'utf8').replace(/^\uFEFF/,'');
+  if (JSON.stringify(JSON.parse(text)) !== JSON.stringify(db)) throw changed();
+  local.unlinkSync(file);
+}
+
 export function registerPlanning({ reg, fs, directory, load, ask }) {
   // 不用 simulator- 前缀，避免与任意 gameId 的正式存档同名。读写删除始终使用同一目标。
   async function open(gameId) {
     if (typeof gameId !== 'string' || !gameId.trim() || gameId !== gameId.trim()) throw Error('无效的世界线');
     const id = gameId;
-    const file = directory + 'anotherlife-planning-' + digest(id) + '.json';
+    const file = directory + planName(id);
     if ((await fs.lstat?.(file))?.type === 'symlink') throw Error('策划文件不能是链接');
     const target = await fs.resolve(file);
     const info = await fs.stat(target);
@@ -194,8 +222,13 @@ export function registerPlanning({ reg, fs, directory, load, ask }) {
   });
   reg('planningClose', async ({gameId,action}) => {
     if (!['cancel','complete'].includes(action)) throw Error('未知的策划操作');
-    const { target, info } = await open(gameId);
-    if (info) await fs.deleteFile(target, {version:info.version});
+    const plan = await open(gameId);
+    const { target, info } = plan;
+    if (info) {
+      if (typeof fs.deleteFile === 'function') await fs.deleteFile(target, {version:info.version});
+      else await removeLocalPlan(fs, directory, plan);
+      if (await fs.stat(target)) throw Error('本局策划文件仍存在，请重新打开后检查');
+    }
     return { ok:true, deleted:true, action };
   });
 }
