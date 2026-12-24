@@ -40,7 +40,8 @@ function character(raw, keys, npc) {
     if (same(actor.当前关系,actor.与主角关系)) delete actor.当前关系;
   }
   if (Array.isArray(actor.标签)) {
-    const tags = actor.标签.filter(t => ![actor.身份, actor.与主角关系].some(x => same(t,x)));
+    const labels = [actor.身份, actor.与主角关系, actor.表性格, actor.里性格, ...[actor.特点].flat()];
+    const tags = actor.标签.filter(t => !labels.some(x => same(t,x)));
     if (tags.length) actor.标签 = [...new Set(tags)]; else delete actor.标签;
   }
   if (actor.穿着 !== undefined && !record(actor.穿着)) return actor;
@@ -89,12 +90,37 @@ export function storyProfiles(state, keys) {
   };
 }
 
+// 仅在最终正文投影中分栏，检索和结算仍读原字段。保留非字符串、历史别名和玩家自定义键。
+// 一句内心话即使碰巧和事实同文，也不能因此删去它的主观含义。
+const sections = [
+  ['平常倾向与特点',['表性格','里性格','性格','特点','标签']],
+  ['经历与往来',['背景','关系备注']],
+  ['各自最近记录',['当前状态','当前想法']],
+];
+function presentNpc(actor) {
+  for (const [title,keys] of sections) {
+    if (Object.hasOwn(actor,title)) continue;
+    const fields = {};
+    for (const key of keys) if (Object.hasOwn(actor,key)) {
+      fields[key] = actor[key];
+      delete actor[key];
+    }
+    if (typeof fields.表性格 === 'string' && same(fields.表性格,fields.里性格)) {
+      fields.表里性格 = fields.表性格;
+      delete fields.表性格;
+      delete fields.里性格;
+    }
+    if (Object.keys(fields).length) actor[title] = fields;
+  }
+  return actor;
+}
+
 // 目录编号、单独命中及顺序不变。两项都入选时才折叠可证实的重复内容。
 export function distinctStoryEntries(entries) {
   const projected = entries.map(e => e.id.startsWith('npc.') ? {...e,value:{...e.value}} : e);
   const byId = new Map(projected.map(e => [e.id,e]));
   const allItems = byId.has('p.物品');
-  return projected.flatMap(e => {
+  const kept = projected.flatMap(e => {
     if (allItems && e.id.startsWith('item.')) return [];
     const actor = e.actorEntry && byId.get(e.actorEntry)?.value;
     if (!actor) return [e];
@@ -108,6 +134,12 @@ export function distinctStoryEntries(entries) {
       actor.与主角关系 = link.关系;
       delete link.关系;
     }
+    if (typeof link.备注 === 'string' && !Object.hasOwn(actor,'关系备注')) {
+      actor.关系备注 = link.备注;
+      delete link.备注;
+    }
     return Object.keys(link).length ? [{...e,value:link}] : [];
   });
+  for (const e of kept) if (e.id.startsWith('npc.')) presentNpc(e.value);
+  return kept;
 }
