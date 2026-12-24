@@ -48,6 +48,7 @@ import { createSerialQueue, createReplyStore, readJsonFile, assertSafePath, isSa
 import {plainStoryFallback} from './lib/story-fallback.mjs';
 import {mergeActorGroup,isProtagonistEntry} from './lib/roster-tools.mjs';
 import {promptState,settlementRoster,routeFields,carePlan} from './lib/save-care.mjs';
+import {storyProfiles, distinctStoryEntries, nonempty} from './lib/story-profiles.mjs';
 import {buildDataQualityReport, storageBreakdown} from './lib/data-quality.mjs';
 import { ROUTE_NAMES, stripNoteTags, optionLineText, isOptionLine, collectOptionLines, splitTrailingOptions, splitStory, stripStoryPlaceholder } from './lib/story-parser.mjs';
 import { registerPlanning } from './lib/planning.mjs';
@@ -84,7 +85,7 @@ const REV = (() => {
   try {
     const version = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version;
     const hash = createHash('sha256');
-    for (const name of ['index.mjs', 'lib/data-quality.mjs', 'lib/lyrics.mjs', 'lib/planning.mjs', 'lib/message-actions.mjs', 'lib/oracle-context.mjs', 'lib/save-care.mjs', 'lib/runtime-core.mjs', 'lib/story-parser.mjs', 'lib/weibo-core.mjs', 'lib/state-transactions.mjs', 'lib/data-integrity.mjs', 'lib/phone-core.mjs', 'lib/initial-data.mjs', 'lib/feed-core.mjs', 'lib/wardrobe-repair.mjs', 'lib/writing-style-core.mjs', 'lib/writing-style-host.mjs', 'lib/scent-text-sync.mjs']) hash.update(readFileSync(new URL('./' + name, import.meta.url), 'utf8').replace(/\r\n/g, '\n'));
+    for (const name of ['index.mjs', 'lib/data-quality.mjs', 'lib/lyrics.mjs', 'lib/planning.mjs', 'lib/message-actions.mjs', 'lib/oracle-context.mjs', 'lib/save-care.mjs', 'lib/story-profiles.mjs', 'lib/runtime-core.mjs', 'lib/story-parser.mjs', 'lib/weibo-core.mjs', 'lib/state-transactions.mjs', 'lib/data-integrity.mjs', 'lib/phone-core.mjs', 'lib/initial-data.mjs', 'lib/feed-core.mjs', 'lib/wardrobe-repair.mjs', 'lib/writing-style-core.mjs', 'lib/writing-style-host.mjs', 'lib/scent-text-sync.mjs']) hash.update(readFileSync(new URL('./' + name, import.meta.url), 'utf8').replace(/\r\n/g, '\n'));
     return 'host-v71-' + version + '-' + hash.digest('hex').slice(0, 12);
   } catch { return 'host-v71-source-unavailable'; }
 })();
@@ -5917,59 +5918,36 @@ const STYLE_NOTES_DEFAULT = [
 
   // ────────────────────────────── 上下文注入层 ──────────────────────────────
 
-/**
- * 注入给正文的 NPC 副本：穿着只留「物品 + 状态」。
- *
- * 为什么砍：一张 NPC 卡里穿着占一半（8 部位 × 5 字段），而气味和简介是给界面看的 ——
- * 气味只出现在角色悬浮窗、简介只在详情弹窗，正文一个字都不写它们。
- * 稀有度同理（N/R/SR 是界面上的框）。这三样塞进提示词纯粹白占位置。
- *
- * 只影响「注入正文的那一份」，存档和界面读的仍是原对象，存档不动。
- */
-function slimNpcForPrompt(n) {
-  if (!n || typeof n !== 'object') return n;
-  const out = Object.assign({}, n);
-  const w = n.穿着;
-  if (!w || typeof w !== 'object') return out;
-  const w2 = {};
-  Object.keys(w).forEach((k) => {
-    const slot = w[k];
-    if (!slot || typeof slot !== 'object') return;
-    const 物 = String(slot.物品 || '').trim();
-    if (!物) return;
-    const one = { 物品: 物 };
-    const 态 = String(slot.状态 || '').trim();
-    if (态) one.状态 = 态;
-    w2[k] = one;
-  });
-  out.穿着 = w2;
-  return out;
-}
-
   function buildEntryCatalog(s) {
     s = promptState(s);
+    const profiles = storyProfiles(s, WEAR_KEYS);
     const E = [];
     const world = s.world || {};
     Object.keys(world).forEach((k) => {
       if (!hasContent(world[k])) return;
       E.push({ id: 'w.' + k, kind: 'world', key: k, hint: '世界观·' + k + '：' + brief(world[k], 28), value: world[k], kw: WORLD_KW_MAP[k] || [] });
     });
-    const p = s.protagonist || {};
+    const p = profiles.protagonist;
     Object.keys(p).forEach((k) => {
       if (PANEL_ONLY.indexOf(k) >= 0) return;
       if (!hasContent(p[k])) return;
       E.push({ id: 'p.' + k, kind: 'protag', key: k, hint: '主角·' + k + '：' + brief(p[k], 28), value: p[k], kw: BIO_KW_MAP[k] || [] });
     });
-    (s.npcs || []).forEach((n, i) => {
+    profiles.npcs.forEach((n, i) => {
+      if (!hasContent(n)) return;
       const nm = nameOf(n, ['姓名', '名字']) || 'NPC' + (i + 1);
-      E.push({ id: 'npc.' + i, kind: 'rel', label: 'NPC·' + nm, hint: 'NPC「' + nm + '」：' + brief(n, 40), value: slimNpcForPrompt(n), name: nm });
+      E.push({ id: 'npc.' + i, kind: 'rel', label: 'NPC·' + nm, hint: 'NPC「' + nm + '」：' + brief(n, 40), value: n, name: nm });
     });
-    (s.relationships || []).forEach((r, i) => {
+    profiles.relationships.forEach((r, i) => {
+      if (!hasContent(r)) return;
       const nm = nameOf(r, ['对象', '姓名', '名字']) || '关系' + (i + 1);
-      E.push({ id: 'rel.' + i, kind: 'rel', label: '关系·' + nm, hint: '关系「' + nm + '」：' + brief(r, 40), value: r, name: nm });
+      E.push({ id: 'rel.' + i, kind: 'rel', label: '关系·' + nm, hint: '关系「' + nm + '」：' + brief(r, 40), value: r, name: nm, actorEntry: 'npc.' + profiles.paired[i] });
     });
-    const items = Array.isArray(p.物品) ? p.物品 : [];
-    items.forEach((it, i) => {
+    // 空元素不入选，但单件 ID 仍按原数组下标编号。
+    const items = Array.isArray(s.protagonist?.物品) ? s.protagonist.物品 : [];
+    items.forEach((raw, i) => {
+      const it = nonempty(raw);
+      if (!hasContent(it)) return;
       const nm = nameOf(it, ['名字', '名称']) || '物品' + (i + 1);
       E.push({ id: 'item.' + i, kind: 'rel', label: '物品·' + nm, hint: '主角物品「' + nm + '」：' + brief(it, 40), value: it, name: nm });
     });
@@ -6017,15 +5995,15 @@ function slimNpcForPrompt(n) {
   }
 
   function baselineFields(s) {
-    return String((s.config && s.config.baseline) || '')
-      .split(/[,，]/)
-      .map((x) => x.trim())
-      .filter(Boolean);
+    const keys = String(s.config?.baseline || '').split(/[,，]/).map(x => x.trim()).filter(Boolean);
+    // 旧配置允许固定注入平铺部位；归并后仍提供该部位。
+    if (keys.some(k => WEAR_KEYS.includes(k) && hasContent(s.protagonist?.[k]))) keys.push('穿着');
+    return keys;
   }
 
   function assembleContext(s, picked) {
     const out = { 世界: {}, 主角: {}, 相关: [] };
-    picked.forEach((e) => {
+    distinctStoryEntries(picked).forEach((e) => {
       if (e.kind === 'world') out.世界[e.key] = e.value;
       else if (e.kind === 'protag') out.主角[e.key] = e.value;
       else out.相关.push({ 条目: e.label, 内容: e.value });
@@ -6435,13 +6413,8 @@ let aiPickFail = '';
       if (hasContent(w[k])) lines.push('- ' + k + '：' + toText(w[k]));
     });
     lines.push('');
-    lines.push('【主角（即玩家，称“你”）】');
-    const p = s.protagonist || {};
-    Object.keys(p).forEach((k) => {
-      if (PANEL_ONLY.indexOf(k) >= 0) return;
-      if (!hasContent(p[k])) return;
-      lines.push('- ' + k + '：' + toText(p[k]));
-    });
+    // all 模式的系统消息已有整份角色、物品与关系投影。这里不再逐字段抄录。
+    lines.push('【主角（即玩家，称“你”）】主角和人物关系见系统消息的【全部设定（开局）】。');
     // 玩家写的原始描述（就是创角时那段解析词）——一手信息，原样带上。
     // 解析会把它拆进各字段，但字段装不下的交代（父母是谁、家里什么情况、零碎设定）
     // 在拆解中就丢了；原文在这里兜底，也让它成为冲突时的最终依据。
@@ -6456,31 +6429,8 @@ let aiPickFail = '';
       lines.push('【补充信息】');
       lines.push(String(s.extraInfo));
     }
-    // 创角阶段就已经建好的角色 —— 直接给出名单，不用模型再从原文里"盘点"。
-    // 这一步以前是漏的：这些数据要等第 0 轮结算时由模型自己从描述里认出来，
-    // 认漏了就意味着后面剧情永远叫不出他们的名字。
-    // 现在把每个人的**全部字段**都摊开（上下文够长，不必省）：只有姓名和关系，
-    // 模型写出来的就是个空壳，外貌、性格、身份这些它一样要用。
-    const npcs0 = Array.isArray(s.npcs) ? s.npcs : [];
-    if (npcs0.length) {
-      lines.push('');
-      lines.push('【已经建好的角色 —— 他们在故事开始前就存在】');
-      npcs0.forEach((n) => {
-        if (!n || typeof n !== 'object') return;
-        const nm = String(n.姓名 || n.名字 || '').trim();
-        if (!nm) return;
-        const bits = [];
-        Object.keys(n).forEach((k) => {
-          if (k === '姓名' || k === '名字') return;
-          if (PANEL_ONLY.indexOf(k) >= 0) return;
-          if (!hasContent(n[k])) return;
-          bits.push(k + '：' + toText(n[k]));
-        });
-        lines.push('');
-        lines.push('· ' + nm);
-        bits.forEach((b) => lines.push('    - ' + b));
-      });
-      lines.push('这些人**已经存在**：不要再把他们重新创建一遍，名字一律照上面写，不要改写。');
+    if (s.npcs?.length) {
+      lines.push('【已经建好的角色】全部设定中的 NPC 在故事开始前就存在。不要再把他们重新创建一遍，名字一律照档案写，不要改写。');
     }
     const si0 = s.skills_items || {};
     // skills_items 是解析时新加的那套，但模型经常只把技能物品填在 protagonist 里。
@@ -6513,24 +6463,6 @@ let aiPickFail = '';
       }
       lines.push('开场时这些东西已经在他身上／他会这些本事，不用集中交代一遍来历；有来历的那几件，等剧情碰上了再自然提起（她送的、家里留下的、那趟旅行带回的），别一开场就摆家谱。');
     }
-    // 关系表与资产：这些是"故事里已经成立的事实"，开局就该知道 ——
-    // 不然开场会写出跟设定矛盾的东西（住哪儿、开什么车、月入多少、欠谁的）。
-    const rel0 = Array.isArray(s.relationships) ? s.relationships : [];
-    if (rel0.length) {
-      lines.push('');
-      lines.push('【关系表】');
-      rel0.forEach((r) => {
-        if (!r || typeof r !== 'object') return;
-        const nm = String(r.对象 || r.姓名 || r.名字 || '').trim();
-        const bits = [];
-        Object.keys(r).forEach((k) => {
-          if (['对象', '姓名', '名字'].indexOf(k) >= 0) return;
-          if (!hasContent(r[k])) return;
-          bits.push(k + '：' + toText(r[k]));
-        });
-        if (nm) lines.push('- ' + nm + (bits.length ? '（' + bits.join('·') + '）' : ''));
-      });
-    }
     const assetBlocks = [
       ['实体资产', s.实体资产],
       ['虚拟资产', s.虚拟资产],
@@ -6554,21 +6486,10 @@ let aiPickFail = '';
         });
       });
     }
-    // 最后附一份完整快照：上下文够长，与其让模型"从若干段落里拼"，不如把原始数据也给它。
-    // 前面那些分段是给人读顺的提纲，这一段是给模型对照的底本 —— 两者不冲突。
+    // 非人物资料仍保留原始结构，含楼层归属等目录拆分前的信息。
     try {
       const snap = {
         world: s.world || {},
-        protagonist: (function () {
-          const o = {};
-          Object.keys(s.protagonist || {}).forEach((k) => {
-            if (PANEL_ONLY.indexOf(k) >= 0) return;
-            o[k] = s.protagonist[k];
-          });
-          return o;
-        })(),
-        npcs: s.npcs || [],
-        relationships: s.relationships || [],
         skills_items: s.skills_items || {},
         实体资产: s.实体资产 || [],
         虚拟资产: s.虚拟资产 || [],
@@ -6576,7 +6497,7 @@ let aiPickFail = '';
       const js = JSON.stringify(snap, null, 2);
       if (js && js.length > 2) {
         lines.push('');
-        lines.push('【完整数据（JSON，与上面各段同源，字段名以这份为准）】');
+        lines.push('【世界、技能与资产数据（JSON）】');
         lines.push(js);
       }
     } catch (e) {
@@ -6591,7 +6512,7 @@ let aiPickFail = '';
           '① 这两段里提到的**每一个人**都要在这一轮建成角色条目（chars），**一个都不能少**：写了父母就建父母、写了兄弟姐妹就建兄弟姐妹、写了朋友同事就建朋友同事。不要只挑其中一两个建。\n' +
           '② **人名严格照抄玩家写的**：写「罗瑶」就是「罗瑶」，不许补字、不许换字（不要变成「罗小瑶」「罗晴」这类）。\n' +
           '③ 玩家写明的身份／职业／年龄／关系一律照用（如「妈妈是小学数学老师」，就按小学数学老师写）。\n' +
-          '④ **与上面主角字段里的说法冲突时，一律以这两段为准**：若「人物关系」等字段里的人名、身份与它们对不上，按这两段改正角色条目。'
+          '④ **与主角档案里的说法冲突时，一律以这两段为准**：若「人物关系」等字段里的人名、身份与它们对不上，按这两段改正角色条目。'
       );
     }
     lines.push('');
@@ -12491,9 +12412,9 @@ reg('rebuildSummaries', async ({ gameId }) => {
     const simulationActions = userEntry && Array.isArray(userEntry.simulationActions) ? userEntry.simulationActions : [];
     const 显示text = userEntry ? String(userEntry.body || '').trim() : '';
     await truncateFrom(s, n);
-    if (!input) {
-      // 第 0 轮（开场）没有玩家输入：和「生成开场」走同一条路
-      await runTurn(s, buildOpeningMessage(s), '【开局】', { all: true, gameId, weiboActions, shouldStop: () => rn.stop });
+    if (!input || (n === 0 && 显示text === '【开局】' && input.startsWith('【开局】初始资料已经解析并确认。'))) {
+      // 自动开局的 sent 不是玩家输入。重建全量上下文，不复用历史开局的裸档案或漏掉人物。
+      await runTurn(s, buildOpeningMessage(s), '【开局】', { all: true, gameId, weiboActions, simulationActions, shouldStop: () => rn.stop });
     } else {
       // 点自己那条的「重发」：整轮重来，走向可能因此改变。
       await runTurn(s, input, 显示text || input, { gameId, weiboActions, simulationActions, shouldStop: () => rn.stop });

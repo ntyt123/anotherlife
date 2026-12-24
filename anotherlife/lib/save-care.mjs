@@ -10,7 +10,7 @@ function unique(rows) {
   rows.forEach((x,i) => { const key = name(x); if (key) map.set(key, map.has(key) ? -1 : i); });
   return map;
 }
-function pairs(npcs,rels) {
+export function pairs(npcs,rels) {
   const actors = unique(npcs), links = unique(rels);
   return rels.map((r,j) => {
     const i = actors.get(name(r));
