@@ -81,18 +81,30 @@ async function hostRig({ failure = false, truncated = false, scene = '成年甲�
     return reply(JSON.stringify({ world: { 当前日期时间: '2026年11月6日 20:00' }, summary: '资料已放好。' }));
   } });
   const s = e.api.defaultState(), model = { provider: 'test', model: 'test' }; s.gameId = 'test'; s.phase = 'play'; s.simulation = { enabled: false }; s.protagonist.姓名 = '主角'; s.protagonist.性别 = '男'; s.protagonist.年龄 = 30;
-  s.npcs = make().npcs; s.config.scentByAI = true; s.config.body = model; s.config.settle = model; s.config.summary = { model: '' }; s.world.当前日期时间 = '2026年11月6日 12:00'; s.story.sockTick = (Date.UTC(2026, 10, 6, 12, 0) / 60000); s.story.current_message_index = 1; s.story.underSeedV2 = 1;
+  s.npcs = make().npcs; s.config.scentByAI = true; s.config.body = model; s.config.settle = model; s.config.summary = { model: '' }; s.world.当前日期时间 = '2026年11月6日 12:00'; s.story.sockTick = (new Date(2026, 10, 6, 12, 0).getTime() / 60000); s.story.current_message_index = 1; s.story.underSeedV2 = 1;
   s.story.dataCompletion = { wardrobes: { [JSON.stringify(['protagonist', '主角'])]: true, [JSON.stringify(['npcs', '成年甲'])]: true }, attempted: {} }; s.transcript = [{ seq: 0, role: 'assistant', body: '普通开局。', diffs: [], options: [], issues: [] }]; e.seed('test', s); return { e, s };
 }
 const requestText = r => { const content = r.messages.find(m => m.role === 'user').content; return typeof content === 'string' ? content : content.map(x => x.text || '').join(''); };
 const walk = (n, out = []) => { if (Array.isArray(n)) n.forEach(x => walk(x, out)); else if (n && typeof n === 'object') { out.push(n); walk(n.kids || [], out); } return out; };
 const words = n => typeof n === 'string' || typeof n === 'number' ? String(n) : Array.isArray(n) ? n.map(words).join('') : n && typeof n === 'object' ? words(n.kids || []) : '';
 const syncCalls = e => e.requests.filter(r => String(r.system).includes('成年女性衣物此刻的外观与气味'));
-test('实际runTurn在两处引擎之后发最终数值，并把文案和元数据纳入本轮diff', async () => {
-  const { e } = await hostRig(); try { await e.call('generateStory', { gameId: 'test', input: '继续整理资料' }); const s = e.getState('test'); assert.equal(syncCalls(e).length, 1);
-    const items = JSON.parse(requestText(syncCalls(e)[0])).items; for (const item of items) { const slot = s.npcs[0].穿着[item.clothingType]; assert.equal(item.strength, slot.气味强度); assert.equal(item.hours, slot.穿着小时); assert.equal(slot._scentTextSync.strength, slot.气味强度); }
-    const turn = s.transcript.filter(t => t.role === 'assistant').at(-1); assert.ok(turn.diffs.some(d => d.by === 'scent-text-sync')); assert.equal(turn.body, '成年甲把资料放在桌上。');
-  } finally { e.cleanup(); }
+test('实际runTurn推进时间与强度，不自动补资料、同步文案或写失败记录', async t => {
+  const {e,s}=await hostRig();t.after(e.cleanup); const before=clone(s.story.dataCompletion);
+  await e.call('generateStory',{gameId:'test',input:'继续整理资料'});
+  const state=e.getState('test'),turn=state.transcript.at(-1),slot=state.npcs[0].穿着.袜子;
+  assert.equal(syncCalls(e).length,0);assert.equal(e.requests.length,3);
+  assert.match(e.requests[0].system,/上下文筛选器/);assert.match(e.requests[1].system,/叙事引擎/);assert.match(e.requests[2].system,/后台变量结算器/);
+  assert.deepEqual(state.story.dataCompletion,before);
+  assert.ok(slot.穿着小时>23);assert.ok(slot.气味强度>69);assert.equal(slot.气味,'旧的普通衣物记录。');assert.equal(slot._scentTextSync,undefined);
+  assert.ok(!turn.diffs.some(d=>d.by==='scent-text-sync'));assert.equal(turn.body,'成年甲把资料放在桌上。');
+  await e.call('refreshScentText',{gameId:'test'});assert.equal(syncCalls(e).length,1);
+  for(const item of JSON.parse(requestText(syncCalls(e)[0])).items){const part=state.npcs[0].穿着[item.clothingType];assert.equal(item.strength,part.气味强度);assert.equal(item.hours,part.穿着小时);}
+});
+test('主结算部分文案可直接采纳，其他缺项不请求也不假报失败',async()=>{
+  const s=make(),opts=options(s),w=s.npcs[0].穿着;w.袜子.气味='主结算新文案';opts.beforeEngine=captureScentTextState(s);
+  const out=await synchronizeScentText(s,opts,{engineDiff:diff});assert.equal(out.requested,0);assert.equal(out.changed,1);
+  assert.equal(w.袜子._scentTextSync.source,'settlement-model');assert.equal(w.内衣._scentTextSync,undefined);assert.equal(out.issues.length,0);
+  assert.equal(out.diffs.length,1);assert.equal(out.diffs[0].by,'scent-text-sync');
 });
 test('显式同步实际处理器只更新文案及依据，删轮可回退且不改强度时长', async () => {
   const { e } = await hostRig(); try { const before = await e.api.loadState('test'), old = clone(before.npcs[0].穿着); const r = await e.call('refreshScentText', { gameId: 'test' }); assert.match(r.note, /已同步3项/); assert.equal(syncCalls(e).length, 1);
@@ -101,7 +113,7 @@ test('显式同步实际处理器只更新文案及依据，删轮可回退且�
   } finally { e.cleanup(); }
 });
 test('实际同步失败不重跑主结算，下轮不自动付费重试', async () => {
-  const { e } = await hostRig({ failure: true }); try { await e.call('generateStory', { gameId: 'test', input: '继续' }); assert.equal(syncCalls(e).length, 1); let s = e.getState('test'); assert.ok(s.transcript.filter(t => t.role === 'assistant').at(-1).issues.some(x => String(x.why || x).includes('气味')));
+  const { e } = await hostRig({ failure: true }); try { const r=await e.call('refreshScentText',{gameId:'test'});assert.equal(syncCalls(e).length,1);assert.match(r.note,/未同步/);let s=e.getState('test');assert.equal(s.npcs[0].穿着.袜子._scentTextSync.status,'failed');
     await e.call('generateStory', { gameId: 'test', input: '继续' }); assert.equal(syncCalls(e).length, 1); s = e.getState('test'); assert.equal(s.npcs[0].穿着.袜子.气味, '旧的普通衣物记录。');
   } finally { e.cleanup(); }
 });
@@ -121,8 +133,8 @@ test('同步回复即使JSON完整，结束标记为截断也不冒充成功', a
     assert.match(r.note, /未完整结束/); assert.equal(e.getState('test').npcs[0].穿着.袜子.气味, old); assert.equal(e.getState('test').npcs[0].穿着.袜子._scentTextSync.status, 'failed'); assert.equal(syncCalls(e).length, 1);
   } finally { e.cleanup(); }
 });
-test('主流程删轮同时回退文案和同步来源元数据', async () => {
-  const { e } = await hostRig(); try { const original = await e.api.loadState('test'); await e.call('generateStory', { gameId: 'test', input: '继续' }); const after = e.getState('test');
+test('生成后显式同步，删轮同时回退文案和同步来源元数据', async () => {
+  const { e } = await hostRig(); try { const original = await e.api.loadState('test'); await e.call('generateStory', { gameId: 'test', input: '继续' }); assert.equal(syncCalls(e).length,0);await e.call('refreshScentText',{gameId:'test'});const after = e.getState('test');
     assert.ok(after.npcs[0].穿着.袜子._scentTextSync); await e.api.truncateFrom(after, 1);
     assert.equal(after.npcs[0].穿着.袜子.气味, original.npcs[0].穿着.袜子.气味); assert.equal(after.npcs[0].穿着.袜子._scentTextSync, undefined);
   } finally { e.cleanup(); }

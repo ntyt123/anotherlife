@@ -32,7 +32,15 @@ test('没有任何缺项时核对保持零模型请求',async()=>{const{e,repair
 test('模型失败仍留缺项，不标成功、不改已有人设',async()=>{const{e,s,repair,read}=await env({reply:()=>{throw Error('模拟固定资料生成失败')}});s.npcs[0].表性格='已有且应保留的固定性格';e.seed('test',s);const r=await repair();assert.equal(r.dataMaintenance.profile.completed,0);assert.match(r.dataMaintenance.profile.missing[0].why,/模拟固定资料/);assert.equal(read().npcs[0].表性格,s.npcs[0].表性格);e.cleanup()});
 test('保存失败不把生成资料落入正式内存文件',async()=>{let fail=false;const{e,repair,read}=await env({writeFailure:p=>fail&&String(p).includes('simulator-test.json')?Error('模拟人设保存失败'):null});fail=true;await assert.rejects(repair(),/模拟人设保存失败/);fail=false;assert.equal(read().npcs[0].表性格,undefined);assert.equal(read().story.dataCompletion.lastProfileRepair,undefined);e.cleanup()});
 test('核对不改变正文选项时间资产及手机记录',async()=>{const{e,s,repair,read}=await env();s.手机.动态.朋友圈=[{id:'keep',作者:'玩家',正文:'保留动态',赞:[],评论:[]}];e.seed('test',s);const before=clone(await e.api.loadState('test'));await repair();const after=read();for(const k of['world','protagonist','实体资产','虚拟资产','手机'])assert.deepEqual(after[k],before[k]);assert.equal(after.transcript[0].body,before.transcript[0].body);assert.deepEqual(after.transcript[0].options,before.transcript[0].options);e.cleanup()});
-test('新角色主线缺档能定向补，旧角色未主动核对不额外补',async()=>{const{e,s}=await env({newActor:true});await e.api.runTurn(s,'和邻居交谈','和邻居交谈',{all:true,gameId:'test'});assert.equal(e.requests.length,3);const n=s.npcs.find(x=>x.姓名==='丙');assert.ok(n.表性格&&n.里性格&&n.背景);assert.equal(s.npcs[0].表性格,undefined);e.cleanup()});
+test('新人物缺档仅提示，主结算后不补录，主动核对才补齐',async t=>{
+  const {e,s,repair,read}=await env({newActor:true});t.after(e.cleanup);
+  await e.api.runTurn(s,'和邻居交谈','和邻居交谈',{all:true,gameId:'test'});
+  assert.equal(e.requests.length,2);assert.ok(!e.requests.some(payload));
+  const n=s.npcs.find(x=>x.姓名==='丙');assert.ok(n&&!n.表性格&&!n.里性格&&!n.背景);
+  assert.equal(s.npcs[0].表性格,undefined);assert.ok(s.transcript.at(-1).issues.some(i=>i.step==='资料'&&i.why.includes('丙固定资料待补齐')));
+  e.seed('test',s);await repair();assert.equal(e.requests.length,3);
+  const fixed=read().npcs.find(x=>x.姓名==='丙');assert.ok(fixed.表性格&&fixed.里性格&&fixed.背景);
+});
 test('开场不再隐式补旧固定资料，初始缺项须在解析阶段解决',async()=>{const{e,s}=await env();s.story.current_message_index=0;s.transcript=[];await e.api.runTurn(s,'开场','开场',{all:true,gameId:'test'});assert.ok(s.npcs.every(n=>!n.表性格&&!n.里性格&&!n.背景));assert.equal(e.requests.length,2);assert.ok(!e.requests.some(r=>(r.tools||[]).some(t=>t.name==='complete_records')));e.cleanup()});
 test('维护差分和完成标记随主线回退，不遗留假完成',async()=>{const{e,s,repair,read}=await env();s.story.current_message_index=2;s.transcript[0].seq=1;e.seed('test',s);await repair();const n=read();assert.ok(n.npcs[0].背景);await e.api.truncateFrom(n,1);assert.equal(n.npcs[0].背景,undefined);assert.equal(n.story.dataCompletion.lastProfileRepair,undefined);e.cleanup()});
 test('手机读取持久资料，数组旧性格和背景别名兼容',()=>{const n={姓名:'甲',表性格:['温和有礼','乐于倾听'],里性格:'重视承诺与边界',人物背景:'在本故事的普通家庭环境中成长，后来因日常工作与主角相识。'},t=phoneCharacterContext({protagonist:{姓名:'玩家'},npcs:[n]},n,'甲');assert.match(t,/温和有礼、乐于倾听/);assert.match(t,/普通家庭环境/);assert.equal(phoneMissingPersonality([n]),'')});

@@ -6756,7 +6756,8 @@ let aiPickFail = '';
     const plan=completionPlan(s,body,seq,!!force,present),profiles=npcProfileTasks(s,{seq,force:!!force,names:newNames});
     const result={diffs:[],issues:[],called:false,wardrobe:{targets:plan.wardrobes.length,completed:0,missing:[]},profile:{targets:profiles.length,completed:0,missing:[]}};
     const finish=()=>reconcileNpcProfileIssues(s,reconcileWardrobeIssues(s,result.issues,body));
-    if(!plan.wardrobes.length&&!plan.events.length&&!profiles.length){result.issues=finish();return result;}
+    // 只有显式「核对资料」可以请求补录；检查本身不收费、不写尝试记录。
+    if(force!==true || (!plan.wardrobes.length&&!plan.events.length&&!profiles.length)){result.issues=finish();return result;}
     if(!s.config?.settle?.model){result.issues=finish();result.issues.unshift({step:'资料',why:'资料待补齐，请选择结算模型'});return result;}
     setProg(gid,'settle',profiles.length?'核对人物资料':plan.wardrobes.length?'补齐普通服装':'核对房屋企业资料');
     const evidence={世界:Object.fromEntries(['世界观类型','时代与年份','当前日期时间','起始地点','当前地点'].filter(k=>s.world?.[k]!=null).map(k=>[k,s.world[k]])),主角姓名:s.protagonist?.姓名,服装任务:plan.wardrobes,固定人物任务:profiles};
@@ -7965,7 +7966,6 @@ if (微博新条.length) {
     if (!String(sp.body || '').trim() || (placeholderClean.removed && !plainStoryFallback(sp.body).accepted)) throw new Error('模型未返回可用正文。');
 
     const dataBefore = { protagonist: JSON.parse(JSON.stringify({ 金钱: s.protagonist && s.protagonist.金钱, 住所: s.protagonist && s.protagonist.住所, 收支: s.protagonist && s.protagonist.收支 })), 实体资产: JSON.parse(JSON.stringify(s.实体资产 || [])) };
-    const profileBeforeNames=new Set((s.npcs||[]).map(n=>n.姓名));
     const dataWarnings = [], settlementDiagnostics = [];
     const cpTextVersion = randomUUID();
     const intimacyStartFrame = intimacyFrame(s);
@@ -8036,10 +8036,7 @@ if (微博新条.length) {
           applyDiffs(s, diffs);
           phoneSettled=diagnostics.length===0&&(diffs.length>0||!!String(sj.summary||'').trim());
           present = sceneNames(s,sp.body,isTruncated(settleRes?.finish) ? undefined : originalSettlement.sceneNpcs);
-          const modelDiffs = diffs.slice();
-          const completed = seq === 0 ? {diffs:[],issues:[]} : await completeBasicData(s, gid, sp.body, seq, false, (s.npcs||[]).filter(n=>!profileBeforeNames.has(n.姓名)).map(n=>n.姓名), present);
-          diffs.push(...completed.diffs);
-          dataWarnings.push(...completed.issues, ...dataIntegrityIssues(dataBefore, s, sp.body, modelDiffs));
+          dataWarnings.push(...dataIntegrityIssues(dataBefore, s, sp.body, diffs));
           dataWarnings.splice(0,dataWarnings.length,...reconcileNpcProfileIssues(s,reconcileWardrobeIssues(s,dataWarnings,sp.body)));
           // 模型更新完变量后，顺带把「跨月的固定收支」结一次（它自己不会记这件事）
           const dateMatch=String(s.world?.当前日期时间||'').match(/(\d{1,6})\s*年\s*(\d{1,2})\s*月/),currentMonth=dateMatch?Number(dateMatch[1])*12+Number(dateMatch[2])-1:null;
@@ -8067,10 +8064,11 @@ if (微博新条.length) {
           const underDiffs = tickUnderScent(s, Number(s._lastDh) || 0, sp.body, present);
           underDiffs.forEach((d) => diffs.push(d));
 
-          // 使用两处计时结束后的最终资料；不重跑主结算，不对失败条目自动重试。
-          const scentTextResult = sj ? await syncScentTextForState(s, { before: scentTextBefore, beforeEngine: scentTextBeforeEngine, seq, body: sp.body, present, gameId: gid }) : { diffs: [], issues: [] };
+          // 回合内不提供请求能力，只采纳与最终数据一致的主结算文案。
+          const scentTextResult = await synchronizeScentText(s, {
+            before: scentTextBefore, beforeEngine: scentTextBeforeEngine, seq, body: sp.body, present,
+          }, { engineDiff });
           diffs.push(...scentTextResult.diffs);
-          dataWarnings.push(...scentTextResult.issues);
 
           // 身体痕迹消退：复用 tickSockScent 刚算好的小时差
           const traceDiffs = tickBodyTraces(s, Number(s._lastDh) || 0);
@@ -12574,7 +12572,6 @@ reg('rebuildSummaries', async ({ gameId }) => {
     });
     if (!last) throw new Error('还没有正文可以参照');
   
-    const scentBefore = captureScentTextState(s);
     const eligibleScent = isAdultTextSyncActor(npc, sceneTimeOf(s.world));
     const before = JSON.parse(JSON.stringify(npc.穿着 || {}));
     const body = String(last.body || '').trim();
@@ -12590,7 +12587,7 @@ reg('rebuildSummaries', async ({ gameId }) => {
       '· 物品=衣物名称；判断不了就留空字符串。',
       '· 稀有度 N/R/SR/SSR/UR（按这个世界的珍贵程度判，普通日常衣物一律 N）。',
       '· 状态：其他部位只在非正常时才写（如「褶皱」「袖口开线」），正常整洁留空；成年女性的「内衣」「内裤」「袜子」写当前可见外观，正常时也写清织物、贴合、褶皱、潮痕或磨损。',
-      '· 气味仅成年女性适用：同时写衣物的当前样子与气味，浓、贴身、有身体感，可带恋足癖与恋袜癖的注意力；热、湿、闷、酸、汗黏和贴身温度按实际选用，直白的词可以用，不用「淡淡的」「若有若无」压平；未成年与其他部位留空。启用AI气味时，先生成衣物，最终气味会另按数值同步。',
+      '· 气味仅成年女性适用：同时写衣物的当前样子与气味，浓、贴身、有身体感，可带恋足癖与恋袜癖的注意力；热、湿、闷、酸、汗黏和贴身温度按实际选用，直白的词可以用，不用「淡淡的」「若有若无」压平；未成年与其他部位留空。',
       '· **「内衣」是胸罩／文胸那一层，「内裤」是下半身贴身那条** —— 不是衬衫、不是打底衣、不是外穿的衣服。',
       '  正文里没直接写到的，按性别年龄身份给一个合理的平常款（如「白色棉质背心式」「纯棉三角」），别把外衣塞进来。',
       '· 简介每件都要写，10~25 字，写这件衣服的由来或当下的样子，不要复述物品名。',
@@ -12641,7 +12638,8 @@ reg('rebuildSummaries', async ({ gameId }) => {
     Object.keys(dirty).forEach(k => {
       if (String(before[k]?.物品 || '') !== String(merged[k]?.物品 || '')) return;
       ['气味强度', '穿着小时', '材质', '_scentTextSync', '_上一双'].forEach(f => { if (before[k]?.[f] !== undefined) merged[k][f] = JSON.parse(JSON.stringify(before[k][f])); });
-      if (s.config?.scentByAI && eligibleScent && before[k]?.气味) merged[k].气味 = before[k].气味;
+      if (s.config?.scentByAI && eligibleScent && !String(merged[k].气味 || '').trim() && before[k]?.气味) merged[k].气味 = before[k].气味;
+      if (merged[k].气味 !== before[k]?.气味) delete merged[k]._scentTextSync;
     });
       // 模型只写文字描述，不写 气味强度 —— 那是袜子引擎按材质和穿着时长算的。
       // 这里顺手补一个，否则弹窗里没有浓度条，看着像「没生效」。
@@ -12667,8 +12665,6 @@ reg('rebuildSummaries', async ({ gameId }) => {
         ['内衣','内裤'].forEach(k => { if (dirty[k] && target.穿着?.[k]) merged[k] = target.穿着[k]; });
       }
     if (eligibleScent) ['袜子','内衣','内裤'].forEach(k => { if (dirty[k] && merged[k] && Number.isFinite(Number(merged[k].穿着小时))) merged[k].穿着时长 = humanSockHours(Number(merged[k].穿着小时)); });
-    const paths = Object.keys(dirty).filter(k => ['袜子','内衣','内裤'].includes(k)).map(k => ['npcs', idx, '穿着', k]);
-    const synced = await syncScentTextForState(s, { before: scentBefore, beforeEngine: captureScentTextState(s), force: true, onlyPaths: paths, seq: last.seq, gameId });
     WEAR_KEYS.forEach(function (k) {
       if (JSON.stringify(before[k]) === JSON.stringify(merged[k])) return;
       last.diffs = last.diffs || [];
@@ -12676,7 +12672,7 @@ reg('rebuildSummaries', async ({ gameId }) => {
     });
     await turnLog('[刷新穿着] ' + nm + ' → ' + Object.keys(dirty).join(' / '));
     await saveState(s);
-    return { ok: true, name: nm, filled: Object.keys(dirty), issues: synced.issues, state: await withKeyStatus(s) };
+    return { ok: true, name: nm, filled: Object.keys(dirty), issues: [], state: await withKeyStatus(s) };
   });
   
   reg('backfillDiffs', async ({ gameId }) => {

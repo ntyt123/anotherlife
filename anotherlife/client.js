@@ -16364,7 +16364,7 @@ function thinkDrifted(t) {
                 repair?.tasks.length ? h('details',null,h('summary',null,'重点人物待补资料 · '+repair.tasks.length),h('div',{className:'sim-hint'},'随正常结算按正文依据补全，不编造、不在此处写入。'),repair.tasks.map((r,i)=>h('div',{key:i},r.姓名+'：'+r.缺项.join('、')))) : null,
               qualityReport?.maintenance?.basic > 0 ? h('details',{className:'sim-setting-help'},
                 h('summary',null,'AI 资料核对 · '+qualityReport.maintenance.basic+' 项候选 · 调用模型'),
-                h('div',{className:'sim-hint'},'仅按已有依据补人物、衣着或资产资料。可能产生费用，不属于上方的本地修复。'),
+                h('div',{className:'sim-hint'},'正常回合只检查缺项，不额外请求。点击「核对资料」可按已有依据补人物、衣着或资产资料，可能产生费用。'),
                 h(Btn,{disabled:busy||qualityBusy||dataRepairBusy||legacyBusy,onClick:repairBasicDataNow}, dataRepairBusy?'正在核对…':'核对资料')) : null,
               qualityReport ? h('div', null,
                 h('div', { className: 'sim-quality-summary' }, ['error', 'review', 'info'].map(severity => h('button', { className: 'sim-quality-count sim-quality-' + severity, key: severity, onClick: () => setQualitySeverity(severity) }, h('strong', null, qualityReport.summary[severity]), severityLabel[severity]))),
@@ -16675,7 +16675,7 @@ function thinkDrifted(t) {
                       run(call('saveConfig', { config: c }, gameId));
                     },
                   }, (dcfg && dcfg.scentByAI) ? '🤖 AI 写' : '📚 引擎'),
-                  h('div', { className: 'sim-hint', style: { marginTop: 4 } }, (dcfg && dcfg.scentByAI) ? '成年角色按最终数值同步；过期时合并一次模型请求，失败不自动重试。' : '从整句库里按档位取；同一档换个人就是另一句。'),
+                  h('div', { className: 'sim-hint', style: { marginTop: 4 } }, (dcfg && dcfg.scentByAI) ? '沿用主结算文案，不再自动追加请求。点击「同步气味文案」才单独调用模型。' : '从整句库里按档位取；同一档换个人就是另一句。'),
                   dcfg?.scentByAI ? h(Btn, { disabled: busy || phase !== 'play', title: '调用结算模型，仅同步成年角色衣物文案，不改强度或时长', onClick: () => run(call('refreshScentText', {}, gameId).then(r => { setScentSyncNote(r.note || ''); return r.state; })) }, '同步气味文案') : null,
                   scentSyncNote ? h('div', { className: 'sim-hint', role: 'status' }, scentSyncNote) : null
                 ),

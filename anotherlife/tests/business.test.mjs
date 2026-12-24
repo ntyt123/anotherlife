@@ -81,9 +81,10 @@ test('真实资料补全接口保留余额正文并将新增数据纳入回滚',
   assert.ok(r.dataMaintenance.issues.some((x) => x.why.includes('账务改动')));
   e.api.rollbackDiffs(saved, saved.transcript[0].diffs); assert.equal(saved.protagonist.住所.length, 1); assert.equal(saved.实体资产.length, 0); e.cleanup();
 });
-test('资料补全失败不在下一轮自动反复调用，显式核对可重试', async () => {
+test('有缺项也不自动补录，显式核对失败后可手动重试', async () => {
   const e = await createHarness({ stream: () => textStream('{}') }), s = stateOf(e); s.config.settle = { provider: 'test', model: 'test-model' };
-  const first = await e.api.completeBasicData(s, 'test', '', 1, false); assert.equal(first.called, true); assert.ok(first.issues.length);
+  const first = await e.api.completeBasicData(s, 'test', '', 1, false); assert.equal(first.called, false); assert.ok(first.issues.length); assert.equal(e.requests.length, 0);
+  const manual = await e.api.completeBasicData(s, 'test', '', 1, true); assert.equal(manual.called, true); assert.ok(manual.issues.length);
   const next = await e.api.completeBasicData(s, 'test', '', 2, false); assert.equal(next.called, false); assert.equal(e.requests.length, 1);
   await e.api.completeBasicData(s, 'test', '', 2, true); assert.equal(e.requests.length, 2); e.cleanup();
 });
@@ -154,7 +155,7 @@ test('普通办公室工作和租房入住不误触发企业购房补录', async
 });
 
 
-test('重写在资料补全阶段停止也保留原正文和余额', async () => {
+test('重写在主结算阶段停止也保留原正文和余额，不启动补全', async () => {
   let waiting = false;
   const stoppedStream = (o) => ({
     [Symbol.asyncIterator]() {
@@ -165,8 +166,7 @@ test('重写在资料补全阶段停止也保留原正文和余额', async () =>
     },
   });
   const e = await createHarness({ maxTimerMs: 1000, stream: (o) => {
-    if ((o.tools || []).some((t) => t.name === 'complete_records')) { waiting = true; return stoppedStream(o); }
-    if ((o.tools || []).some((t) => t.name === 'emit_state_update')) return toolStream('emit_state_update', { summary: '本轮小结' });
+    if ((o.tools || []).some((t) => t.name === 'emit_state_update')) { waiting = true; return stoppedStream(o); }
     return textStream('新写的普通事务正文。');
   } });
   const s = stateOf(e); s.config.settle = { provider: 'test', model: 'test-model' }; s.story.current_message_index = 2;
@@ -179,7 +179,7 @@ test('重写在资料补全阶段停止也保留原正文和余额', async () =>
   assert.equal(e.getState('test').protagonist.金钱, 100000); assert.equal(e.api.RUNNING.has('test'), false); e.cleanup();
 });
 
-test('自动补全优先重要近期角色，不唤醒归档人物', async () => {
+test('服装核对优先重要近期角色，不唤醒归档人物', async () => {
   const e=await createHarness(),s=stateOf(e);s.story.current_message_index=100;s.npcs=[{姓名:'归档人物',最近出场:1},{姓名:'重要人物',重要:true,最近出场:1},{姓名:'近期人物',最近出场:99}];
   const names=wardrobeTasks(s).map(n=>n.姓名);assert.equal(names.includes('归档人物'),false);assert.deepEqual(names,['玩家','重要人物','近期人物']);assert.ok(wardrobeTasks(s,'归档人物本轮重新出现。').some(n=>n.姓名==='归档人物'));e.cleanup();
 });

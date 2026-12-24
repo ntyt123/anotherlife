@@ -85,7 +85,9 @@ export function parseScentTextSyncResult(raw, parseJson) {
 }
 
 export async function synchronizeScentText(state, options, { request, engineDiff, parseJson, stopped = () => false }) {
-  const tasks = planScentTextSync(state, options), diffs = [], issues = [];
+  // 未传请求函数时仅登记可复用的结算结果，不把跳过的项目记为失败或已同步。
+  const rows = planScentTextSync(state, options);
+  const tasks = typeof request === 'function' ? rows : rows.filter(row => row.adopt), diffs = [], issues = [];
   if (!tasks.length || stopped()) return { diffs, issues, requested: 0, changed: 0, total: 0 };
   const needed = tasks.filter(t => !t.adopt);
   let values = new Map(), error = '';
