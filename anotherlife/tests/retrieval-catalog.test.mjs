@@ -28,9 +28,10 @@ for (const slot of [true, false]) test('完整短目录只请求一次，正文�
   assert.equal(e.requests.length, 1);
   const cat = JSON.stringify(e.requests[0].messages).split('【候选条目（id | 说明）】').at(-1);
   const ids = [...cat.matchAll(/(npc|rel)\.(\d+) \| /g)].map(m => m[1] + '.' + m[2]);
-  assert.equal(ids.length, 810);
-  assert.equal(new Set(ids).size, 810);
-  for (const id of ['npc.404', 'rel.404', 'item.0', 'skill.0', 'as.0', 'as.0.f0', 'vs.0']) assert.ok(cat.includes(id + ' | '), id);
+  assert.equal(ids.length, 405);
+  assert.equal(new Set(ids).size, 405);
+  assert.doesNotMatch(cat,/rel\.\d+ \|/);
+  for (const id of ['npc.404', 'item.0', 'skill.0', 'as.0', 'as.0.f0', 'vs.0']) assert.ok(cat.includes(id + ' | '), id);
   assert.ok(!cat.includes('原始档案_'));
   for (const text of ['基线主角', '基线性格', '原始档案_404_完', '记录_成员_404']) assert.ok(sys.includes(text), text);
   assert.ok(!sys.includes('原始档案_0_完') && !sys.includes('最后资产标记'));

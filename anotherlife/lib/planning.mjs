@@ -41,7 +41,7 @@ function variables(s, focus) {
   s = promptState(s);
   const npcs = (s.npcs || []).filter(Boolean).map(n => ({ 姓名:n.姓名, 年龄:n.年龄, 身份:n.身份,
     与主角关系:n.与主角关系, 关系:n.关系, 表性格:n.表性格, 里性格:n.里性格, 性格:n.性格,
-    好感度:n.好感度, 近况:n.近况, 背景:n.背景, 当前状态:n.当前状态, 当前想法:n.当前想法 }));
+    近况:n.近况, 背景:n.背景, 当前状态:n.当前状态, 当前想法:n.当前想法 }));
   const priority = new Map(npcs.map(n => [n, n.姓名 ? focus.lastIndexOf(n.姓名) : -1]));
   npcs.sort((a,b) => priority.get(b) - priority.get(a));
   const p = s.protagonist || {};

@@ -38,7 +38,8 @@ test('实际角色详情将衣物与档案分开，并保留补录按钮与私�
     const component = nodes.find(n => n.type?.name === 'PrivateProfilePanel' && n.props?.actor?.actorId === 'npc:adult');
     assert.ok(component, '应挂载私密档案组件');
     const tree = component.type(component.props), text = words(tree), all = walk(tree);
-    for (const expected of ['当前欲望', '性癖与兴奋点', '敏感部位', '身体痕迹与余韵', '私密反差', '私密物品', '白棉袜']) assert.ok(text.includes(expected), expected);
+    assert.doesNotMatch(text,/当前欲望/);
+    for (const expected of ['性癖与兴奋点', '敏感部位', '身体痕迹与余韵', '私密反差', '私密物品', '白棉袜']) assert.ok(text.includes(expected), expected);
     assert.doesNotMatch(text,/当前贴身状态/);
     assert.ok(nodes.some(n => typeof n.props?.title === 'string' && n.props.title.includes('补录私密设定')));
     assert.doesNotMatch(words(modal), /🩹 身体/);

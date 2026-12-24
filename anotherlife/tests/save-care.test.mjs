@@ -11,7 +11,7 @@ async function setup(opts={}) {
   const e=await createHarness(opts), s=e.api.defaultState();
   Object.assign(s,{gameId,phase:'play',simulation:{enabled:false},npcs:[{姓名:'小齐',好感度:70,重要:true}],relationships:[{对象:'小齐',好感度:62,信任度:0,备注:'保留'}]});
   s.story.current_message_index=3;
-  s.world.当前地点='书房'; Object.assign(s.protagonist,{姓名:'阿南',当前地点:'厨房',是否艺人:false});
+  s.world.当前地点='书房'; Object.assign(s.protagonist,{姓名:'阿南',健康状态:'恢复期',健康与伤病:['扭伤'],当前地点:'厨房',是否艺人:false});
   s.transcript=[turn(0,'开局'),turn(1,'小齐来访。',[{path:['npcs',0,'好感度'],to:70}]),turn(2,'小齐离开。',[{path:['relationships',0,'好感度'],to:62}])];
   e.seed(gameId,s);return {e,s};
 }
@@ -30,13 +30,13 @@ test('嵌套段不报假间隔，有效大段失效时保留子段和真实缺�
   assert.equal(memoryBlocks(s)[0].content,'段落1');assert.equal(coverage(s).through,-1);
 });
 
-test('数值用最后有证据的变动，不取最大值；同名或手改保守处理',async t=>{
+test('旧数值不比较、不修复、不进投影；同名或手改仍保持原档',async t=>{
   const {e,s}=await setup();t.after(e.cleanup);
   const before=clone(s), projected=promptState(s);
-  assert.equal(projected.npcs[0].好感度,62);assert.equal(projected.npcs[0].信任度,0);
+  assert.equal(projected.npcs[0].好感度,undefined);assert.equal(projected.npcs[0].信任度,undefined);
   assert.equal(projected.relationships[0].好感度,undefined);assert.equal(projected.relationships[0].备注,'保留');
   assert.deepEqual(clone(s),before);s.npcs[0].好感度=58;
-  assert.equal(promptState(s).npcs[0].好感度,58);assert.ok(carePlan(s).rows[0].manual);
+  assert.equal(promptState(s).npcs[0].好感度,undefined);assert.ok(carePlan(s).rows.at(-1).manual);
   s.npcs.push({姓名:'小齐'});assert.equal(carePlan(s).rows.filter(r=>r.label.includes('小齐')).length,0);
 });
 
@@ -53,13 +53,13 @@ test('超40关系保持原始索引，近期、重要、家人和新出场优先
 });
 
 test('兼容关系写法、显式路径及健康别名，统一投影；差分可回退',async t=>{
-  const {e,s}=await setup();t.after(e.cleanup);const before=clone(s);
+  const {e,s}=await setup();t.after(e.cleanup);delete s.protagonist.健康与伤病;delete s.protagonist.健康状态;const before=clone(s);
   const ds=e.api.settleToDiffs(s,{relationships:[{对象:'小齐',好感度:64,关系:'同事'}],other:[{path:['relationships',0,'信任度'],value:3}],健康与伤病:['扭伤'],protagonist:{健康状态:'恢复中'}});
-  e.api.applyDiffs(s,ds);assert.equal(s.npcs[0].好感度,64);assert.equal(s.npcs[0].信任度,3);assert.equal(s.relationships[0].好感度,'');assert.equal(s.relationships[0].关系,'同事');
+  e.api.applyDiffs(s,ds);assert.equal(s.npcs[0].好感度,70);assert.equal(s.npcs[0].信任度,undefined);assert.equal(s.relationships[0].好感度,62);assert.equal(s.relationships[0].信任度,0);assert.equal(s.relationships[0].关系,'同事');
   assert.equal(s.protagonist.健康状况,'恢复中');assert.deepEqual(clone(s.protagonist.疾病与伤病),['扭伤']);
   e.api.rollbackDiffs(s,ds);assert.deepEqual(clone(s),before);
   const patch=e.api.settleToDiffs(s,{chars:[{姓名:'小齐',好感度:73},{姓名:'小陆'}],relationships:[{对象:'小齐',好感度:18},{对象:'小陆',好感度:20},{对象:'室友',关系:'朋友'}]});
-  e.api.applyDiffs(s,patch);assert.equal(s.npcs[0].好感度,73);assert.equal(s.npcs[1].好感度,20);assert.equal(s.relationships[1].对象,'小陆');assert.equal(s.relationships[2].对象,'室友');
+  e.api.applyDiffs(s,patch);assert.equal(s.npcs[0].好感度,70);assert.equal(s.npcs[1].好感度,undefined);assert.equal(s.relationships[1].对象,'室友');assert.equal(s.relationships.length,2);
 });
 
 test('只读预览、明确确认、白名单、旧预览被拒，快照恢复原始冲突和历史',async t=>{
@@ -67,7 +67,7 @@ test('只读预览、明确确认、白名单、旧预览被拒，快照恢复�
   assert.deepEqual(e.getState(gameId),raw);assert.equal(plan.rows.length,3);assert.equal(plan.rows.at(-1).manual,true);
   await assert.rejects(repair(e,plan,[0],false),/确认/);await assert.rejects(repair(e,plan,[99]),/有效/);
   assert.equal((await e.call('snapList',{gameId})).items.length,0);
-  const result=await repair(e,plan,[0,1]);assert.deepEqual(e.getState(gameId).config,raw.config);assert.equal(result.npcs[0].好感度,62);assert.equal(result.npcs[0].信任度,0);assert.equal(result.protagonist.当前地点,'厨房');
+  const result=await repair(e,plan,[0,1]);assert.deepEqual(e.getState(gameId).config,raw.config);assert.equal(result.npcs[0].好感度,70);assert.equal(result.relationships[0].信任度,0);assert.equal(result.protagonist.健康状况,'恢复期');assert.deepEqual(clone(result.protagonist.疾病与伤病),['扭伤']);assert.equal(result.protagonist.当前地点,'厨房');
   assert.equal(result.transcript.at(-1).diffs.length,s.transcript.at(-1).diffs.length+4);assert.equal((await report(e)).repair.rows.length,1);
   await assert.rejects(repair(e,plan,[2]),/已变化/);
   const {items}=await e.call('snapList',{gameId});assert.equal(items.length,1);

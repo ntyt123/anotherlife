@@ -1,3 +1,4 @@
+import {relationDetail, retiredMetric} from './relationship-fields.mjs';
 const rgOwn = (o, k) => o != null && Object.prototype.hasOwnProperty.call(o, k);
 const rgClone = v => v === undefined ? undefined : JSON.parse(JSON.stringify(v));
 const rgText = v => typeof v === 'string' ? v.trim() : '';
@@ -94,7 +95,7 @@ export function relationNetwork(frame) {
     const source = rawSource == null || rawSource === '' ? protagonist : resolve(rawSource);
     const label = r.关系 ?? r.relation ?? r.type;
     const target = resolve(r.targetActorId ?? r.对象 ?? r.target ?? r.to, Boolean(source && rgLabel(label)));
-    connect(source, target, label, rgText(r.备注 || r.当前状况));
+    connect(source, target, label, rgText(r.备注 || relationDetail(r.当前状况)));
   }
   for (const node of nodes.slice()) {
     if (node.kind === 'npc') {
@@ -165,5 +166,5 @@ export function relationLayout(graph) {
   return { nodes, edges: graph.edges, width, height };
 }
 export function relationChangedTurns(state) {
-  return relationTurns(state).filter(t => (t.diffs || []).some(d => { const p = rgPath(d?.path); return p && (p[0] === 'relationships' || p[0] === 'npcs' && (p.length <= 2 || ['与主角关系', '姓名', '身份', '背景', '人物关系', 'relationships', '配偶', '子女'].includes(p[2]))); })).map(t => Number(t.seq));
+  return relationTurns(state).filter(t => (t.diffs || []).some(d => { const p = rgPath(d?.path); return p && (p[0] === 'relationships' && !retiredMetric(p[2]) && !(p[2]==='当前状况' && !relationDetail(d.to)) || p[0] === 'npcs' && (p.length <= 2 || ['与主角关系', '姓名', '身份', '背景', '人物关系', 'relationships', '配偶', '子女'].includes(p[2]))); })).map(t => Number(t.seq));
 }

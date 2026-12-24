@@ -5,7 +5,8 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const target = path.join(root, 'client.js');
 const normalize = text => text.replace(/\r\n/g, '\n');
 const begin = '// ROSTER_TOOLS_BEGIN', end = '// ROSTER_TOOLS_END';
-const moduleText = normalize(fs.readFileSync(path.join(root, 'lib/roster-tools.mjs'), 'utf8')).replace(/^export /gm, '');
+// relationship-fields 已由 build-relations-client 在外层嵌入，所有面板共享。
+const moduleText = (normalize(fs.readFileSync(path.join(root, 'lib/roster-tools.mjs'), 'utf8')).replace("import {relationDetail, retiredMetric} from './relationship-fields.mjs';\n", '')).replace(/^export /gm, '');
 const block = begin + '\n' + moduleText + '\n      ';
 let source = fs.readFileSync(target, 'utf8');
 let a = source.indexOf(begin), b = source.indexOf(end, a);

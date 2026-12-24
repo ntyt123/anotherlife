@@ -1,3 +1,4 @@
+import {withoutMetrics} from './relationship-fields.mjs';
 import {pairs as relationshipPairs} from './save-care.mjs';
 
 // 只为正文建副本。结算的待填槽、面板和存档均不能复用这套裁剪。
@@ -29,12 +30,11 @@ function wearable(value, npc, male) {
 
 function character(raw, keys, npc) {
   if (!record(raw)) return {};
-  const actor = nonempty(raw) || {};
+  const actor = nonempty(withoutMetrics(raw)) || {};
   for (const k of panel) delete actor[k];
   const male = String(actor.性别 || '').includes('男');
   if (male) { delete actor.气味; delete actor.气味强度; }
   if (same(actor.名字,actor.姓名)) delete actor.名字;
-  if (same(actor.好感,actor.好感度)) delete actor.好感;
   if (npc) {
     if (same(actor.关系,actor.与主角关系)) delete actor.关系;
     if (same(actor.当前关系,actor.与主角关系)) delete actor.当前关系;
@@ -82,7 +82,7 @@ export function storyProfiles(state, keys) {
     npcs: npcs.map(n => character(n, keys, true)),
     relationships: relationships.map(r => {
       if (!record(r)) return {};
-      const link = nonempty(r) || {};
+      const link = nonempty(withoutMetrics(r)) || {};
       delete link.actorId;
       return link;
     }),
@@ -115,31 +115,24 @@ function presentNpc(actor) {
   return actor;
 }
 
-// 目录编号、单独命中及顺序不变。两项都入选时才折叠可证实的重复内容。
+// 合并仅发生在投影副本中。旧的不同备注/标签保留在独立的关系记录内。
+export function joinRelationship(actor, record) {
+  const link = {...record};
+  for (const key of ['对象','姓名','名字']) if (same(link[key],actor.姓名 || actor.名字)) delete link[key];
+  for (const [key,field] of [['关系','与主角关系'],['备注','关系备注'],['当前状况','当前状况']]) {
+    if (typeof link[key] === 'string' && !Object.hasOwn(actor,field)) actor[field] = link[key];
+    if (same(link[key],actor[field])) delete link[key];
+  }
+  if (Object.keys(link).length) {
+    let key='关系档案';
+    while (Object.hasOwn(actor,key)) key+='（关联）';
+    actor[key]=link;
+  }
+}
 export function distinctStoryEntries(entries) {
   const projected = entries.map(e => e.id.startsWith('npc.') ? {...e,value:{...e.value}} : e);
-  const byId = new Map(projected.map(e => [e.id,e]));
-  const allItems = byId.has('p.物品');
-  const kept = projected.flatMap(e => {
-    if (allItems && e.id.startsWith('item.')) return [];
-    const actor = e.actorEntry && byId.get(e.actorEntry)?.value;
-    if (!actor) return [e];
-    const link = {...e.value};
-    for (const [key, source] of [['关系','与主角关系'],['备注','关系备注'],['当前状况','当前状况'],['好感度','好感度'],['信任度','信任度'],['欲望','欲望']]) {
-      if (same(link[key],actor[source])) delete link[key];
-    }
-    for (const k of ['对象','姓名','名字']) if (same(link[k],actor.姓名 || actor.名字)) delete link[k];
-    if (typeof link.关系 === 'string' && !Object.hasOwn(actor,'与主角关系')) {
-      // 只改本次投影。关系单独入选时仍有完整内容。
-      actor.与主角关系 = link.关系;
-      delete link.关系;
-    }
-    if (typeof link.备注 === 'string' && !Object.hasOwn(actor,'关系备注')) {
-      actor.关系备注 = link.备注;
-      delete link.备注;
-    }
-    return Object.keys(link).length ? [{...e,value:link}] : [];
-  });
+  const allItems = projected.some(e => e.id==='p.物品');
+  const kept = projected.filter(e => !(allItems && e.id.startsWith('item.')));
   for (const e of kept) if (e.id.startsWith('npc.')) presentNpc(e.value);
   return kept;
 }

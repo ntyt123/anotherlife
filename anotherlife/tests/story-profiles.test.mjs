@@ -24,7 +24,7 @@ test('穿着合并平铺与标准部位，保留外貌、心态、状态和非�
   assert.deepEqual(n.标签,['夜班']);
   assert.equal(n.外貌,'眉梢浅痣'); assert.equal(n.当前想法,'想换夜班');
   for (const k of ['当前状态','空字段','上衣','好感','气味','重要','最近出场','actorId','追踪粉丝']) assert.ok(!(k in n),k);
-  assert.equal(n.好感度,0);assert.equal(n.信任度,0);assert.equal(n.是否艺人,false);
+  assert.equal(n.好感度,undefined);assert.equal(n.信任度,undefined);assert.equal(n.是否艺人,false);
   assert.deepEqual(raw,before);
 });
 
@@ -62,11 +62,11 @@ test('检索短目录与实际正文同源，倒序选中关系和人物也去�
   assert.equal(data.主角.金钱,0);assert.deepEqual(structuredClone(s.protagonist),before);assert.equal(e.requests.length,1);
 });
 
-test('单独选关系不吞关系、物品不串号；只选人物不附送关系备注',async t=>{
-  const {e,s}=await env(t,['rel.0','item.1']);const r=await picked(e,s);
+test('孤立关系保留独立编号、物品不串号；配对成功只选人物就有关系事实',async t=>{
+  const {e,s}=await env(t,['rel.0','item.1']);s.npcs=[];const r=await picked(e,s);
   assert.equal(r.相关[0].内容.关系,'同事');assert.equal(r.相关[1].内容.名称,'手账');
   assert.doesNotMatch(JSON.stringify(r),/眉梢浅痣/);
-  const b=await env(t,['npc.0']);assert.doesNotMatch(JSON.stringify(await picked(b.e,b.s)),/未读消息/);
+  const b=await env(t,['npc.0']);const data=await picked(b.e,b.s);assert.equal(data.相关.length,1);assert.match(JSON.stringify(data),/未读消息/);
 });
 
 test('仅在两边完整名单都唯一且ID不冲突时才合并；保留不同的关系文字',async t=>{
@@ -80,7 +80,9 @@ test('仅在两边完整名单都唯一且ID不冲突时才合并；保留不同
     if(mode==='缺项') delete s.npcs[0].与主角关系;
     const [n,r]=(await picked(e,s)).相关;
     assert.equal(n.内容.与主角关系,'同事');
-    assert.equal(r.内容.关系,mode==='关系不同'?'邻居':mode==='缺项'?undefined:'同事',mode);
+    if (mode==='关系不同') assert.equal(n.内容.关系档案.关系,'邻居');
+    if (mode==='关系不同'||mode==='缺项') assert.equal(r,undefined);
+    else assert.equal(r.内容.关系,'同事',mode);
   }
 });
 
@@ -132,17 +134,17 @@ test('旧档只合并同文，状态与想法分别保留，不覆盖玩家自�
   assert.equal(custom.平常倾向与特点.里性格,'旧值');assert.equal(custom.表性格,'乐于助人');
 });
 
-test('关系备注只在配对可靠且同时入选时并入经历；不同记录同时保留，不混同角色所想',async t=>{
+test('关系备注只在配对可靠时并入经历；不同记录同时保留，不混同角色所想',async t=>{
   const {e,s}=await env(t,['rel.0','npc.0']);
   delete s.npcs[0].关系备注;
   Object.assign(s.npcs[0],{表性格:'会先问清到站时间',里性格:'担心别人白等',当前想法:'他大概不来了'});
-  let [rel,n]=(await picked(e,s)).相关;
-  assert.equal(rel.内容.备注,undefined);assert.equal(n.内容.经历与往来.关系备注,'曾来接站');
+  let [n,rel]=(await picked(e,s)).相关;
+  assert.equal(rel,undefined);assert.equal(n.内容.经历与往来.关系备注,'曾来接站');
   assert.equal(n.内容.平常倾向与特点.里性格,'担心别人白等');
   assert.deepEqual(n.内容.各自最近记录,{当前想法:'他大概不来了'});
   s.npcs[0].关系备注='第一次并未见面';
-  [rel,n]=(await picked(e,s)).相关;
-  assert.equal(rel.内容.备注,'曾来接站');assert.equal(n.内容.经历与往来.关系备注,'第一次并未见面');
+  [n,rel]=(await picked(e,s)).相关;
+  assert.equal(rel,undefined);assert.equal(n.内容.关系档案.备注,'曾来接站');assert.equal(n.内容.经历与往来.关系备注,'第一次并未见面');
   delete s.npcs[0].关系备注;s.npcs.push(actor());
   [rel,n]=(await picked(e,s)).相关;
   assert.equal(rel.内容.备注,'曾来接站');assert.equal(n.内容.经历与往来,undefined);

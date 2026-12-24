@@ -380,6 +380,39 @@ return createIntimacyPanel(React, { intimacyEnabled, intimacySummary, foldProps:
 })();
       // INTIMACY_PANEL_END
       // RELATIONS_PANEL_BEGIN
+// 只认关系字段和旧版生成的档位前缀；不搜索、重写台词或玩家自由文本。
+const retiredMetrics = new Set(['好感度','好感','好感值','好感度数值','亲密度','好感度(%)','信任度','信任','信任值','信任度数值','信赖度','欲望','欲望度','欲望值','欲望数值','情欲','关系数值']);
+const retiredMetric = key => retiredMetrics.has(key);
+const tier = /^\s*好感度?\s*[:：]?\s*(?:[强中弱无]|\d{1,3}%?)[ \t·•,，、|/]+信任度?\s*[:：]?\s*(?:[强中弱无]|\d{1,3}%?)(?:[ \t·•,，、|/]+欲望度?\s*[:：]?\s*(?:[强中弱无]|\d{1,3}%?))?[ \t]*(?:$|[—–]{1,2}|--|[;；。\n])\s*/u;
+const oneTier = /^\s*(?:好感|信任|欲望)度?\s*[:：]?\s*(?:[强中弱无]|\d{1,3}%?)\s*$/u;
+const relationDetail = value => typeof value !== 'string' ? value : oneTier.test(value) ? '' : value.replace(tier,'');
+const relationshipLists = ['relationships','人物关系','私人关系','chars','npcs','角色'];
+const gradeFields = ['当前状况','当前关系','当前状态','关系','与主角关系'];
+function withoutMetrics(row) {
+  if (!row || typeof row !== 'object' || Array.isArray(row)) return row;
+  const out = {...row};
+  for (const k of retiredMetrics) {
+    if (!Object.hasOwn(out,k)) continue;
+    const v = out[k];
+    // 少量旧档把“中 · 信任 强 · 欲望 无”整体存在好感键里。只剥量表，保留实质文字。
+    if (typeof v==='string' && k!=='关系数值') {
+      const line = k==='好感' || k==='好感度' ? '好感 '+v : '';
+      const detail = line && tier.test(line) ? relationDetail(line) : relationDetail(v);
+      if (detail.trim() && !/^(?:[强中弱无高低]|极高|极低|一般|轻微|很强|很弱|很高|很低|[-+]?[\d.]+(?:\s*\/\s*100|[%％])?)$/.test(detail.trim())) {
+        out[k] = detail;
+        continue;
+      }
+    }
+    delete out[k];
+  }
+  for (const key of gradeFields) if (typeof out[key] === 'string' && out[key]) {
+    const detail = relationDetail(out[key]);
+    if (detail) out[key] = detail;
+    else delete out[key];
+  }
+  for (const key of relationshipLists) if (Array.isArray(out[key])) out[key] = out[key].map(withoutMetrics);
+  return out;
+}
       const RelationsPanel = (() => {
 const rgOwn = (o, k) => o != null && Object.prototype.hasOwnProperty.call(o, k);
 const rgClone = v => v === undefined ? undefined : JSON.parse(JSON.stringify(v));
@@ -477,7 +510,7 @@ function relationNetwork(frame) {
     const source = rawSource == null || rawSource === '' ? protagonist : resolve(rawSource);
     const label = r.关系 ?? r.relation ?? r.type;
     const target = resolve(r.targetActorId ?? r.对象 ?? r.target ?? r.to, Boolean(source && rgLabel(label)));
-    connect(source, target, label, rgText(r.备注 || r.当前状况));
+    connect(source, target, label, rgText(r.备注 || relationDetail(r.当前状况)));
   }
   for (const node of nodes.slice()) {
     if (node.kind === 'npc') {
@@ -548,7 +581,7 @@ function relationLayout(graph) {
   return { nodes, edges: graph.edges, width, height };
 }
 function relationChangedTurns(state) {
-  return relationTurns(state).filter(t => (t.diffs || []).some(d => { const p = rgPath(d?.path); return p && (p[0] === 'relationships' || p[0] === 'npcs' && (p.length <= 2 || ['与主角关系', '姓名', '身份', '背景', '人物关系', 'relationships', '配偶', '子女'].includes(p[2]))); })).map(t => Number(t.seq));
+  return relationTurns(state).filter(t => (t.diffs || []).some(d => { const p = rgPath(d?.path); return p && (p[0] === 'relationships' && !retiredMetric(p[2]) && !(p[2]==='当前状况' && !relationDetail(d.to)) || p[0] === 'npcs' && (p.length <= 2 || ['与主角关系', '姓名', '身份', '背景', '人物关系', 'relationships', '配偶', '子女'].includes(p[2]))); })).map(t => Number(t.seq));
 }
 
 function createRelationsPanel(React, { relationSnapshot, relationNetwork, relationLayout, relationTurns, relationChangedTurns }) {
@@ -2028,14 +2061,11 @@ return {...createLyricViews(React),css:LYRIC_CSS,useLyrics,mark:lyricMark};
       '.sim-npc-private-line>span:last-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
       '.sim-npc-private-label{flex:0 0 auto;color:#9a5065;font-weight:700}',
       '.sim-status-line{font-size:var(--sim-fs-2);color:var(--sim-t2);letter-spacing:.2px}',
-      '.sim-bar .fill.des{background:linear-gradient(90deg,#ff85a8,#e0456c)}',
       '.sim-bar{display:flex;align-items:center;gap:6px;margin-top:5px}',
       '.sim-bar .ic{flex:0 0 auto;font-size:var(--sim-fs-1)}',
       '.sim-bar .num{flex:0 0 auto;font-size:var(--sim-fs-1);font-weight:700;min-width:24px;text-align:right;font-variant-numeric:tabular-nums}',
       '.sim-bar .track{flex:1;min-width:0;height:7px;border-radius:99px;background:rgba(128,128,128,.18);overflow:hidden}',
       '.sim-bar .fill{height:100%;border-radius:99px}',
-      '.sim-bar .fill.aff{background:linear-gradient(90deg,#22c55e,#eab308,#ef4444)}',
-      '.sim-bar .fill.tru{background:linear-gradient(90deg,#3b82f6,#22c55e)}',
       // ── 角色详情弹窗 ──
       '.sim-mask{position:absolute;inset:0;background:rgba(20,22,28,.42);display:flex;align-items:center;justify-content:center;padding:18px;z-index:60}',
       '.sim-modal{width:100%;max-width:860px;max-height:100%;display:flex;flex-direction:column;background:var(--sim-bg);border:1px solid var(--sim-bd);border-radius:16px;overflow:hidden;box-shadow:0 20px 60px rgba(0,0,0,.35)}',
@@ -13010,7 +13040,7 @@ const applyBirth = (text) => setProtagMany({ 生日: text });
                 // 身体是部位条、舆论是分圈层框 —— 让兜底再显示一遍就是 JSON 原文糊一屏。
                 const SELF_RENDERED = ['穿着', '物品', '技能', '关系数值', '粉丝', '舆论', '身体', '身体状态', 'cpState', 'cpEpoch', 'intimacyHistory'];
                 const extra = Object.keys(draft.protagonist || {}).filter(
-                  (k) => PROT_KNOWN.indexOf(k) < 0 && SELF_RENDERED.indexOf(k) < 0
+                  (k) => !retiredMetric(k) && PROT_KNOWN.indexOf(k) < 0 && SELF_RENDERED.indexOf(k) < 0
                 ).filter((k) => hasVal(draft.protagonist[k]));
                 if (!extra.length) return null;
                 return block('其他字段', h(KVView, { obj: draft.protagonist, only: extra, twoCol: true }));
@@ -13054,17 +13084,6 @@ const applyBirth = (text) => setProtagMany({ 生日: text });
             if (!nm) return null;
             const list = Array.isArray(dps.relationships) ? dps.relationships : [];
             for (const r of list) if (nameOf(r) === nm) return r;
-            return null;
-          }
-          /** 从若干候选键里取一个 0~100 的数值（好感度/信任度这类） */
-          function numOf(obj, keys) {
-            if (!obj || typeof obj !== 'object') return null;
-            for (const k of keys) {
-              const raw = obj[k];
-              if (raw == null || raw === '') continue;
-              const n = Number(String(raw).replace(/[^\d.-]/g, ''));
-              if (isFinite(n)) return Math.max(0, Math.min(100, Math.round(n)));
-            }
             return null;
           }
           /**
@@ -13171,27 +13190,11 @@ const ppObject = value => value && typeof value === 'object' && !Array.isArray(v
 const ppList = value => Array.isArray(value) ? value : ppText(value) ? ppText(value).split(/[、,，;；/|]+/).map(x => x.trim()).filter(Boolean) : [];
 const ppClip = (value, length = 90) => { const text = ppText(value); return text.length > length ? text.slice(0, length) + '…' : text; };
 const ppNumber = value => { if (value == null || ppText(value) === '') return null; const n = Number(value); return Number.isFinite(n) ? Math.max(0, Math.min(100, Math.round(n))) : null; };
-const ppLevel = value => {
-  const direct = ppNumber(value);
-  if (direct != null) return direct;
-  const text = ppText(value);
-  if (/^(无|没有|没有过|none|-|—)$/i.test(text)) return 0;
-  if (/弱|很轻|轻微|一点点|低/.test(text)) return 33;
-  if (/强|很|高|厉害|浓/.test(text)) return 100;
-  if (/中|一般|平常/.test(text)) return 66;
-  return null;
-};
 const privateAdult = isAdult;
 function ppTrace(value) {
   if (typeof value === 'string') return { text: ppText(value), strength: null };
   if (!ppObject(value)) return { text: ppText(value), strength: null };
   return { text: ppText(value.描述 || value.状态 || value.痕迹), strength: ppNumber(value.强度) };
-}
-function ppDesire(actor, rel) {
-  for (const owner of [actor, rel]) for (const key of ['欲望', '欲望度', '情欲']) {
-    if (owner?.[key] != null && ppText(owner[key])) return ppLevel(owner[key]);
-  }
-  return null;
 }
 function ppKinks(actor) {
   return ppList(actor?.性癖).flatMap(item => {
@@ -13233,11 +13236,11 @@ function ppTraces(actor) {
   return traces;
 }
 function buildPrivateProfileUncached(actor, rel = {}, date = '') {
-  const empty = { adult: privateAdult(actor, date), desire: null, current: '', kinks: [], sensitive: [], garments: [], traces: [], publicSide: '', privateSide: '', cardLines: [] };
+  const empty = { adult: privateAdult(actor, date), current: '', kinks: [], sensitive: [], garments: [], traces: [], publicSide: '', privateSide: '', cardLines: [] };
   if (!privateAdult(actor, date)) return empty;
   const profile = {
     ...empty,
-    desire: ppDesire(actor, rel), current: ppText(actor?.身体状态), kinks: ppKinks(actor), sensitive: ppSensitive(actor),
+    current: ppText(actor?.身体状态), kinks: ppKinks(actor), sensitive: ppSensitive(actor),
     garments: ppGarments(actor), traces: ppTraces(actor), publicSide: ppText(actor?.表性格), privateSide: ppText(actor?.里性格)
   };
   const preference = [...profile.kinks.slice(0, 2), ...profile.sensitive.slice(0, 1).map(x => x.part + (x.level == null ? '' : ' ' + x.level))];
@@ -13264,9 +13267,9 @@ function privateProfileStats(gameId) {
   return metric ? { stage: '私密档案', ms: metric.lastMs, outcome: 'ok', at: metric.at, count: metric.calls, hits: metric.hits } : null;
 }
 
-const PRIVATE_PROFILE_CSS_PREFIX = `.sim-private-panel .sim-private-subhead{display:flex;align-items:center;gap:7px;margin:12px 0 7px;padding-bottom:5px;border-bottom:1px solid rgba(151,71,92,.13);font-size:12px;font-weight:750;color:#874154}.sim-private-panel .sim-private-subhead::before{content:'◆';font-size:8px;opacity:.65}.sim-private-panel .sim-private-desire-wrap{padding:10px 11px;border-radius:10px;background:rgba(151,71,92,.055)}.sim-private-panel .sim-private-current-label{font-size:11px;color:#874154;font-weight:700;margin-bottom:3px}.sim-private-panel .sim-private-contrast>div{min-width:0}.sim-private-panel .sim-private-extra{padding:9px 10px;border-radius:9px;background:rgba(151,71,92,.045)}.sim-private-panel .sim-private-trace-link{width:100%;border:0;text-align:left;font:inherit;cursor:pointer}.sim-private-panel .sim-private-trace-link:hover{background:rgba(151,71,92,.11)}@media(max-width:640px){.sim-private-panel .sim-private-desire{grid-template-columns:58px 1fr 34px}}`;
+const PRIVATE_PROFILE_CSS_PREFIX = `.sim-private-panel .sim-private-subhead{display:flex;align-items:center;gap:7px;margin:12px 0 7px;padding-bottom:5px;border-bottom:1px solid rgba(151,71,92,.13);font-size:12px;font-weight:750;color:#874154}.sim-private-panel .sim-private-subhead::before{content:'◆';font-size:8px;opacity:.65}.sim-private-panel .sim-private-current-label{font-size:11px;color:#874154;font-weight:700;margin-bottom:3px}.sim-private-panel .sim-private-contrast>div{min-width:0}.sim-private-panel .sim-private-extra{padding:9px 10px;border-radius:9px;background:rgba(151,71,92,.045)}.sim-private-panel .sim-private-trace-link{width:100%;border:0;text-align:left;font:inherit;cursor:pointer}.sim-private-panel .sim-private-trace-link:hover{background:rgba(151,71,92,.11)}@media(max-width:640px){}`;
 
-const PRIVATE_PROFILE_CSS_LEGACY = `.sim-private-panel{border:1px solid rgba(151,71,92,.24);border-radius:14px;background:linear-gradient(145deg,rgba(151,71,92,.075),rgba(255,255,255,.04));padding:14px;margin-top:12px}.sim-private-heading{display:flex;align-items:center;gap:8px;font-weight:800;color:#874154;margin-bottom:11px}.sim-private-heading .sim-ibtn{margin-left:auto}.sim-private-desire{display:grid;grid-template-columns:72px 1fr 38px;align-items:center;gap:8px;font-size:13px}.sim-private-track{height:8px;border-radius:99px;background:rgba(151,71,92,.12);overflow:hidden}.sim-private-fill{height:100%;border-radius:99px;background:linear-gradient(90deg,#db8a9e,#a63f67)}.sim-private-current{margin:9px 0 0;padding:8px 10px;border-left:3px solid #b76b80;background:rgba(151,71,92,.07);line-height:1.7}.sim-private-section{margin-top:13px}.sim-private-section-title{font-size:12px;font-weight:700;color:#874154;margin-bottom:7px}.sim-private-tags{display:flex;flex-wrap:wrap;gap:6px}.sim-private-tag{padding:3px 9px;border:1px solid rgba(151,71,92,.25);border-radius:999px;background:rgba(255,255,255,.34);font-size:12px}.sim-private-sensitive{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.sim-private-sensitive-item{padding:8px 10px;border-radius:9px;background:rgba(151,71,92,.06)}.sim-private-sensitive-head{display:flex;justify-content:space-between;gap:8px;font-size:13px;font-weight:700}.sim-private-sensitive-note{font-size:12px;opacity:.7;margin-top:4px;line-height:1.55}.sim-private-garments{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.sim-private-garment{padding:10px 11px;border:1px solid rgba(151,71,92,.15);border-radius:10px;background:rgba(255,255,255,.32);line-height:1.7}.sim-private-garment-title{font-weight:700;color:#713e50;margin-bottom:4px}.sim-private-row{display:flex;gap:7px;font-size:12px;margin:3px 0}.sim-private-row b{min-width:44px;color:#874154;font-weight:600}.sim-private-traces{display:flex;flex-direction:column;gap:5px}.sim-private-trace{display:flex;gap:8px;padding:7px 9px;border-radius:8px;background:rgba(151,71,92,.055);line-height:1.65}.sim-private-trace b{min-width:52px;color:#874154}.sim-private-contrast{display:grid;grid-template-columns:1fr 1fr;gap:8px}.sim-private-contrast>div{padding:9px 11px;border-radius:9px;background:rgba(151,71,92,.055);line-height:1.7}.sim-private-contrast b{display:block;color:#874154;margin-bottom:3px}@media(max-width:640px){.sim-private-sensitive,.sim-private-garments,.sim-private-contrast{grid-template-columns:1fr}}`;
+const PRIVATE_PROFILE_CSS_LEGACY = `.sim-private-panel{border:1px solid rgba(151,71,92,.24);border-radius:14px;background:linear-gradient(145deg,rgba(151,71,92,.075),rgba(255,255,255,.04));padding:14px;margin-top:12px}.sim-private-heading{display:flex;align-items:center;gap:8px;font-weight:800;color:#874154;margin-bottom:11px}.sim-private-heading .sim-ibtn{margin-left:auto}.sim-private-track{height:8px;border-radius:99px;background:rgba(151,71,92,.12);overflow:hidden}.sim-private-fill{height:100%;border-radius:99px;background:linear-gradient(90deg,#db8a9e,#a63f67)}.sim-private-current{margin:9px 0 0;padding:8px 10px;border-left:3px solid #b76b80;background:rgba(151,71,92,.07);line-height:1.7}.sim-private-section{margin-top:13px}.sim-private-section-title{font-size:12px;font-weight:700;color:#874154;margin-bottom:7px}.sim-private-tags{display:flex;flex-wrap:wrap;gap:6px}.sim-private-tag{padding:3px 9px;border:1px solid rgba(151,71,92,.25);border-radius:999px;background:rgba(255,255,255,.34);font-size:12px}.sim-private-sensitive{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.sim-private-sensitive-item{padding:8px 10px;border-radius:9px;background:rgba(151,71,92,.06)}.sim-private-sensitive-head{display:flex;justify-content:space-between;gap:8px;font-size:13px;font-weight:700}.sim-private-sensitive-note{font-size:12px;opacity:.7;margin-top:4px;line-height:1.55}.sim-private-garments{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.sim-private-garment{padding:10px 11px;border:1px solid rgba(151,71,92,.15);border-radius:10px;background:rgba(255,255,255,.32);line-height:1.7}.sim-private-garment-title{font-weight:700;color:#713e50;margin-bottom:4px}.sim-private-row{display:flex;gap:7px;font-size:12px;margin:3px 0}.sim-private-row b{min-width:44px;color:#874154;font-weight:600}.sim-private-traces{display:flex;flex-direction:column;gap:5px}.sim-private-trace{display:flex;gap:8px;padding:7px 9px;border-radius:8px;background:rgba(151,71,92,.055);line-height:1.65}.sim-private-trace b{min-width:52px;color:#874154}.sim-private-contrast{display:grid;grid-template-columns:1fr 1fr;gap:8px}.sim-private-contrast>div{padding:9px 11px;border-radius:9px;background:rgba(151,71,92,.055);line-height:1.7}.sim-private-contrast b{display:block;color:#874154;margin-bottom:3px}@media(max-width:640px){.sim-private-sensitive,.sim-private-garments,.sim-private-contrast{grid-template-columns:1fr}}`;
 
 const PRIVATE_PROFILE_CSS = PRIVATE_PROFILE_CSS_PREFIX + PRIVATE_PROFILE_CSS_LEGACY;
 
@@ -13276,12 +13279,11 @@ function createPrivateProfilePanel(React) {
   return function PrivateProfilePanel({ actor, rel, date, action, extra, hasExtra = true, hideHeading = false, gameId = '', revision = 0, traceTarget, onTrace }) {
     const profile = buildPrivateProfile(actor, rel, date, gameId, revision);
     if (!profile.adult) return null;
-    const hasContent = profile.desire != null || profile.current || profile.kinks.length || profile.sensitive.length || profile.traces.length || profile.publicSide || profile.privateSide || (extra && hasExtra) || action;
+    const hasContent = profile.current || profile.kinks.length || profile.sensitive.length || profile.traces.length || profile.publicSide || profile.privateSide || (extra && hasExtra) || action;
     if (!hasContent) return null;
     const sensitive = [...profile.sensitive].sort((a, b) => (b.level == null ? -1 : b.level) - (a.level == null ? -1 : a.level));
     return h('div', { className: 'sim-private-panel' }, h('style', null, PRIVATE_PROFILE_CSS),
       hideHeading ? null : h('div', { className: 'sim-private-heading' }, '🔥 私密档案', action || null),
-      profile.desire != null ? h('div', { className: 'sim-private-desire-wrap' }, h('div', { className: 'sim-private-current-label' }, '当前欲望'), h('div', { className: 'sim-private-desire' }, h('span', null, profile.current ? '状态' : '强度'), h('div', { className: 'sim-private-track' }, h('div', { className: 'sim-private-fill', style: { width: profile.desire + '%' } })), h('b', null, profile.desire))) : null,
       profile.current ? h('div', { className: 'sim-private-current' }, h('div', { className: 'sim-private-current-label' }, '当前状态'), profile.current) : null,
       section('性癖与兴奋点', profile.kinks.length ? h('div', { className: 'sim-private-tags' }, profile.kinks.map(x => h('span', { className: 'sim-private-tag', key: x }, x))) : null, 'kinks'),
       section('敏感部位', sensitive.length ? h('div', { className: 'sim-private-sensitive' }, sensitive.map(item => h('div', { className: 'sim-private-sensitive-item', key: item.part },
@@ -13591,7 +13593,7 @@ function rosterAge(actor, sceneDate = '') {
 
 function rosterMissing(actor, relation = {}) {
   const wear = object(actor?.穿着) ? Object.values(actor.穿着).some(slot => rosterText(slot?.物品)) : false;
-  const relationText = rosterText(actor?.与主角关系 || relation?.关系 || relation?.当前状况);
+  const relationText = rosterText(actor?.与主角关系 || relation?.关系 || relationDetail(relation?.当前状况));
   return {
     name: !rosterName(actor),
     identity: !rosterText(actor?.身份),
@@ -13691,7 +13693,7 @@ function setAt(actor, path, value) {
 
 function collectConflicts(primary, other, primaryId, otherId, path, map) {
   for (const key of new Set([...Object.keys(primary || {}), ...Object.keys(other || {})])) {
-    if (key === 'actorId') continue;
+    if (key === 'actorId' || !path.length && retiredMetric(key)) continue;
     const a = primary?.[key], b = other?.[key], next = [...path, key];
     if (object(a) && object(b)) collectConflicts(a, b, primaryId, otherId, next, map);
     else if (a !== undefined && b !== undefined && !Array.isArray(a) && !Array.isArray(b) && !same(a, b)) {
@@ -14106,9 +14108,6 @@ function tagRow(items) {
             }
             return tip;
           }
-          const AFF_KEYS = ['好感度', '好感', '好感值', '亲密度', '好感度(%)'];
-          const TRU_KEYS = ['信任度', '信任', '信任值', '信赖度'];
-          const DES_KEYS = ['欲望', '欲望度', '情欲'];
 
           /**
            * 生理与身体的摘要一行（有哪个写哪个）：「黄体期 · 孕 9 周 · 腰还酸着」。
@@ -14464,57 +14463,13 @@ function pregBar(obj, compact) {
         )
   );
 }
-          /** 「无/弱/中/强」这种文本档位 → 0~100，交给 statBar 画条；认不出就返回 null（不显示） */
-          function levelOf(v) {
-            const t = String(v == null ? '' : v).trim();
-            if (!t || /^未知$/.test(t)) return null;
-            if (/^(无|没有|没有过|none|-|—)$/i.test(t)) return 0;
-            if (/弱|很轻|轻微|一点点|低/.test(t)) return 33;
-            if (/强|很|高|厉害|浓/.test(t)) return 100;
-            if (/中|一般|平常/.test(t)) return 66;
-            const n = Number(t.replace(/[^\d.]/g, ''));
-            return isFinite(n) ? Math.max(0, Math.min(100, Math.round(n))) : null;
-          }
-          /** 欲望：角色条目里优先，其次看关系条目 */
-          function desireOf(npc, rel) {
-            const pick = (o) => {
-              if (!o || typeof o !== 'object') return '';
-              for (const k of DES_KEYS) if (o[k] != null && String(o[k]).trim()) return o[k];
-              return '';
-            };
-            return levelOf(pick(npc) || pick(rel));
-          }
-
-          function statBar(icon, val, kind) {
-            return h(
-              'div',
-              { className: 'sim-bar' },
-              h('span', { className: 'ic' }, icon),
-              h('span', { className: 'num' }, String(val)),
-              h('div', { className: 'track' }, h('div', { className: 'fill ' + kind, style: { width: val + '%' } }))
-            );
-          }
-
-          /**
-           * 关系的「当前状况」只留数值那一行。
-           * 老数据里有「好感 强 · 信任 强 · 欲望 中 —— 她刚替他挡了酒」这种写法，
-           * 破折号后面是「当前状态」的内容，卡上会重复显示一遍。宿主的 settleToDiffs
-           * 已经会在写入时截掉，这里再截一次是为了让已有存档也显示干净。
-           */
-          function relLine(v) {
-            const s = String(v == null ? '' : v);
-            return s.split(/\s*[—–]{1,2}\s*|\s*--\s*/)[0].trim();
-          }
           /** 把 npc + 对应关系合成一张卡的数据 */
           function cardData(npc, rel) {
             const nm = nameOf(npc) || nameOf(rel) || '未命名';
             const male = /男/.test(String((npc && npc.性别) || (rel && rel.性别) || ''));
-            const aff = numOf(npc, AFF_KEYS) != null ? numOf(npc, AFF_KEYS) : numOf(rel, AFF_KEYS);
-            const tru = numOf(npc, TRU_KEYS) != null ? numOf(npc, TRU_KEYS) : numOf(rel, TRU_KEYS);
-            const des = desireOf(npc, rel);
             const st = statusLine(npc) || statusLine(rel);
             const desc = [];
-            [npc && npc.身份, npc && npc.年龄 && '年龄 ' + npc.年龄, rel && rel.关系, npc && (relLine(npc.当前状况) || npc.状态), rel && relLine(rel.当前状况)]
+            [npc && npc.身份, npc && npc.年龄 && '年龄 ' + npc.年龄, rel && rel.关系, npc && (relationDetail(npc.当前状况) || npc.状态), rel && relationDetail(rel.当前状况)]
               .filter((x) => x != null && String(x).trim())
               .forEach((x) => {
                 const t = String(x).trim();
@@ -14529,13 +14484,13 @@ function pregBar(obj, compact) {
               if (bucket.has(key)) privateLines = bucket.get(key);
               else { privateLines = buildPrivateProfile(npc, rel, privateDate, gameId, dps?._revision).cardLines; bucket.set(key, privateLines); }
             } else privateLines = buildPrivateProfile(npc, rel, privateDate, gameId, dps?._revision).cardLines;
-            return { nm, male, aff, tru, des, st, desc, privateLines };
+            return { nm, male, st, desc, privateLines };
           }
 
           /** 角色弹窗里要列的字段（长字段会被 WIDE_KEYS 挑出来单独成块） */
           // 「出生地」放最前：它是基础信息，和种族身高一样该在基本信息里露出来。
           // （这块面板是 strict 模式，只显示这个列表里点到的字段 —— 不列出来就等于藏起来。）
-          const PREF_NPC = ['出生地', '生日', '年龄', '种族', '身高', '体重', '三围', '罩杯', '是否处女', '月经状态', '外貌', '表性格', '里性格', '背景', '性格', '与主角关系', '当前状况', '当前状态', '当前想法', '好感度', '信任度', '欲望', '依据', '备注', '曾用名', '生理周期', '艺人咖位', '经纪公司', '所属组合', '出道时间', '微博账号', '全网粉丝数', '主要奖项', '当前代言', '商业报价', '粉丝称呼', '当前舆论评价', '合约到期'];
+          const PREF_NPC = ['出生地', '生日', '年龄', '种族', '身高', '体重', '三围', '罩杯', '是否处女', '月经状态', '外貌', '表性格', '里性格', '背景', '性格', '与主角关系', '当前状况', '当前状态', '当前想法', '依据', '备注', '曾用名', '生理周期', '艺人咖位', '经纪公司', '所属组合', '出道时间', '微博账号', '全网粉丝数', '主要奖项', '当前代言', '商业报价', '粉丝称呼', '当前舆论评价', '合约到期'];
 
 /** NPC 的演艺资料：查看态单独成块，不混在「基本信息」里（那些字段值都很长） */
 const NPC_STAR_KEYS = [
@@ -14685,9 +14640,6 @@ function toggleFans(npc) {
                 c.privateLines.length ? h('div', { className: 'sim-npc-private' }, c.privateLines.map(line => h('div', { className: 'sim-npc-private-line', key: line.label }, h('span', { className: 'sim-npc-private-label' }, line.label), h('span', { title: line.text }, line.text)))) : null,
             cycleBar(npc, true),
             pregBar(npc, true),
-                c.aff != null ? statBar('❤️', c.aff, 'aff') : null,
-                c.tru != null ? statBar('🤝', c.tru, 'tru') : null,
-                c.des != null ? statBar('🔥', c.des, 'des') : null
               )
             );
           }
@@ -14724,7 +14676,7 @@ function toggleFans(npc) {
            * 关系从两个地方来，必须合并 —— 它们是同一件事的两种存法：
            *   relationships[]: { 对象, 关系, 当前状况 }   只有真正有来往的人才在这里
            *   npcs[].与主角关系                             父亲/母亲/妹妹这类
-           * 同名只留 relationships 那份（它有「好感/信任」这类补充）。
+           * 同名只留带有关系备注的那份。
            */
           const relationsView = tab === 'relations' ? RelationsPanel({
             state, round: relRound, onRoundChange: setRelRound,
@@ -14973,7 +14925,7 @@ function toggleFans(npc) {
             const privateExtra = h('div', { className: 'sim-know-list', style: { marginTop: 12 } },
               ['底线', '经验'].map(k => knowField(k, npc && npc[k])), privField('私密物品', npc && npc.私密物品, '名称', [['藏处', '藏处'], ['来历', '来历']]), privField('自察', npc && npc.自察, ['由头', '部位'], [['时刻', '时刻'], ['念头', '念头'], ['感觉', '感觉']]));
             const privateProfile = buildPrivateProfile(npc, rel, privateDate, gameId, dps?._revision);
-            const privateHasContent = privateProfile.adult && (privateProfile.desire != null || privateProfile.current || privateProfile.kinks.length || privateProfile.sensitive.length || privateProfile.traces.length || privateProfile.publicSide || privateProfile.privateSide || privateHasExtra);
+            const privateHasContent = privateProfile.adult && (privateProfile.current || privateProfile.kinks.length || privateProfile.sensitive.length || privateProfile.traces.length || privateProfile.publicSide || privateProfile.privateSide || privateHasExtra);
             const actorFoldStyle = h('style', null, '.sim-actor-fold{margin:10px 0;border:1px solid rgba(102,137,165,.18);border-radius:11px;overflow:hidden;background:rgba(102,137,165,.035)}.sim-actor-fold>summary{display:flex;align-items:center;gap:8px;padding:9px 11px;cursor:pointer;list-style:none;color:#5d7e99;font-weight:700}.sim-actor-fold>summary::-webkit-details-marker{display:none}.sim-actor-fold>summary::before{content:"▸";font-size:11px;opacity:.55}.sim-actor-fold[open]>summary::before{transform:rotate(90deg)}.sim-actor-fold>summary:hover{background:rgba(102,137,165,.06)}.sim-actor-fold-count{margin-left:auto;font-size:11px;font-weight:500;opacity:.65}.sim-actor-fold-action{margin-left:auto;display:inline-flex}.sim-actor-fold-count+.sim-actor-fold-action{margin-left:0}.sim-actor-fold-body{padding:0 10px 10px}.sim-actor-fold-body>.sim-panel{margin-top:0}.sim-actor-fold-body>.sim-panel>.sim-panel-h{display:none}.sim-actor-fold-body>.sim-private-panel{margin-top:0;border:0;background:transparent;padding:4px 0 0}.sim-actor-subgroup{margin:7px 0}.sim-actor-subgroup>label{display:block;margin-bottom:4px;font-size:11px;color:var(--sim-t2)}');
             const actorFirstScreenStyle = h('style', null, '.sim-actor-modal .sim-modal-b>*{flex:0 0 auto}.sim-modal.sim-actor-modal>.sim-actor-modal-h{background:#f3f6f8;color:#33434f;border-bottom:1px solid rgba(102,137,165,.16)}.sim-actor-modal-h .nm{color:#33434f}.sim-actor-modal-h .sim-mchip{background:#e4ecf1;color:#557389;border:1px solid rgba(102,137,165,.12)}.sim-actor-modal-h .sim-actor-actions>button{background:#fff;color:#5c7181;border:1px solid rgba(102,137,165,.2);box-shadow:none}.sim-actor-modal-h .sim-actor-actions>button:hover{background:#eaf0f4}.sim-actor-modal-h .sim-actor-actions>button:disabled{opacity:.45}.sim-actor-modal .sim-modal-b>.sim-panel>.sim-panel-h{background:rgba(102,137,165,.055);color:#587a96;border:1px solid rgba(102,137,165,.16);border-radius:10px;padding:8px 11px;font-weight:700}.sim-actor-modal .sim-modal-b>.sim-panel{border-color:rgba(102,137,165,.14)}');
             const actorFold = (id, title, body, { count = null, action = null, when = true } = {}) => {
@@ -14995,7 +14947,7 @@ function toggleFans(npc) {
               tagRow(npc?.标签) || tagRow(npc?.特点) ? { id: 'tags', label: '标签', fold: true } : null,
               phase === 'play' && npc ? { id: 'wear-history', label: '历史', fold: true } : null,
               actorHasSkills ? { id: 'skills', label: '技能', fold: true } : null,
-              rel || c.aff != null || c.tru != null || c.des != null ? { id: 'relations', label: '关系', fold: true } : null
+              { id: 'relations', label: '关系', fold: true }
             ].filter(Boolean) : [];
             const actorFoldSections = actorSections.filter(section => section.fold);
             const actorAllOpen = actorFoldSections.length > 0 && actorFoldSections.every(section => viewFoldProps(gameId, 'actor:' + actorKey + ':' + section.id, editing).open);
@@ -15146,7 +15098,7 @@ function toggleFans(npc) {
                             // 编辑态仍留在网格里，方便直接改。
                             const keep = (k) =>
                               editing ||
-                              (hasVal(src[k]) && NPC_STAR_KEYS.indexOf(k) < 0 && k !== '生理周期' && !['好感度', '信任度', '欲望', '依据'].includes(k));
+                              (hasVal(src[k]) && NPC_STAR_KEYS.indexOf(k) < 0 && k !== '生理周期' && k !== '依据');
                             const keys = HEAD_KEYS.concat(
                               PREF_NPC.filter(
                                 (k) =>
@@ -15357,56 +15309,24 @@ function toggleFans(npc) {
                   })(),
                   phase === 'play' && kind === 'npc' && npc ? h(WearHistoryPanel, { state: dps, actor: npc, gameId, key: 'wear-history:' + (npc.actorId || nm) }) : null,
                   actorFold('skills', '✨ ' + (state.simulation?.profile?.skillLabel || '技能'), h('div', { className: 'sim-panel sim-npc-skills' }, actorSkillView(npc, npc?.actorId || '')), { when: !!(npc?.技能?.length || (state.simulation?.skills || []).some(skill => skill?.actorId && skill.actorId === npc?.actorId)), count: Array.isArray(npc?.技能) ? npc.技能.length : null }),
-                  // 关系数据放在最后：先看人（基本信息），再看外观（穿着/物品），
-                  // 最后才是关系数值。同样只读，要改用最下面的「编辑 JSON」。
                   actorFold('relations', '🕸 关系数据', h(
                     'div',
                     { className: 'sim-panel' },
                     h('div', { className: 'sim-panel-h' }, '📊 关系数据'),
-                    c.aff != null || c.tru != null
-                      ? h('div', { style: { marginBottom: 8 } }, [
-                          c.aff != null ? statBar('❤️', c.aff, 'aff') : null,
-                          c.tru != null ? statBar('🤝', c.tru, 'tru') : null,
-                        ])
-                      : null,
                     rel && rel !== npc
-                      // 关系数值也改成输入框：好感度／信任度／欲望 这些本来就该能直接调
                       ? h(
                         'div',
                         { className: 'sim-grid' },
                         // 备注和依据是长文本：用多行框 + 占满整行，否则会截成一行看不全
-                        // 好感度／信任度／欲望 这三个数值存在**角色条目**（npcs）上，不在关系表里；
-                        // 关系表只有 对象/关系/当前状况/备注。所以取值和写回都要分两处。
-                        ['对象', '关系', '好感度', '信任度', '欲望', '依据', '当前状况', '备注'].map((k) => {
-                          const isNum = ['好感度', '信任度', '欲望'].indexOf(k) >= 0;
-                          // 好感度／信任度／欲望 模型不写成独立字段，只写「当前状况」那一行：
-                          //   好感 弱 · 信任 无 · 欲望 无
-                          // 所以这里从那一行里抠出来显示；角色条目上如果真有独立字段，优先用它的。
-                          const cv = (function () {
-                            const t = String(rel.当前状况 || '');
-                            const out = {};
-                            [["好感度", /好感\s*([强弱中无])/], ["信任度", /信任\s*([强弱中无])/], ["欲望", /欲望\s*([强弱中无])/]].forEach(function (p) {
-                              const mm = p[1].exec(t);
-                              if (mm) out[p[0]] = mm[1];
-                            });
-                            return out;
-                          })();
-                          const val = isNum
-                            ? (npc && npc[k] != null ? npc[k] : (cv[k] != null ? cv[k] : ''))
-                            : (rel[k] != null ? rel[k] : '');
+                        ['对象','关系','依据','当前状况','备注'].filter(k=>k!=='当前状况'||relationDetail(rel[k])).map((k) => {
+                          const val = k==='当前状况' ? relationDetail(rel[k]) : (rel[k] ?? '');
                           return h(Field, {
-                            multiline: k === '备注' || k === '依据',
-                            wide: k === '备注' || k === '依据',
+                            multiline: ['备注','依据','当前状况'].includes(k),
+                            wide: ['备注','依据','当前状况'].includes(k),
                             key: k,
                             label: FIELD_LABELS[k] || k,
                             value: val,
                             onChange: (v) => {
-                              if (isNum && npc) {
-                                // 写回角色条目
-                                const arr0 = pickSrc('npcs');
-                                writeSrc('npcs', arr0.map((x) => (x === npc ? Object.assign({}, x, { [k]: v }) : x)));
-                                return;
-                              }
                               const arr = pickSrc('relationships');
                               const nm2 = String(rel.对象 || rel.姓名 || '').trim();
                               writeSrc(

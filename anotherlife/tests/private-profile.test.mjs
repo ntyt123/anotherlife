@@ -25,9 +25,9 @@ test('成年门槛按生日和年龄，未成年不显示私密档案', () => {
   assert.equal(profile.cardLines.length, 0);
 });
 
-test('复用现有欲望性癖敏感点和表里面格，不创建新字段', () => {
+test('复用现有性癖敏感点和表里性格，不创建新字段', () => {
   const source = actor(), before = JSON.stringify(source), profile = buildPrivateProfile(source, {}, '2026年11月1日');
-  assert.equal(profile.desire, 68);
+  assert.equal('desire' in profile,false);
   assert.deepEqual(profile.kinks, ['恋袜', '羞耻']);
   assert.equal(profile.sensitive.find(x => x.part === '耳后').reaction, '被贴近时会缩肩');
   assert.equal(profile.sensitive.find(x => x.part === '后颈').known, '一碰就软');
@@ -45,11 +45,11 @@ test('私密档案按关系日期与修订缓存并输出性能统计', () => {
   assert.equal(stat.stage, '私密档案'); assert.equal(stat.count, 3); assert.equal(stat.hits, 1);
 });
 
-test('欲望可从关系旧字段读取，0不会丢失', () => {
+test('旧欲望和关系档位均不再生成面板字段', () => {
   const source = actor(); delete source.欲望;
-  assert.equal(buildPrivateProfile(source, { 欲望: '中' }, '2026年11月1日').desire, 66);
+  assert.equal(buildPrivateProfile(source, { 欲望: '中' }, '2026年11月1日').desire, undefined);
   source.欲望 = 0;
-  assert.equal(buildPrivateProfile(source, {}, '2026年11月1日').desire, 0);
+  assert.equal(buildPrivateProfile(source, {}, '2026年11月1日').desire, undefined);
 });
 
 test('当前贴身状态复用三类衣物气味穿着和沾染，不混入普通外衣', () => {
@@ -84,7 +84,8 @@ test('详情不重复展示当前穿着，保留其余私密资料与原有入�
   const Panel = createPrivateProfilePanel(React);
   const tree = Panel({ actor: actor(), date: '2026年11月1日', extra: { type: 'div', props: {}, kids: ['原私密物品与自察'] } });
   const text = JSON.stringify(tree);
-  for (const expected of ['当前欲望', '性癖与兴奋点', '敏感部位', '身体痕迹与余韵', '私密反差', '原私密物品与自察']) assert.ok(text.includes(expected), expected);
+  assert.doesNotMatch(text,/当前欲望/);
+  for (const expected of ['性癖与兴奋点', '敏感部位', '身体痕迹与余韵', '私密反差', '原私密物品与自察']) assert.ok(text.includes(expected), expected);
   assert.equal(text.includes('当前贴身状态'), false);
   assert.equal(text.includes('罩杯边缘微湿'), false);
 });
@@ -99,7 +100,7 @@ test('私密资料独立成层，敏感部位按强度降序且保留原样式',
   assert.deepEqual(heads, ['后颈72', '耳后46', '足心20']);
   assert.ok(walk(tree).some(node => node.props?.className === 'sim-private-subhead' && words(node) === '私密资料'));
   const css = walk(tree).find(node => node.type === 'style')?.kids.join('') || '';
-  assert.ok(css.includes('.sim-private-desire-wrap'));
+  assert.ok(!css.includes('.sim-private-desire-wrap'));
   assert.ok(css.includes('.sim-private-sensitive{display:grid'));
 });
 

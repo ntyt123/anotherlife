@@ -47,8 +47,10 @@ import { createHash, randomUUID } from 'node:crypto';
 import { createSerialQueue, createReplyStore, readJsonFile, assertSafePath, isSafePath, assertSafeValue, waitForStreamStep, closeStreamIterator } from './lib/runtime-core.mjs';
 import {plainStoryFallback} from './lib/story-fallback.mjs';
 import {mergeActorGroup,isProtagonistEntry} from './lib/roster-tools.mjs';
-import {promptState,settlementRoster,routeFields,carePlan} from './lib/save-care.mjs';
-import {storyProfiles, distinctStoryEntries, nonempty} from './lib/story-profiles.mjs';
+import {withoutMetrics, relationDetail} from './lib/relationship-fields.mjs';
+import {FEELING_SCHEMA, FEELING_RULE, recordFeelings, selectedFeelings, playerSource} from './lib/feeling-evidence.mjs';
+import {metricPath,promptState,settlementRoster,routeFields,carePlan} from './lib/save-care.mjs';
+import {storyProfiles, joinRelationship, distinctStoryEntries, nonempty} from './lib/story-profiles.mjs';
 import {buildDataQualityReport, storageBreakdown} from './lib/data-quality.mjs';
 import { ROUTE_NAMES, stripNoteTags, optionLineText, isOptionLine, collectOptionLines, splitTrailingOptions, splitStory, stripStoryPlaceholder } from './lib/story-parser.mjs';
 import { registerPlanning } from './lib/planning.mjs';
@@ -85,7 +87,7 @@ const REV = (() => {
   try {
     const version = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version;
     const hash = createHash('sha256');
-    for (const name of ['index.mjs', 'lib/data-quality.mjs', 'lib/lyrics.mjs', 'lib/planning.mjs', 'lib/message-actions.mjs', 'lib/oracle-context.mjs', 'lib/save-care.mjs', 'lib/story-profiles.mjs', 'lib/runtime-core.mjs', 'lib/story-parser.mjs', 'lib/weibo-core.mjs', 'lib/state-transactions.mjs', 'lib/data-integrity.mjs', 'lib/phone-core.mjs', 'lib/initial-data.mjs', 'lib/feed-core.mjs', 'lib/wardrobe-repair.mjs', 'lib/writing-style-core.mjs', 'lib/writing-style-host.mjs', 'lib/scent-text-sync.mjs']) hash.update(readFileSync(new URL('./' + name, import.meta.url), 'utf8').replace(/\r\n/g, '\n'));
+    for (const name of ['index.mjs', 'lib/data-quality.mjs', 'lib/lyrics.mjs', 'lib/planning.mjs', 'lib/message-actions.mjs', 'lib/oracle-context.mjs', 'lib/save-care.mjs', 'lib/story-profiles.mjs', 'lib/relationship-fields.mjs', 'lib/feeling-evidence.mjs', 'lib/runtime-core.mjs', 'lib/story-parser.mjs', 'lib/weibo-core.mjs', 'lib/state-transactions.mjs', 'lib/data-integrity.mjs', 'lib/phone-core.mjs', 'lib/initial-data.mjs', 'lib/feed-core.mjs', 'lib/wardrobe-repair.mjs', 'lib/writing-style-core.mjs', 'lib/writing-style-host.mjs', 'lib/scent-text-sync.mjs']) hash.update(readFileSync(new URL('./' + name, import.meta.url), 'utf8').replace(/\r\n/g, '\n'));
     return 'host-v71-' + version + '-' + hash.digest('hex').slice(0, 12);
   } catch { return 'host-v71-source-unavailable'; }
 })();
@@ -5049,6 +5051,7 @@ const SETTLE_TOOL = {
       虚拟资产: { type: 'array', items: { type: 'object', additionalProperties: true } },
       simulationUpdates: SIMULATION_UPDATE_SCHEMA,
       cpUpdates: CP_SCHEMA,
+      feelingEvidence: FEELING_SCHEMA,
       phoneEvents: PHONE_EVENTS_SCHEMA,
       skills_items: { type: 'object', additionalProperties: true },
       world: { type: 'object', description: '世界状态字段级变化。移动或切镜后的落点写当前地点，起始地点只记录开局。', properties: { 当前地点: { type: 'string', description: '本轮正文结束时实际场景的位置，按已发生的结尾落点填写，不写计划目的地或所有途经地点。' } }, additionalProperties: true },
@@ -5933,15 +5936,24 @@ const STYLE_NOTES_DEFAULT = [
       if (!hasContent(p[k])) return;
       E.push({ id: 'p.' + k, kind: 'protag', key: k, hint: '主角·' + k + '：' + brief(p[k], 28), value: p[k], kw: BIO_KW_MAP[k] || [] });
     });
+    const linked = new Map();
+    profiles.paired.forEach((i,j) => {
+      if (i<0 || !hasContent(profiles.npcs[i])) return;
+      linked.set(i,j);
+      joinRelationship(profiles.npcs[i],profiles.relationships[j]);
+    });
     profiles.npcs.forEach((n, i) => {
       if (!hasContent(n)) return;
       const nm = nameOf(n, ['姓名', '名字']) || 'NPC' + (i + 1);
-      E.push({ id: 'npc.' + i, kind: 'rel', label: 'NPC·' + nm, hint: 'NPC「' + nm + '」：' + brief(n, 40), value: n, name: nm });
+      const rel = profiles.relationships[linked.get(i)];
+      const labels = [...new Set([n.与主角关系,rel?.关系].filter(v=>typeof v==='string'))];
+      const hint = 'NPC「' + nm + '」' + (labels.length ? '（'+labels.join('、').slice(0,54)+'）' : '') + '：' + brief(n,40);
+      E.push({ id:'npc.'+i, kind:'rel', label:'NPC·'+nm, hint, value:n, name:nm });
     });
     profiles.relationships.forEach((r, i) => {
-      if (!hasContent(r)) return;
+      if (linked.get(profiles.paired[i]) === i || !hasContent(r)) return;
       const nm = nameOf(r, ['对象', '姓名', '名字']) || '关系' + (i + 1);
-      E.push({ id: 'rel.' + i, kind: 'rel', label: '关系·' + nm, hint: '关系「' + nm + '」：' + brief(r, 40), value: r, name: nm, actorEntry: 'npc.' + profiles.paired[i] });
+      E.push({ id: 'rel.' + i, kind: 'rel', label: '关系·' + nm, hint: '关系「' + nm + '」：' + brief(r, 40), value: r, name: nm });
     });
     // 空元素不入选，但单件 ID 仍按原数组下标编号。
     const items = Array.isArray(s.protagonist?.物品) ? s.protagonist.物品 : [];
@@ -6011,6 +6023,10 @@ const STYLE_NOTES_DEFAULT = [
     if (!Object.keys(out.世界).length) delete out.世界;
     if (!Object.keys(out.主角).length) delete out.主角;
     if (!out.相关.length) delete out.相关;
+    else {
+      const records = selectedFeelings(s,picked);
+      if (records.length) out.情感原文记录 = records;
+    }
     out.进度 = s.story;
     return JSON.stringify(out, null, 2);
   }
@@ -6113,7 +6129,7 @@ let aiPickFail = '';
       '3) 若候选里有 p.妊娠状态，必须选上。',
       '4) 粒度要细：地址类条目会拆成「基础信息」与「某层」两个 id，只选玩家真正去/提到的那些层，不要把所有层都选上。',
       '5) 不要因为名字碰巧相同就选；不确定就不选。',
-      '6) 涉及具体人物互动时优先选当事人的NPC条目，关系条目不能代替本人性格。',
+      '6) 涉及具体人物互动时优先选当事人的NPC条目，唯一对应的主角关系已随人物提供，不重复选；独立关系按需选择。',
       '7) 确实没有额外需要时，输出 {"ids":[]}。',
     ].join('\n');
     const usr = '【最近剧情】\n' + recent + '\n\n【玩家本轮输入】\n' + input + '\n\n【候选条目（id | 说明）】\n' + cat + '\n\n只输出 {"ids":[...]}';
@@ -6298,7 +6314,7 @@ let aiPickFail = '';
       // 老数据没有这个字段：当作刚出场，绝不瘦身
       if (!Number.isFinite(last)) return n;
       if (cur - last <= archiveAfter) return n;
-      return { 姓名:n.姓名, 当前状态:n.当前状态 || '', 好感度:n.好感度, 信任度:n.信任度, 欲望:n.欲望 };
+      return { 姓名:n.姓名, 当前状态:n.当前状态 || '' };
     });
 
     // 男性不该有内衣内裤。数据里可能出现空壳（性别后来改过、或者早期补的），
@@ -6612,7 +6628,7 @@ let aiPickFail = '';
     head.push(guideSlot);
     head.push('');
   }
-  head.push('【读人物档案】性格、特点、背景和关系备注可能从不同角度说了同一件事，只理解一次，不因反复出现就放大某个特质。性格是倾向，旧特点或备注里对人的评价要放回当时，看后来实际发生了什么和玩家的明确更正。状态和想法各自记录于当时，不一定同时。想法是本人当时真实的心声，想的内容未必属实，旁人也未必知情。此刻还在不在意、如何表现，结合后来经历和眼前处境判断，无须逐栏演出来。');
+  head.push('【读人物档案】性格、特点、背景和关系备注可能从不同角度说了同一件事，只理解一次，不因反复出现就放大某个特质。性格是倾向，旧特点或备注里对人的评价要放回当时，看后来实际发生了什么和玩家的明确更正。状态和想法各自记录于当时，不一定同时。想法是本人当时真实的心声，想的内容未必属实，旁人也未必知情。此刻还在不在意、如何表现，结合后来经历和眼前处境判断，无须逐栏演出来。情感原文记录只说明当时及原句限定的事实，尊重玩家明确设定、时间和更正，不把单方心声当成对方已知、回应或永久结论；未定的感情留给剧情。');
   head.push(opts.all ? '【全部设定（开局）】' : '【本轮相关状态】');
     head.push(ctxText.text);
     if(phoneBridge.context)head.push(phoneBridge.context);
@@ -6803,7 +6819,7 @@ async function settleSystemPrompt(s, gameId, body, phoneBridge) {
 '  · **回忆、闪回、倒叙不推进主线时间**：正文若在回想过去（「那年」「2004年」「十三岁那年」「多年前」），`当前日期时间` 保持上一轮的值不动，把回忆所处的时间写进 `world.叙事时间`（格式同上一行）；这一轮的角色年龄、季节、衣着、当年的作品都以叙事时间为准。回到当下时把 `叙事时间` 写回空字符串。',
       '',
       '【当前状态变量】',
-      '【资料归属】重点人物资料待核实仅在本轮正文或既有资料有明确依据时用 chars 补空缺的身份、与主角关系；不从姓名猜测，不给路人编关系，不覆盖已有事实。关系数值以人物档案为准，relationships 记关系描述。健康状况写文字，疾病与伤病写数组。',
+      '【资料归属】重点人物资料待核实仅在本轮正文或既有资料有明确依据时用 chars 补空缺的身份、与主角关系；不从姓名猜测，不给路人编关系，不覆盖已有事实。relationships 记关系描述。健康状况写文字，疾病与伤病写数组。',
       '镜头地点与主角所在地可不同。主角位置记录待核实仅为旧线索；主角随镜头移动时清空 protagonist.当前地点，明确分镜时才另记主角实际位置。不把待核实字段写回。',
       settleSnapshot(s, body),
       phoneBridge.context,
@@ -6814,7 +6830,7 @@ async function settleSystemPrompt(s, gameId, body, phoneBridge) {
       '    **过每个出场角色时，女性角色必须过一遍「穿着.袜子 / 内衣 / 内裤」的 气味** —— 这一项每一轮都在变（她在出汗、在走动），不是「衣服没换就不用写」。',
       '   再对每个在场角色单独问一句**情事检查**：这一轮有没有身体接触、情事、身体反应？有就点名要改的字段（性癖／敏感点／经验／身体状态）—— 这一类最常被整段漏掉。',
       '   **在场的女性角色顺一下生理周期**（不在场的不必管）：按世界观当前日期推算，日期走过几天就该往前走（别长期停在「周期第 8 天」不动）；「月经状态」进经期才写、出来就清空。',
-      '③ 待更新清单：这一轮要改的每个变量（时间／主角金钱·穿着·健康·当前状态·是否处女／性癖·敏感点·经验·身体状态／配偶·子女·私人关系（结识新人或关系变化时才写）／女性角色的生理周期·月经状态·妊娠状态／开了「星途模拟」时的 艺人咖位·定位·资源级别·作品履历·团队·行程·**舆论**（粉丝/路人/业内/媒体 四层，开了「追踪粉丝」的角色每轮都要过一遍；咖位最慢，多数轮次不动）／收支·债务·凭证·事业·住所·交通（只在真有变化时写：发薪交租、借还、得失资格、搬家换车）／虚拟资产与实体资产（路径必须用中文原名，不许写 virtual_assets）／各个 NPC 档案（**新建条目按下面「新角色的字段尽量给齐」的适用条件填写**（界面最容易空、最容易被漏掉的是：出生地／身高／体重／女性三围罩杯／健康状况／疾病与伤病／联系方式·电话／与主角关系 —— 这几个是硬要求））／关系（好感度·信任度·欲望一律 0~100 的数字）／技能物品…）；',
+      '③ 待更新清单：这一轮要改的每个变量（时间／主角金钱·穿着·健康·当前状态·是否处女／性癖·敏感点·经验·身体状态／配偶·子女·私人关系（结识新人或关系变化时才写）／女性角色的生理周期·月经状态·妊娠状态／开了「星途模拟」时的 艺人咖位·定位·资源级别·作品履历·团队·行程·**舆论**（粉丝/路人/业内/媒体 四层，开了「追踪粉丝」的角色每轮都要过一遍；咖位最慢，多数轮次不动）／收支·债务·凭证·事业·住所·交通（只在真有变化时写：发薪交租、借还、得失资格、搬家换车）／虚拟资产与实体资产（路径必须用中文原名，不许写 virtual_assets）／各个 NPC 档案（**新建条目按下面「新角色的字段尽量给齐」的适用条件填写**（界面最容易空、最容易被漏掉的是：出生地／身高／体重／女性三围罩杯／健康状况／疾病与伤病／联系方式·电话／与主角关系 —— 这几个是硬要求））／关系事实／技能物品…）；',
       '   **隐患与私人关系不在待更新清单里** —— 它们只在玩家自己引导时才动，平时一个字都不改。',
       '   **「联系方式」分两种待遇**：',
       '     · 「电话」—— 建档时就该有（见角色字段要求）。除非剧情里明确换了号，平时不用改。',
@@ -6873,7 +6889,7 @@ async function settleSystemPrompt(s, gameId, body, phoneBridge) {
       '    ② 如果袜子到了主角手上，在 protagonist.物品 里加一条：{"名称":"<袜子名>（左/右/一双）","品质":"<原稀有度>","来源":"<原角色名>","状态":"<当下的物理状态，如 还带着体温、揉成一团>","气味强度":<原数值，没有就写 40>,"材质":"<原材质>"}。',
       '    只记事实，不要替玩家决定收藏还是归还。没写到脱下就不要清空。',
       '- 角色一出现就必须有「穿着」——人不会不穿衣服：按身份／场景／季节／天气给一套合理常规衣着，**8 个部位都要过一遍**（头部／上衣／内衣／内裤／下衣／袜子／鞋子／饰品），**只有「这个人身上根本不会有这个部位」才留空**（男性没有内衣内裤），别的部位一律给——「正文没写到」不是留空的理由，按身份／年龄／场合给一个平常款就行，人不会不穿衣服。**「内衣」「内裤」是贴身那一层（胸罩／内裤），不是衬衫、不是打底衣、不是外穿衣**：女性角色必须给（**「内衣.物品」是空字符串、或那个部位是空对象 `{}`，都算还没填 —— 女性角色一律补上，不许照抄上一轮的空值**），写「白色棉质背心式文胸」「纯棉三角内裤」这种平常款就行；男性角色这两处留空。衣着风格照下面注入的衣柜参考来（现代题材用「衣柜·现代」，古代/仙侠题材用「衣柜·古风」）。',
-      '- 角色也可以有「物品」（名字/品质/获取时间/简介/来历/属性提升），与剧情相关时才记。好感度／信任度／欲望数值统一写在 chars，relationships 只写关系、依据、当前状况和备注，不重复提交数值。',
+      '- 角色也可以有「物品」（名字/品质/获取时间/简介/来历/属性提升），与剧情相关时才记。关系只记明确事实，不评分、不分档。',
       '  · **「来历」和「简介」分工**：简介写「它是干什么用的、现在什么样」（10~25 字）；来历写「它和谁有关」——谁给的、什么时候、什么场合、为的什么（一句话，20 字以内）。',
       '  · 来历只在**这件东西跟某个人或者某件事有关**时才写；路边买的一把伞没什么来历就留空，不要硬凑。',
       ...promptBlock('secrets', SECRETS_RULES.split('\n')),
@@ -6901,7 +6917,7 @@ async function settleSystemPrompt(s, gameId, body, phoneBridge) {
       '- 只写**衣物记不下**的东西（皮肤上的痕迹、肿、疼、敏感反应）；衣物的材质、气味、湿度仍旧写在「穿着」里，两边不许重复。',
       '- **痕迹会退，必须按时间更新**：轻的当天或次日就该淡下去（改写或删掉），重的可以留几天并逐步减轻。同一处痕迹不许连着十几轮原样挂着；时间跳转、洗澡、换衣服之后尤其要复查一遍。',
       '- 写清程度与阶段（「边缘还红着」→「转成淡青」→「只剩一点印子」）；**好了就把这个部位删掉**，不要写「已恢复」这类占位。',
-      '- relationships：与主角有关的关系变化（对象=角色姓名，**关系必填**（父亲／母亲／妹妹／室友…，缺了这条关系图上就没有标签），当前状况=**一行关系数值**，形如 `好感 强 · 信任 强 · 欲望 中`）。**当前状况里只留这行数值**。新建人物同时在 chars 建完整档案；已有角色只交有变化或需补缺的字段，不因关系变化重交整份人设。',
+      '- relationships：与主角有关的关系变化（对象=角色姓名，关系=已明确的身份或关系，如室友）。新建人物同时在 chars 建完整档案；已有角色只交有变化或需补缺的字段，不因关系变化重交整份人设。',
       "- 现实公众人物的生日、身高体重、身份和作品等硬事实按已知公开信息填写，不编新测量或私生活。外貌则保留已确认特征，依外貌统一规范写文学化全身肖像；缺少的普通视觉细节可结合既定形象和卡内尺寸相容补写，不按硬事实资料摘要口吻写，不附来源说明。",
       '- **现实中的艺人要把演艺资料给齐**（少一样界面就空一格）：艺人咖位／经纪公司／所属组合／出道时间／微博账号／全网粉丝数／代表作品／主要奖项／当前代言／商业报价／粉丝称呼／当前舆论评价／合约到期。数值写具体（「全网 2400 万粉丝」「合约 2027-06 到期」），拿不准按公开量级推断，**不要留空、不要写「未知」**。虚构角色不写这些 —— **但主角例外**：勾了「星途模拟」就要填齐（见下条）。',
       '- **主角开了「星途模拟」就把演艺资料整批给齐**（创角界面勾过，即 protagonist.是否艺人 为 true）：艺人咖位／定位／资源级别／经纪公司／所属组合／出道时间／合约到期／代表作品／作品履历／主要奖项／微博账号／全网粉丝数／抖音粉丝／小红书粉丝／粉丝称呼／商业价值／当前代言／商业报价／当前舆论评价／舆论来源／舆论热度／团队／团队评价／行程／隐患／私人关系。**开关是单向的：一旦打开就永远不许清空或撤销**（不能因为某轮没提到就写空）；没开的话这一批一个字都不写。数组形状：作品履历 {名称,类型,角色,番位,进度,口碑}；团队 {姓名,职位,状态}；行程 {时间,名称,类型}；隐患 {事情,知情者,危险度,状态}；私人关系 {对象,性质,公开,状态}。',
@@ -7003,9 +7019,10 @@ async function settleSystemPrompt(s, gameId, body, phoneBridge) {
       '- 【当前日期时间】要随剧情推进，始终保持 `2018年8月21日 星期六 12:00:03 晴 端午节` 这一行格式：年月日 → 星期 → 时分秒 → 天气（1~2 字）→ 特殊日期（没有就省略）。时间没变化也要按实际写出当前时刻，不要留模糊描述。',
       '- 主角更新只能写protagonist；chars只写NPC，不能因主角在正文出场就给主角另建NPC。同名人物用已登记actorId区分，身份有冲突时不要猜归属。',
       '- 主角的「标签」「表性格」「里性格」「当前想法」由玩家自己维护，不要写；**NPC新建或缺项时必须写表性格、里性格、背景；既有非空固定资料默认不重写；重大长期变化或玩家明确更正时，在chars中对应角色提交需变更的固定字段，并写固定资料变更依据说明来源与所改事实。当前想法和当前状态单独更新，不代替固定人设。**',
-      '- 新角色的字段尽量给齐（之后每轮只补有变化的部分）：姓名／性别／**生日**／年龄（有生日就不用写）／**出生地**／种族／身份／外貌／身高／体重（女性还要三围、罩杯）／**健康状况**／**疾病与伤病**／**表性格**／**里性格**／标签与特点（可空）／当前想法与当前状态（按各自依据）／**联系方式**（对象：{电话, 微信, QQ}。**「电话」必须给** —— 凡是跟主角有实质关系的角色（父母／兄弟姐妹／子女／配偶／同学／同事／对手／朋友）都要有一个手机号，11 位，格式按年代和身份给（2000 年前后可以用「139xxxx」这种，或座机「0513-8xxxxxx」；现代一律 13x/15x/18x 开头）。**「微信」「QQ」先留空**，等正文里明确出现了「加了微信」「QQ 多少」才补）／**私密物品**（数组，可空：{名称, 藏处, 来历}，如「用完一半的润唇膏／笔袋夹层／去年生日同学送的」；**只写她藏起来、不想让人看见的东西**，不超过 3 件）／**自察**（数组，可空：{时刻, 部位, 感觉}，如「昨晚睡前／小腹／摸到一小块硬的」；**只写她自己私下留意到的身体变化**，不超过 2 条）／**与主角关系**（她是谁：父亲／母亲／妹妹／室友…，不是「父子」这种关系性质）。**和主角真的没关系就留空** —— 只是同学的父母、只见过一面的路人，这个字段留空就行；「是谁的谁」这种说明写进「特点」，**不要写「无（沈清越的父亲）」**，那会让他在关系图上长出一条假线／好感度／信任度／穿着。标签仅供分类，特点记具体细节，用短词数组；没有额外信息可留空，不把性格拆成标签。**「出生地」写籍贯或老家**（如「北京东城」「江南苏州」），不是现在住的地方；按他的年龄、身份、口音合理给一个，别留空。',
+      '- 新角色的字段尽量给齐（之后每轮只补有变化的部分）：姓名／性别／**生日**／年龄（有生日就不用写）／**出生地**／种族／身份／外貌／身高／体重（女性还要三围、罩杯）／**健康状况**／**疾病与伤病**／**表性格**／**里性格**／标签与特点（可空）／当前想法与当前状态（按各自依据）／**联系方式**（对象：{电话, 微信, QQ}。**「电话」必须给** —— 凡是跟主角有实质关系的角色（父母／兄弟姐妹／子女／配偶／同学／同事／对手／朋友）都要有一个手机号，11 位，格式按年代和身份给（2000 年前后可以用「139xxxx」这种，或座机「0513-8xxxxxx」；现代一律 13x/15x/18x 开头）。**「微信」「QQ」先留空**，等正文里明确出现了「加了微信」「QQ 多少」才补）／**私密物品**（数组，可空：{名称, 藏处, 来历}，如「用完一半的润唇膏／笔袋夹层／去年生日同学送的」；**只写她藏起来、不想让人看见的东西**，不超过 3 件）／**自察**（数组，可空：{时刻, 部位, 感觉}，如「昨晚睡前／小腹／摸到一小块硬的」；**只写她自己私下留意到的身体变化**，不超过 2 条）／**与主角关系**（她是谁：父亲／母亲／妹妹／室友…，不是「父子」这种关系性质）。**和主角真的没关系就留空** —— 只是同学的父母、只见过一面的路人，这个字段留空就行；「是谁的谁」这种说明写进「特点」，**不要写「无（沈清越的父亲）」**，那会让他在关系图上长出一条假线／穿着。标签仅供分类，特点记具体细节，用短词数组；没有额外信息可留空，不把性格拆成标签。**「出生地」写籍贯或老家**（如「北京东城」「江南苏州」），不是现在住的地方；按他的年龄、身份、口音合理给一个，别留空。',
       '【NPC分栏记录】一件事只记一次，按新增信息选栏。表性格、里性格用句子，不用形容词列表。动态字段各自有变化才更新，没变化就省略，不为填满而编造、同义改写或清空旧值。',
       '当前状态写本轮结束时仍在持续的处境或行动；当前想法写从本人视角出发的真实念头、牵挂或误会，限其所知，依据本轮情境与已有经历，不复述动作，不替人物诊断或预定成长。两者可以只变一项。',
+      FEELING_RULE,
       '关系备注（relationships.备注）只记影响双方后续相处的具体事实，如新约定、边界或共同经历。不把一方的心声当作双方共识，不同步抄进 chars 的关系备注或背景。一次互动里不同的信息可以分开记：仍在等车是状态，怕赶不上面试是想法，约好明天轮流接送才是约定。',
       '- **疾病与伤病是数组**（主角和角色都要写）：按角色的年龄／职业／生活方式给常见的那些小毛病，每条只写「程度 + 病名」，6~10 字（如 ["轻度腰肌劳损","中度脂肪肝"]）；不要写成因、来历、症状（不要写「因常年伏案签署文件偶有轻微颈椎劳损」）。年轻健康的角色留空数组，不要写「无」「健康」。已有角色身体出问题时也按同样格式补进去。',
       '- 身高／体重／三围／罩杯／外貌是既定身体特征，一般不变，只在剧情明确改变时（长高、增重、受伤留疤）才更新。',
@@ -7032,16 +7049,6 @@ async function settleSystemPrompt(s, gameId, body, phoneBridge) {
    *   新角色                    → ["npcs"] 整表（回退要能把整条删掉）
    *   关系同理；other 按给定 path 整体替换。
    */
-  /**
-   * 关系的「当前状况」只留数值那一行。模型以前按提示词会写成
-   * 「好感 强 · 信任 强 · 欲望 中 —— 她刚替他挡了酒」，破折号后面那段
-   * 本质是「当前状态」的内容，界面上下会重复出现一次。
-   * 提示词已经改成不写，这里再兜一层：老存档、或者模型又写了，都截掉。
-   */
-  function trimRelLine(v) {
-    const s = String(v == null ? '' : v);
-    return s.split(/\s*[—–]{1,2}\s*|\s*--\s*/)[0].trim();
-  }
   function settlementIssueFromDiagnostics(diagnostics) {
     const details = diagnostics.slice(0,32).map(d => ({kind:String(d?.kind || 'invalid-update').slice(0,80),path:Array.isArray(d?.path)?d.path.slice(0,10).filter(x=>typeof x==='string'||typeof x==='number').map(x=>typeof x==='string'?x.slice(0,80):x):[],why:String(d?.why || d?.reason || '格式或取值无效').slice(0,160),...(typeof d?.source==='string'?{source:d.source.slice(0,80)}:{}),...(typeof d?.attemptedPathText==='string'?{attemptedPathText:d.attemptedPathText}:{}),...(typeof d?.attemptedValueText==='string'?{attemptedValueText:d.attemptedValueText}:{}),...(d?.attemptedValueMissing===true?{attemptedValueMissing:true}:{}),...(typeof d?.attemptedValueUnavailable==='string'?{attemptedValueUnavailable:d.attemptedValueUnavailable}:{}),...(d?.attemptedValueRedacted===true?{attemptedValueRedacted:true}:{}),...(d?.attemptedValueCandidates===true?{attemptedValueCandidates:true}:{})}));
     const roots = {protagonist:'主角',world:'世界',npcs:'角色',实体资产:'资产',虚拟资产:'权益',simulation:'经营'};
@@ -7065,6 +7072,15 @@ async function settleSystemPrompt(s, gameId, body, phoneBridge) {
     if (!sj || typeof sj !== 'object') return [];
     const compatibility=normalizeSettlementUpdate(s,sj,diagnostics);
     sj = cleanGeneratedValue(compatibility.update);
+    for (const key of ['chars','relationships']) if (Array.isArray(sj[key])) {
+      sj[key] = sj[key].flatMap(raw => {
+        if (!raw || typeof raw !== 'object') return [raw];
+        const row = withoutMetrics(raw);
+        // 旧式只报名字和分数的请求不能创建空人物/关系。
+        if (Object.keys(row).length < Object.keys(raw).length && Object.keys(row).every(k=>['姓名','名字','对象','actorId'].includes(k))) return [];
+        return [row];
+      });
+    }
     cleanCharacterProfiles(sj);
     cleanSkillAndItemNotes(sj);
     if(sj.other)cleanSkillAndItemNotes({skills_items:{技能:sj.other,背包:[]}});
@@ -7113,7 +7129,7 @@ async function settleSystemPrompt(s, gameId, body, phoneBridge) {
       if (!nm) return;
       // 角色知道了真名／称呼变了：模型给 {"姓名":"新名","旧名":"旧称呼"}，
       // 这里按旧称呼找到原来那条改名（不再新增一条），旧称呼记进「曾用名」，
-      // 关系条目里的「对象」也跟着改 —— 不然好感度会孤零零挂在旧名字上。
+      // 关系条目里的对象随人物改名。
       const alias = String(raw['旧名'] || raw['原名'] || raw['别名'] || '').trim();
       const item = Object.assign({}, raw, { 姓名: nm });
       delete item['旧名'];
@@ -7179,8 +7195,8 @@ async function settleSystemPrompt(s, gameId, body, phoneBridge) {
       }
       Object.keys(item).forEach((k) => {
         if (k === '对象') return;
-        const v = k === '当前状况' ? trimRelLine(item[k]) : item[k];
-        if (same(rels[at][k], v) && !['好感度','信任度','欲望'].includes(k)) return;
+        const v = item[k];
+        if (same(rels[at][k], v)) return;
         diffs.push({ path: ['relationships', at, k], to: v });
       });
     });
@@ -7957,6 +7973,7 @@ if (微博新条.length) {
     let cpSubmitted = null, cpSettlementOK = false;
     let settledPhoneEvents = [];
     let diffs = [];
+    let feelingEvidence;
     let summary = '';
     let settleOptions = [];
     const settleCfg = (s.config && s.config.settle) || {};
@@ -8012,6 +8029,7 @@ if (微博新条.length) {
           try { diffs.push(...settleToDiffs(s, sj, diagnostics, compatibility.submittedFor)); } finally { delete s._simulationStagedActions; }
           if (diagnostics.length) { const issue=settlementIssueFromDiagnostics(diagnostics); settlementDiagnostics.push(...issue.details); dataWarnings.push({ step:'资料',why:issue.why }); }
           await turnLog('[settle-shape] gameId=' + gid + ' seq=' + seq + ' keys=' + Object.keys(originalSettlement).join(',') + ' other=' + (Array.isArray(originalSettlement.other) ? originalSettlement.other.length : 0) + ' accepted=' + diffs.length + ' rejected=' + diagnostics.length);
+          if (!settleRes?.stopped && !isTruncated(settleRes?.finish)) feelingEvidence = sj.feelingEvidence;
           summary = String(sj.summary || '');
           settleOptions = Array.isArray(sj.options) ? sj.options : [];
           applyDiffs(s, diffs);
@@ -8230,6 +8248,7 @@ if (微博新条.length) {
       })(),
       ts: Date.now(),
     };
+    if (!cutStory) recordFeelings(s,entry,userEntry,feelingEvidence);
     if(phoneBridge.refs.length&&phoneSettled&&!cutStory&&!(opts.shouldStop&&opts.shouldStop()))entry.phoneInputRefs=phoneBridge.refs;
     s.transcript.push(entry);
     s.story.current_message_index += 1;
@@ -8373,11 +8392,11 @@ if (微博新条.length) {
                   '     或者「她穿母亲挑的那件衬衫」（交代来路）。除此之外不写衣着。',
                   '     牌子本身可以出现，「一双穿旧的安踏」是可以的。',
           '7) 露骨/敏感情节按原文如实记录，不回避、不删减、不作道德评判。',
-          '8) 不写 HTML、不写变量 JSON、不要分点罗列无关内容。',
+          '8) 已明确的感情及转变按当时视角和时间保留；台词、猜测和行为不自动证明内心。不评分、不分档。不写 HTML、不写变量 JSON、不要分点罗列无关内容。',
       '输出格式（每段一条，按时间推进）：',
       '`{年}年{月}月{日}日 {时段}｜{地点}`',
       '`  {事件叙述，2~' + 句数 + ' 句；只写事实，不写引语}`',
-      '`  【信息变动】金钱 12000→8000；获得「录音笔」；林小满好感 12→15（有则写，无则省略这行）',
+      '`  【信息变动】金钱 12000→8000；获得「录音笔」（有则写，无则省略这行）',
       '`  【关系变动】与林小满：同公司 → 搭档（有则写，无则省略这行）',
     ].join('\n');
   }
@@ -8391,7 +8410,7 @@ if (微博新条.length) {
       '规则：',
       '1) 同一日期、同一地点、同一件事的内容合并成一段，去掉重复描写，保留最完整的版本。',
       '2) 时间上能连起来的叙述要接起来（例如同一天上午→下午），不要机械地保留分段。',
-      '3) **只整合已有内容，禁止补充原文没写的东西**；人物、事件、关键对话、数值变动、物品、关系变化都要保住。',
+      '3) **只整合已有内容，禁止补充原文没写的东西**；人物、事件、关键对话、实际收支、物品、关系变化都要保住。保留已明确的当时感情、后续变化和知情范围，不用旧评分或档位解释人物。',
       '4) 露骨/敏感情节按原文如实保留，不回避、不删减、不作道德评判。',
       '5) 长度控制在原文的 40%~' + 比例 + '%，越早的内容可以越压缩（细节可舍，结论与因果不能丢）。',
       '6) 沿用原文的格式：`{年}年{月}月{日}日 {时段}｜{地点}` 开头，下面缩进写事件，必要时带【信息变动】【关系变动】行。',
@@ -9968,7 +9987,7 @@ reg('saveOracleAgent', async (args) => {
             '  · **开关打开时**必须把演艺资料**整批**给出 —— 少一样界面上就空一格，不许挑着填：艺人咖位／定位／资源级别／经纪公司／所属组合／出道时间／合约到期／代表作品(数组)／作品履历(数组)／主要奖项(数组)／微博账号／全网粉丝数／抖音粉丝／小红书粉丝／粉丝称呼／商业价值／当前代言(数组)／商业报价／当前舆论评价／舆论来源／舆论热度／团队(数组)／团队评价／行程(数组)／隐患(数组)／私人关系(数组)。',
             '  · 数值要具体（「微博 1200 万粉丝」「代言报价约 300 万／年」「合约 2028-03 到期」）；代表作品每项形如 `《星轨》（2018 · 电视剧）`；作品履历每项形如 `{名称:星轨, 类型:电视剧, 角色:女二, 番位:女二, 进度:待播, 口碑:7.2}`；团队每项形如 `{姓名:李姐, 职位:经纪人, 状态:手上有资源}`；行程每项形如 `{时间:6月18日, 名称:品牌活动, 类型:商务}`；**隐患与私人关系由玩家自己引导，开关打开时并不要求立刻造出内容 —— 没有就留空数组。**',
             '  · **家庭与私密关系要结构化写出来**，不要在正文或关系表里一笔带过：**「配偶」「子女」只写名字**（如「田曦薇」「罗小满」），**不要写年龄、也不要写关系或状态说明** —— 年龄、身份、关系这些在角色条目和关系表里都有，摘要里再重复一遍没有意义（多个子女用顿号隔开），没有就留空；私人关系（情人／金主／包养／暧昧）每条 `{对象, 性质, 公开, 状态}`；隐患每条 `{事情, 知情者, 危险度, 状态}`（危险度写 高／中／低）。**这三块和「是否艺人」无关，普通人也要写。**',
-            '  · **人物关系要给数值初值**：「好感度」「信任度」「欲望」一律写 0~100 的**数字**（妻子、情人、经纪人、助理这些出场就该有值，不要一律写 0），不要写「强／中／无」这类文字 —— 界面按数值读，写文字会显示成 0。',
+            '  · 人物关系只记明确的身份、约定及玩家已指定的事实，不评分、不分档，不把照顾或一句台词解读为确定的感情。',
             '  · **「是否艺人」是界面上的开关，不是你要判断的东西** —— 不要因为主角是演员／歌手／偶像／顶流就自己认定开关已经打开。**开关没打开时，上面这批演艺字段一个都不许写**（哪怕描述里白纸黑字写着「95 顶流小生」）。',
             '  · 资产页那几块：**收支一定要填** —— 只要主角有收入来源或固定开销就得写（月收入／月支出只写数字；学生、失业这类没有收入，也要把支出写上）。**住所与交通也要填**：自住住房写进「住所」数组、常用车写进「交通」数组（每条都带位置／买入价格这类信息），**不要在实体资产里重复**。**债务**（含人情债）／**凭证**（能让你做什么）／**事业**则**和世界观对得上才写，没有就留空**。**写盘时字段名就用这三个短名**（收支／债务／凭证／事业），不要写成界面上那串标题。古代题材别写「工资」「股份」，换成「月俸／租子／铺面／田产」。',
             '    **这三块的每一条都要写全字段，别把几个信息挤进一个键里**（实测模型会把价格写进位置里，界面就读不出来了）：',
@@ -10082,7 +10101,7 @@ reg('saveOracleAgent', async (args) => {
         const decoded = decodeCastResult(raw);
         await turnLog('[人物名册解析] '+JSON.stringify({gameId:s?.gameId||String(gameId),...decoded.diagnostic}));
         if (!decoded.value) throw new Error(decoded.error);
-        raw = decoded.value;
+        raw = {角色:decoded.value.角色.map(withoutMetrics)};
       }
       if (which === 'world') return creationWorldResult(sanitizeInitialLocations(raw), String(text||'')+' '+String(characterText||''), s?.simulation);
       cleanCharacterProfiles(raw);
@@ -10091,7 +10110,7 @@ reg('saveOracleAgent', async (args) => {
       cleanGeneratedAppearanceNotes(raw);
       assertGeneratedAppearances(raw);
       if (which !== 'character') return sanitizeInitialLocations(raw);
-      const parsed=cleanGeneratedValue(raw),initialData={};
+      const parsed=withoutMetrics(cleanGeneratedValue(raw)),initialData={};
       for(const [key,target]of Object.entries({实体资产:'realAssets',虚拟资产:'virtualAssets'}))if(Array.isArray(parsed[key])){initialData[target]=parsed[key];delete parsed[key];}
       if(parsed.技能物品||parsed.skills_items){initialData.skillsItems=parsed.技能物品||parsed.skills_items;delete parsed.技能物品;delete parsed.skills_items;}
       const base = sanitizeInitialLocations((s && s.protagonist) || {});
@@ -10202,7 +10221,7 @@ reg('parseRealPerson', async ({ gameId, name, fields }) => {
   const ym = /(\d{4})\s*年/.exec(nowText);
   const year = ym ? ym[1] : '';
   // 默认把角色卡上「能公开查到」的字段全部列上 —— 宁可查不到留空，也不能不查。
-  // 排除的是隐私与剧情向字段（三围、是否处女、好感度、当前想法、隐患…），
+  // 排除的是隐私与剧情向字段（三围、是否处女、当前想法、隐患…），
   // 那些既查不到也不该由公开资料决定。
   const REAL_FIELDS = [
     '姓名', '性别', '生日', '出生地', '身高', '体重', '种族', '身份', '曾用名',
@@ -10372,7 +10391,7 @@ reg('stopGenerate', async ({ gameId }) => {
   //
   // 一个跟正文完全平行的世界：时间取 world.当前日期时间但不推进，
   // 消息有自己的版本线（线程历史栈），回退/删除/重新生成只影响手机。
-  // 正文一律不知道手机的存在；唯一出去的是「事实」里的好感/信任变化。
+  // 手机交流按现有桥接规则进入正文，后台不对人物情感计分。
 
   /** 单条消息的上限：正常聊天不会超过 100 字，超了就是模型在写小说 */
   const PHONE_CLIP = 100;
@@ -10518,7 +10537,7 @@ const HUMAN_MSG = [
     ].filter(Boolean).join('\n');
   }
 
-  /** 把「事实」落到状态上：只动数值和已有字段，不写任何文本进正文 */
+  /** 手机事实只落明确约定，态度留在对话里。 */
   function applyPhoneFacts(s, npc, 名字, facts) {
     const out = [];
     if (!Array.isArray(facts)) return out;
@@ -10526,14 +10545,6 @@ const HUMAN_MSG = [
       const 类型 = String((f && f.类型) || '').trim();
       const 内容 = String((f && f.内容) || '').trim();
       if (!内容) return;
-      if (类型 === '态度' && npc) {
-        // 只动数值，不改描述 —— 描述是正文的领域
-        const before = Number(npc.好感度);
-        if (Number.isFinite(before)) {
-          const next = Math.max(0, Math.min(100, before + 2));
-          if (next !== before) { out.push(engineDiff(['npcs', (s.npcs || []).indexOf(npc), '好感度'], before, next, 'phone')); npc.好感度 = next; }
-        }
-      }
       if (类型 === '约定' && npc) {
         const prev = String(npc.约定 || '');
         const next = (prev ? prev + '；' : '') + 内容;
@@ -10651,7 +10662,7 @@ const HUMAN_MSG = [
     const rels = feedPeople(s, p).map((npc) => {
       const nm = String(npc.姓名 || npc.名字 || '').trim();
       const r = (s.relationships || []).find((x) => x.对象 === nm);
-      return { 名字: nm, 关系: String(r?.关系 || ''), 近况: String(npc.当前状态 || '').slice(0,40) };
+      return { 名字: nm, 关系: String(relationDetail(r?.关系) || ''), 近况: String(relationDetail(npc.当前状态) || '').slice(0,40) };
     });
     // 在看某个人的朋友圈：只生成那个人自己的动态。
     // 不然模型会按「可发动态的人」列表去挑，生成的是别人的动态，
@@ -12368,7 +12379,7 @@ reg('rebuildSummaries', async ({ gameId }) => {
       '以原文为准，保留各人的动机、语气、情绪变化和关系分寸；不为换文风补写心理原因，不把直说改成试探或反过来。',
       tool ? '调用 game 提交改写后的完整正文。' : '仅输出改写后的完整正文。'];
     const materials = { 玩家行动: userEntry?.body || '', 原文: entry.body, 结果: entry.summary || '',
-      已结算变化: (entry.diffs || []).filter(d => ['number','boolean'].includes(typeof d.to)).map(d => ({ path: d.path, to: d.to })) };
+      已结算变化: (entry.diffs || []).filter(d => !metricPath(d.path) && ['number','boolean'].includes(typeof d.to)).map(d => ({ path: d.path, to: d.to })) };
     const options = { temperature: storyTempOf(s), maxTokens: Math.max(tokOf(s, 'story'), Math.min(65536, Math.ceil(entry.body.length * 1.8))),
       purpose: '正文', shouldStop: () => rn.stop, firstChunkMs: 420000, idleMs: 600000 };
     if (tool) Object.assign(options, { wantTools: true, tools: [{ name: 'game', description: '提交重写正文', parameters: {
@@ -12452,11 +12463,11 @@ reg('rebuildSummaries', async ({ gameId }) => {
       '年龄：' + String(npc0.年龄 == null ? '' : npc0.年龄),
       '生日：' + String(npc0.生日 || ''),
       '身份：' + String(npc0.身份 || ''),
-      '与主角关系：' + String(npc0.与主角关系 || ''),
+      '与主角关系：' + String(relationDetail(npc0.与主角关系) || ''),
       '表性格：' + String(npc0.表性格 || ''),
       '里性格：' + String(npc0.里性格 || ''),
       '背景：' + String(npc0.背景 || ''),
-      '当前状态：' + String(npc0.当前状态 || ''),
+      '当前状态：' + String(relationDetail(npc0.当前状态) || ''),
       '是否处女：' + String(npc0.是否处女 || '（未记录）'),
       '现有性癖：' + (Array.isArray(npc0.性癖) ? npc0.性癖.join('、') : '') + '（请按规则重写，不要照抄）',
       '现有经验：' + (Array.isArray(npc0.经验) ? npc0.经验.join('、') : '') + '（处女／处男一律改成六个部位未涉足）',
@@ -12553,7 +12564,7 @@ reg('rebuildSummaries', async ({ gameId }) => {
       '性别：' + String(npc.性别 || ''),
       '年龄：' + String(npc.年龄 == null ? '' : npc.年龄),
       '身份：' + String(npc.身份 || ''),
-      '当前状态：' + String(npc.当前状态 || ''),
+      '当前状态：' + String(relationDetail(npc.当前状态) || ''),
       '',
       '【最新一段正文】',
       clip,
@@ -12646,7 +12657,8 @@ reg('rebuildSummaries', async ({ gameId }) => {
     if (!s.simulation?.enabled) rollbackDiffs(cpPreview, latest.diffs || []);
     cpPreview.protagonist.是否艺人 = s.protagonist.是否艺人;
     cpPreview.protagonist.cpEpoch = s.protagonist.cpEpoch || 0;
-    const cpPending = s.transcript.find(t=>t.role==='user'&&t.seq===latest.seq)?.weiboActions || [];
+    const originalUser = s.transcript.find(t=>t.role==='user'&&t.seq===latest.seq);
+    const cpPending = originalUser?.weiboActions || [];
     const cpRecalcFrame = await prepareCPFrame(cpPreview, gameId, latest.seq, latest.body, cpPending);
     const cpRecalcContext = cpRecalcFrame.enabled ? '\n' + CP_RULES + cpContext(cpPreview, cpRecalcFrame.facts) + '\n本次CP局势给的是待重算基准；同一正文/微博事件不能再次叠加。' : '';
     const intimacyPreview = JSON.parse(JSON.stringify(s));
@@ -12658,7 +12670,7 @@ reg('rebuildSummaries', async ({ gameId }) => {
     const intimacyRecalcEnabled = intimacyRecalcFrame.enabled;
     const msgs = [
       { role: 'system', content: await settleSystemPrompt(intimacyPromptState, gameId, latest.body) + cpRecalcContext + (s.simulation?.enabled ? '\n' + promptText('simulation',SIMULATION_RULES) + genericHost.context(s) + '\n本次仅重核叙事资料，已确认经营、资金、经验和奖励记录保持不变；不得重报数值事件。' : '') },
-      { role: 'user', content: '本轮正文：\n' + latest.body + '\n\n' +
+      { role: 'user', content: '本轮玩家输入（区分设定更正与角色言行）：\n' + playerSource(originalUser) + '\n\n本轮正文：\n' + latest.body + '\n\n' +
         '【这是重新结算】上一轮的变量结算没成功，所以「当前状态变量」还停在**这一轮之前**的样子 —— ' +
         '那里面写的 舆论／粉丝动态／当前状态／当前想法／穿着 都是旧值。' +
         '请**完全按上面这段正文重新判断**，不要把「当前状态变量」里的旧值当成这一轮的结果：' +
@@ -12752,6 +12764,7 @@ reg('rebuildSummaries', async ({ gameId }) => {
       const intimacyResult = recalculateIntimacy(false); repaired.push(...intimacyResult.diffs); diagnostics.push(...intimacyResult.issues);
       repairPhone(repaired);
       latest.diffs = (latest.diffs || []).concat(repaired);
+      if (!res2.stopped && !isTruncated(res2.finish)) recordFeelings(s,latest,originalUser,sj.feelingEvidence);
       latest.summary = String(safe.summary || latest.summary || '');
       latest.options = pickOptions(safe.options, latest.options);
       refreshRecalculatedIssues(s,latest,{diagnostics});
@@ -12772,6 +12785,7 @@ reg('rebuildSummaries', async ({ gameId }) => {
     latest.summary = String(sj.summary || '');
     latest.options = pickOptions(sj.options, latest.options);
     applyDiffs(s, diffs);
+    if (!res2.stopped && !isTruncated(res2.finish)) recordFeelings(s,latest,originalUser,sj.feelingEvidence);
     repairPhone(diffs);
     const fanRejected = diagnostics.some(d=>d.path?.[0]==='粉丝动态');
     if (Object.hasOwn(compatibility.update,'粉丝动态') && !fanRejected) {
@@ -13013,6 +13027,7 @@ reg('rebuildSummaries', async ({ gameId }) => {
         return out.length ? out.join('\n\n') : '（这几轮不存在）';
       }
       if (name === 'list_chars') {
+        s = promptState(s);
         const rows = [];
         const p = s.protagonist || {};
         rows.push('主角：' + [p.姓名, p.性别, p.身份].filter(Boolean).join(' · '));
@@ -13038,7 +13053,7 @@ reg('rebuildSummaries', async ({ gameId }) => {
       if (name === 'get_state') {
         const path = String(a.path || '').trim();
         if (!path) return '（path 是空的）';
-        const v = getByDotPath(s, path);
+        const v = getByDotPath(promptState(s), path);
         if (v === undefined) return '（没有这个路径：' + path + '）';
         const txt = typeof v === 'string' ? v : JSON.stringify(v, null, 2);
         return txt.length > 3000 ? txt.slice(0, 3000) + '\n（已截断）' : txt;
@@ -13831,7 +13846,7 @@ reg('importCommit', async ({ gameId }) => {
     hist.forEach((m) => { if (String(m.content || '').trim()) msgs.push(m); });
     const index = transcriptIndex(s, agentOn);
     const background = agentOn ? [] : [
-      plainOracleBackground(s, [...history.slice(-6).filter(m=>m.role==='user').map(m=>m.content),say].join('\n').slice(-6000)),
+      plainOracleBackground(promptState(s), [...history.slice(-6).filter(m=>m.role==='user').map(m=>m.content),say].join('\n').slice(-6000)),
       recentBodies(s,recentRounds(s)),
     ];
     const content = [index,...background,'【玩家本次提问】\n'+say].filter(Boolean).join('\n\n');

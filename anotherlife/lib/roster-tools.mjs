@@ -1,3 +1,4 @@
+import {relationDetail, retiredMetric} from './relationship-fields.mjs';
 const own = (object, key) => Object.prototype.hasOwnProperty.call(object || {}, key);
 const object = value => value != null && typeof value === 'object' && !Array.isArray(value);
 const copy = value => value === undefined ? undefined : JSON.parse(JSON.stringify(value));
@@ -39,7 +40,7 @@ export function rosterAge(actor, sceneDate = '') {
 
 export function rosterMissing(actor, relation = {}) {
   const wear = object(actor?.穿着) ? Object.values(actor.穿着).some(slot => rosterText(slot?.物品)) : false;
-  const relationText = rosterText(actor?.与主角关系 || relation?.关系 || relation?.当前状况);
+  const relationText = rosterText(actor?.与主角关系 || relation?.关系 || relationDetail(relation?.当前状况));
   return {
     name: !rosterName(actor),
     identity: !rosterText(actor?.身份),
@@ -139,7 +140,7 @@ function setAt(actor, path, value) {
 
 function collectConflicts(primary, other, primaryId, otherId, path, map) {
   for (const key of new Set([...Object.keys(primary || {}), ...Object.keys(other || {})])) {
-    if (key === 'actorId') continue;
+    if (key === 'actorId' || !path.length && retiredMetric(key)) continue;
     const a = primary?.[key], b = other?.[key], next = [...path, key];
     if (object(a) && object(b)) collectConflicts(a, b, primaryId, otherId, next, map);
     else if (a !== undefined && b !== undefined && !Array.isArray(a) && !Array.isArray(b) && !same(a, b)) {

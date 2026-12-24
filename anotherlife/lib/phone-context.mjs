@@ -1,3 +1,4 @@
+import {withoutMetrics} from './relationship-fields.mjs';
 import { readNpcProfile } from './npc-profile.mjs';
 import { isExcludedFromContext } from './context-exclusion.mjs';
 // 手机上下文只读取现有资料，不生成或回写人物事实。
@@ -6,14 +7,15 @@ const list=v=>Array.isArray(v)?v:[];
 export function phoneRelation(state,npc,name){
   const nm=text(name)||text(npc?.姓名)||text(npc?.名字);
   const matches=list(state?.relationships).filter(r=>text(r?.对象)===nm&&nm);
-  const record=matches.find(r=>text(r.关系))||matches[0]||null;
-  return{record,relation:text(record?.关系)||text(npc?.与主角关系)};
+  const record=withoutMetrics(matches.find(r=>text(r.关系))||matches[0]||null);
+  return{record,relation:text(record?.关系)||text(withoutMetrics(npc)?.与主角关系)};
 }
 function personality(npc){
   const p=npc?.性格;
   const fixed=readNpcProfile(npc);return{outer:fixed.表性格,inner:fixed.里性格,general:text(p)};
 }
 export function phoneCharacterContext(state,npc,name){
+  npc=withoutMetrics(npc);
   const nm=text(name)||text(npc?.姓名)||text(npc?.名字),r=phoneRelation(state,npc,nm),p=personality(npc),out=[];
   if(nm)out.push('【角色】'+nm);
   if(text(npc?.身份))out.push('身份：'+text(npc.身份));
@@ -30,8 +32,6 @@ export function phoneCharacterContext(state,npc,name){
   if(text(npc?.当前想法))out.push('私下想法，仅供扮演参考：'+text(npc.当前想法));
   const health=[text(npc?.健康状况),Array.isArray(npc?.疾病与伤病)?npc.疾病与伤病.map(text).filter(Boolean).join('、'):text(npc?.疾病与伤病)].filter(Boolean).join('；');
   if(health)out.push('已记录身体状况，仅供扮演参考：'+health);
-  const values=[];for(const k of['好感度','信任度','欲望']){const v=r.record?.[k]??npc?.[k];if(v!==null&&v!==undefined&&v!==''&&Number.isFinite(Number(v)))values.push(k+' '+Number(v))}
-  if(values.length)out.push('关系数值：'+values.join(' · '));
   return out.join('\n');
 }
 export function phoneMissingPersonality(members){
