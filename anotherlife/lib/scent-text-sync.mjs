@@ -1,3 +1,4 @@
+import {nameMention} from './scene-presence.mjs';
 import { createHash } from 'node:crypto';
 
 const PARTS = ['内衣', '内裤', '袜子'];
@@ -29,14 +30,14 @@ function slots(state) {
 export function captureScentTextState(state) {
   return new Map(slots(state).map(row => [row.key, { fingerprint: row.fingerprint, strength: row.strength, hours: row.hours, item: String(row.slot.物品), textHash: digest(row.slot.气味), meta: clone(row.slot._scentTextSync) }]));
 }
-export function planScentTextSync(state, { before = new Map(), beforeEngine = new Map(), body = '', force = false, seq = 0, onlyPaths } = {}) {
+export function planScentTextSync(state, { before = new Map(), beforeEngine = new Map(), body = '', present, force = false, seq = 0, onlyPaths } = {}) {
   if (!state.config?.scentByAI) return [];
   const rows = [];
   const allowed = Array.isArray(onlyPaths) ? new Set(onlyPaths.map(path => JSON.stringify(path))) : null;
   for (const row of slots(state)) {
     if (allowed && !allowed.has(JSON.stringify(row.base))) continue;
     const name = String(row.actor.姓名 || '');
-    if (!force && !(row.base[0] === 'protagonist' || (name && String(body).includes(name)))) continue;
+    if (!force && !(row.base[0] === 'protagonist' || (present ? present.has(name.trim()) : nameMention(body,name)))) continue;
     const old = before.get(row.key), model = beforeEngine.get(row.key);
     // 只使用可信的轮前元数据，不接受模型传来的“已同步”标记。
     const meta = old?.meta;

@@ -1,3 +1,4 @@
+import {nameMention} from './scene-presence.mjs';
 import { assertSafePath, assertSafeValue } from './runtime-core.mjs';
 
 export const BASIC_WEAR_KEYS = ['头部', '上衣', '下衣', '袜子', '鞋子', '饰品'];
@@ -104,11 +105,11 @@ export function wardrobeReviewDiff(state, update) {
   meta.wardrobes = ready;
   return { path: ['story', 'dataCompletion'], to: meta };
 }
-export function wardrobeTasks(state, body = '') {
+export function wardrobeTasks(state, body = '', present) {
   const ready = state.story?.dataCompletion?.wardrobes || {};
   return [{ kind: 'protagonist', n: state.protagonist }, ...(state.npcs || []).map((n) => ({ kind: 'npc', n }))]
     .filter(({ n }) => n && String(n.姓名 || '').trim())
-    .filter(({ kind, n }) => kind === 'protagonist' || n.重要 === true || (Number(state.story?.current_message_index) || 0) - (Number(n.最近出场) || 0) <= 20 || String(body).includes(String(n.姓名)))
+    .filter(({ kind, n }) => kind === 'protagonist' || n.重要 === true || (Number(state.story?.current_message_index) || 0) - (Number(n.最近出场) || 0) <= 20 || (present ? present.has(String(n.姓名).trim()) : nameMention(body,n.姓名)))
     .sort((a, b) => Number(b.kind === 'protagonist') - Number(a.kind === 'protagonist') || Number(b.n.重要 === true) - Number(a.n.重要 === true) || (Number(b.n.最近出场) || 0) - (Number(a.n.最近出场) || 0))
     .filter(({ kind, n }) => !ready[wardrobeKey(kind, n.姓名)] && !hasReviewedWear(n.穿着))
     .map(({ kind, n }) => ({ key: wardrobeKey(kind, n.姓名), kind, 姓名: n.姓名, 性别: n.性别 || '', 年龄: n.年龄 ?? '', 身份: n.身份 || '', 穿着: basicWear(n.穿着) }));
@@ -127,9 +128,9 @@ function detailedHome(x) {
 function homeClues(text) {
   return [...String(text).matchAll(/[\u4e00-\u9fa5A-Za-z0-9]{2,18}(?:花园|公寓|小区|别墅)/g)].map((m) => m[0].replace(/^.*(?:在|是|叫|位于)/u, '')).filter((x) => x.length > 2);
 }
-export function completionPlan(state, body = '', seq = 0, force = false) {
+export function completionPlan(state, body = '', seq = 0, force = false, present) {
   const attempted = state.story?.dataCompletion?.attempted || {};
-  const wards = wardrobeTasks(state, body).filter((x) => force || !attempted['wear:' + x.key]);
+  const wards = wardrobeTasks(state, body, present).filter((x) => force || !attempted['wear:' + x.key]);
   const prior = (state.transcript || []).filter((x) => x.role === 'assistant').slice(-8).map((x) => ({ seq: x.seq, text: businessEvidence(x.body) }));
   if (body) prior.push({ seq, text: businessEvidence(body) });
   const events = [];

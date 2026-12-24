@@ -1934,7 +1934,7 @@ return {...createLyricViews(React),css:LYRIC_CSS,useLyrics,mark:lyricMark};
       '.sim-fold{margin-top:6px;border:1px solid var(--sim-bd);border-radius:6px;padding:6px 8px;background:var(--sim-bg)}',
       '.sim-fold>summary{cursor:pointer;color:var(--sim-t2);font-size:var(--sim-fs-1);user-select:none}',
       '.sim-fold-body{margin-top:6px;white-space:pre-wrap;color:var(--sim-t2);font-size:var(--sim-fs-2)}',
-      '.sim-dg{margin:0 0 8px}',
+      '.sim-dg{margin:0 0 8px;min-width:0;overflow-wrap:anywhere}',
       '.sim-snap-list{display:flex;flex-direction:column;gap:6px;margin-top:10px}',
       '.sim-snap-modal{max-width:420px;width:min(420px,86vw)}',
       '.sim-snap-mh{font-weight:600;font-size:var(--sim-fs-4);margin-bottom:4px}',
@@ -1961,7 +1961,8 @@ return {...createLyricViews(React),css:LYRIC_CSS,useLyrics,mark:lyricMark};
       '.sim-dg:last-child{margin-bottom:0}',
       '.sim-dg-h{font-size:var(--sim-fs-2);color:var(--sim-t3);font-weight:600;margin-bottom:3px}',
       '.sim-df{display:flex;gap:8px;align-items:baseline;padding:2px 0;font-size:var(--sim-fs-3);line-height:1.7;flex-wrap:wrap}',
-      '.sim-df .k{flex:0 0 auto;color:var(--sim-t2);min-width:64px}',
+      '.sim-df .k{flex:0 1 auto;color:var(--sim-t2);min-width:0;max-width:100%;overflow-wrap:anywhere}',
+      '@media(max-width:540px){.sim-fact,.sim-fact-b,.sim-df{min-width:0}.sim-df{gap:2px;padding:5px 0}.sim-df .k,.sim-df .v{flex-basis:100%}}',
       '.sim-df .v{flex:1 1 200px;min-width:0;word-break:break-all;white-space:pre-wrap;line-height:1.65}',
       '.sim-df.add .v{color:#3f9d6a}',
       '.sim-df.del .v{color:#d9534f}',
@@ -3051,6 +3052,7 @@ async function receiveStateReply(response, {read, release, timeoutMs = 20000, sa
          * 返回 [{ group, label, from, to }]，直接喂给现有的渲染。
          */
         function expandArrayDiff(d, st) {
+          if (d.path?.length !== 1) return null;
           const want = (d && d.path && d.path[0]) || '';
           if (want !== 'npcs' && want !== 'relationships' && want !== '物品' && want !== '技能') return null;
           const before = Array.isArray(d.from) ? d.from : Array.isArray(d._prev) ? d._prev : [];
@@ -3076,18 +3078,19 @@ async function receiveStateReply(response, {read, release, timeoutMs = 20000, sa
           mapB.forEach((now, k) => {
             const old = mapA.get(k);
             if (!old || now == null || old == null || typeof now !== 'object') return;
-            Object.keys(now).forEach((f) => {
-              // 下划线开头的是内部记账用的（如袜子换没换的双）、不给人看
+            new Set([...Object.keys(old), ...Object.keys(now)]).forEach((f) => {
+              // 内部字段留给回退
               if (String(f).charAt(0) === '_') return;
               const ov = old[f];
               const nv = now[f];
               if (JSON.stringify(ov) === JSON.stringify(nv)) return;
-              out.push({ group: k, label: f, from: fmtVal(ov), to: fmtVal(nv) });
+              if (f === '穿着') wearRows([f],ov,nv,(p,from,to)=>out.push({group:k,label:p.join(' · '),from,to}));
+              else if (f !== '最近出场') out.push({ group: k, label: f, from: fmtVal(detailValue(ov)), to: fmtVal(detailValue(nv)) });
             });
           });
-          return out.length ? out : null;
+          return before.length || after.length ? out : null;
         }
-        
+
         /**
          * 把 diff 的 JSON 路径翻译成人能读的分组与标签。
          *   npcs.0.好感              → 分组「田曦薇」 标签「好感」
@@ -3122,51 +3125,87 @@ async function receiveStateReply(response, {read, release, timeoutMs = 20000, sa
           return { group: group, label: label || '值' };
         }
 
-        /**
-         * 结算详情：把这一轮的 diffs 按「谁」分组，每条写成 标签 旧值 → 新值。
-         * 新增用「＋」开头、删除用「−」开头 —— 比 空 → 值 好认。
-         */
-        /**
-         * 结算详情：按「谁」分组，每条写成 标签 旧值 → 新值。
-         *
-         * 数组型 diff（整个 npcs / relationships 换成新的）先摊开成
-         * 「新增、移除、某人某字段变了」三类，否则界面上就是一整串名字。
-         */
-        function SettleDetail(diffs, st) {
-          // 第一步：把数组 diff 摊平
-          const flat = [];
-          diffs.forEach((d, i) => {
-            const ex = expandArrayDiff(d, st);
+        // 只做显示投影：历史差分、计时和撤销所用的旧值始终不动。
+        const detailHidden = new Set(['_当前状态追踪','_状态追踪','_自察追踪','_lastDh','_收支结算月','_scentTextSync','_上一双']);
+        const storyHidden = new Set(['sockTick','fanTick','underSeedV1','underSeedV2','dataCompletion']);
+        function detailValue(value) {
+          if (Array.isArray(value)) return value.map(detailValue);
+          if (!value || typeof value !== 'object') return value;
+          return Object.fromEntries(Object.entries(value).filter(([k])=>!detailHidden.has(k) && !storyHidden.has(k) && k !== '穿着小时').map(([k,v])=>[k,detailValue(v)]));
+        }
+        function wearRows(path, before, after, add) {
+          const record = v => v && typeof v === 'object' && !Array.isArray(v);
+          if (path.length <= 2 && (record(before) || record(after))) {
+            // 兼容旧档中直接以字符串存放的衣物。
+            const slot = v => record(v) ? v : v && path.length === 2 ? {物品:v} : {};
+            const a = slot(before), b = slot(after);
+            for (const k of new Set([...Object.keys(a),...Object.keys(b)])) {
+              if (!k.startsWith('_') && k !== '穿着小时') wearRows([...path,k],a[k],b[k],add);
+            }
+          } else if (path.at(-1) !== '穿着小时' && !detailHidden.has(path.at(-1))) {
+            const show = v => path.at(-1)==='穿着时长' && typeof v==='string'
+              ? v.replace(/^(\d+) 天 24 小时$/,(_,days)=>(Number(days)+1)+' 天') : fmtVal(detailValue(v));
+            add(path,show(before),show(after));
+          }
+        }
+
+        function settlementRows(diffs, st) {
+          const rows = [], wear = new Map();
+          function add(m, from, to, kind) {
+            if (from === to) return;
+            rows.push({m, d:{from:from || undefined,to,kind}, i:rows.length});
+          }
+          for (const d of diffs || []) {
+            const p = d?.path;
+            if (!Array.isArray(p) || !p.length || p.some(k=>detailHidden.has(k)) ||
+                (p[0]==='story' && storyHidden.has(p[1])) || (p[0]==='npcs' && p[2]==='最近出场')) continue;
+            const ex = expandArrayDiff(d,st);
             if (ex) {
-              ex.forEach((x, k) => flat.push({ d: { path: (d.path || []).concat(["__ex" + k]), from: x.from, to: x.to, __ex: x }, m: null, i: i + "-" + k }));
-            } else {
-              flat.push({ d: d, m: null, i: i });
+              for (const x of ex) add({group:x.group,label:x.label},x.from,x.to,x.kind);
+              continue;
             }
-          });
-          
+            const old = d.from !== undefined ? d.from : d._prev;
+            const pos = p.indexOf('穿着');
+            if (pos < 0) {
+              const a=detailValue(old), b=detailValue(d.to);
+              let from=fmtVal(a), to=fmtVal(b);
+              if (from && from===to && JSON.stringify(a)!==JSON.stringify(b) && typeof b==='object') {
+                from=JSON.stringify(a); to=JSON.stringify(b);
+              }
+              add(diffMeta(d,st),from,to); continue;
+            }
+            wearRows(p.slice(pos),old,d.to,(suffix,from,to)=>{
+              // 整套更新后引擎可能再改同一个字段；按实际路径合并为轮前 → 轮末。
+              const path=p.slice(0,pos).concat(suffix), key=JSON.stringify(path);
+              if (!wear.has(key)) wear.set(key,{path,from,to});
+              else wear.get(key).to=to;
+            });
+          }
+          for (const {path,from,to} of wear.values()) add(diffMeta({path},st),from,to);
+          return rows;
+        }
+
+        function SettleDetail(rows) {
           const groups = [];
-          const index = {};
-          flat.forEach((x) => {
-            const m = x.d.__ex
-              ? { group: x.d.__ex.group, label: x.d.__ex.label }
-              : diffMeta(x.d, st);
-            if (!index[m.group]) {
-              index[m.group] = { name: m.group, rows: [] };
-              groups.push(index[m.group]);
+          const index = new Map();
+          for (const x of rows) {
+            const name = x.m.group;
+            if (!index.has(name)) {
+              const group = {name,rows:[]};
+              index.set(name,group);
+              groups.push(group);
             }
-            index[m.group].rows.push({ d: x.d, m: m, i: x.i });
-          });
-          
+            index.get(name).rows.push(x);
+          }
+
           return groups.map((g) =>
             h(
               'div',
               { className: 'sim-dg', key: 'g-' + g.name },
               h('div', { className: 'sim-dg-h' }, g.name),
               g.rows.map((x) => {
-                const hasFrom = x.d.from !== undefined || x.d._prev !== undefined;
-                const f = fmtVal(x.d.from !== undefined ? x.d.from : x.d._prev);
-                const t = fmtVal(x.d.to);
-                const kind = (x.d.__ex && x.d.__ex.kind) || '';
+                const { from: f, to: t, kind } = x.d;
+                const hasFrom = f !== undefined;
                 const isNew = kind === 'add' || (!hasFrom && t !== '');
                 const isDel = kind === 'del' || (t === '' && hasFrom);
                 return h(
@@ -12089,6 +12128,7 @@ const applyBirth = (text) => setProtagMany({ 生日: text });
            * key 由函数内部挂到最外层元素上（数组子元素需要 key）。
            */
           function EntryView({ t, av, key }) {
+            const visibleChanges = t.role === 'assistant' ? settlementRows(t.diffs, state) : [];
             const editing = editingKey === t.role + '-' + t.seq;
             return h(
               'div',
@@ -12200,13 +12240,13 @@ const applyBirth = (text) => setProtagMany({ 生日: text });
                       h(
                         'details',
                         { className: 'sim-fact' },
-                        h('summary', null, '结算详情' + (t.diffs && t.diffs.length ? '（' + t.diffs.length + ' 项）' : '')),
+                        h('summary', null, '结算详情' + (visibleChanges.length ? '（' + visibleChanges.length + ' 项）' : '')),
                         h(
                           'div',
                           { className: 'sim-fact-b' },
-                          t.diffs && t.diffs.length
-                            ? SettleDetail(t.diffs, state)
-                            : '（本轮无变化）'
+                          visibleChanges.length
+                            ? SettleDetail(visibleChanges)
+                            : '（本轮无可见变化）'
                         )
                       )
                     )

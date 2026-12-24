@@ -1,3 +1,4 @@
+import {nameMention} from './scene-presence.mjs';
 import {contextTranscript} from './context-exclusion.mjs';
 import {retiredMetric, relationDetail, withoutMetrics, gradeFields, relationshipLists} from './relationship-fields.mjs';
 const text = x => String(x ?? '').trim();
@@ -84,13 +85,25 @@ function health(p,add) {
   }
   return out;
 }
+// 只在模型投影上剔除穿着同步依据；不修改输入、合并源或回退记录。
+function promptActor(actor) {
+  const out=withoutMetrics(actor);
+  if (!out?.穿着 || typeof out.穿着!=='object' || Array.isArray(out.穿着)) return out;
+  out.穿着={...out.穿着};
+  for (const [part,value] of Object.entries(out.穿着)) {
+    if (!value || typeof value!=='object' || Array.isArray(value)) continue;
+    const {_scentTextSync,_上一双,...slot}=value;
+    out.穿着[part]=slot;
+  }
+  return out;
+}
 export function promptState(s) {
   const protagonist = health(s.protagonist || {});
   if (protagonist.当前地点 && s.world?.当前地点) {
     if (protagonist.当前地点 !== s.world.当前地点) protagonist.主角位置记录待核实 = protagonist.当前地点;
     delete protagonist.当前地点;
   }
-  return {...s,protagonist:withoutMetrics(protagonist),npcs:(s.npcs||[]).map(withoutMetrics),relationships:(s.relationships||[]).map(withoutMetrics)};
+  return {...s,protagonist:promptActor(protagonist),npcs:(s.npcs||[]).map(promptActor),relationships:(s.relationships||[]).map(withoutMetrics)};
 }
 export function settlementRoster(s,body='') {
   const turns = contextTranscript(s).filter(t=>t.role==='assistant').slice(-10);
@@ -104,7 +117,7 @@ export function settlementRoster(s,body='') {
   }
   for (const n of s.npcs || []) {
     const nm = name(n), link = links.get(nm);
-    if (!nm || !(full.has(nm) || n.重要 === true || family.includes(nm) || /父亲|母亲|兄弟|姐妹|配偶|夫妻|子女|丈夫|妻子/.test(text(link?.关系 || n.与主角关系)) || recent.includes(nm) || Number(n.最近出场) >= Number(s.story?.current_message_index)-10)) continue;
+    if (!nm || !(full.has(nm) || n.重要 === true || family.includes(nm) || /父亲|母亲|兄弟|姐妹|配偶|夫妻|子女|丈夫|妻子/.test(text(link?.关系 || n.与主角关系)) || nameMention(recent,nm) || Number(n.最近出场) >= Number(s.story?.current_message_index)-10)) continue;
     full.add(nm);
     const fields = [];
     if (blank(n.身份)) fields.push('身份');
@@ -114,7 +127,7 @@ export function settlementRoster(s,body='') {
   // 在原槽位投影。重点关系总是完整；其余按最近出场排序，超出常规名额的保留核心字段。
   const activity = new Map((s.npcs||[]).map(n=>[name(n),Number(n?.最近出场)||0]));
   const linksByRank = (s.relationships||[]).map((r,i)=>({i,last:activity.get(name(r)) || 0,
-    priority:!!(r?.重要 || family.includes(name(r)) || full.has(name(r)) || recent.includes(name(r)))}));
+    priority:!!(r?.重要 || family.includes(name(r)) || full.has(name(r)) || nameMention(recent,name(r)))}));
   linksByRank.sort((a,b)=>Number(b.priority)-Number(a.priority) || b.last-a.last || b.i-a.i);
   const keep = new Set(linksByRank.filter((row,i)=>i<40 || row.priority).map(row=>row.i));
   const relationships = (s.relationships || []).map((r,i) => {

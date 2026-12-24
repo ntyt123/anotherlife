@@ -18,7 +18,7 @@ import { createGenericHost } from './lib/generic-host.mjs';
 import { SIMULATION_UPDATE_SCHEMA, SIMULATION_RULES, updateSimulationSettings, normalizeSimulation } from './lib/generic-simulation.mjs';
 import { INITIAL_LOCATION_RULES, sanitizeInitialLocations } from './lib/initial-location.mjs';
 import { isAdult, ADULT_AGE } from './lib/adulthood.mjs';
-import { scentStepHours, isAdultScentActor } from './lib/scent-clock.mjs';
+import { scentStepHours, isAdultScentActor, advanceWearHours, humanSockHours, advanceStrength } from './lib/scent-clock.mjs';
 import { APPEARANCE_RULES, APPEARANCE_SCHEMA, assertGeneratedAppearances, cleanGeneratedAppearanceNotes, stripAppearanceMeta, appearanceBasis } from './lib/appearance.mjs';
 import { OCCUPATION_RULES, NPC_PROFILE_RULES, NPC_PROFILE_GENERATION_RULES, NPC_PROFILE_SCHEMA, NPC_PROFILE_FIELDS, npcProfileTasks, npcProfileTool, inspectNpcProfiles, readNpcProfile, protectNpcProfileUpdate, protectNpcProfileExtras, reconcileNpcProfileIssues, refreshNpcProfileIssues, npcProfileAuditDiff } from './lib/npc-profile.mjs';
 import { feedStorySnapshot, recordFeedOperation, findFeedOperation } from './lib/feed-story.mjs';
@@ -48,6 +48,7 @@ import { createSerialQueue, createReplyStore, readJsonFile, assertSafePath, isSa
 import {plainStoryFallback} from './lib/story-fallback.mjs';
 import {mergeActorGroup,isProtagonistEntry} from './lib/roster-tools.mjs';
 import {withoutMetrics, relationDetail} from './lib/relationship-fields.mjs';
+import {SCENE_RULE, SCENE_SCHEMA, sceneNames, nameMention} from './lib/scene-presence.mjs';
 import {FEELING_SCHEMA, FEELING_RULE, recordFeelings, selectedFeelings, playerSource} from './lib/feeling-evidence.mjs';
 import {metricPath,promptState,settlementRoster,routeFields,carePlan} from './lib/save-care.mjs';
 import {storyProfiles, joinRelationship, distinctStoryEntries, nonempty} from './lib/story-profiles.mjs';
@@ -87,7 +88,7 @@ const REV = (() => {
   try {
     const version = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version;
     const hash = createHash('sha256');
-    for (const name of ['index.mjs', 'lib/data-quality.mjs', 'lib/lyrics.mjs', 'lib/planning.mjs', 'lib/message-actions.mjs', 'lib/oracle-context.mjs', 'lib/save-care.mjs', 'lib/story-profiles.mjs', 'lib/relationship-fields.mjs', 'lib/feeling-evidence.mjs', 'lib/runtime-core.mjs', 'lib/story-parser.mjs', 'lib/weibo-core.mjs', 'lib/state-transactions.mjs', 'lib/data-integrity.mjs', 'lib/phone-core.mjs', 'lib/initial-data.mjs', 'lib/feed-core.mjs', 'lib/wardrobe-repair.mjs', 'lib/writing-style-core.mjs', 'lib/writing-style-host.mjs', 'lib/scent-text-sync.mjs']) hash.update(readFileSync(new URL('./' + name, import.meta.url), 'utf8').replace(/\r\n/g, '\n'));
+    for (const name of ['index.mjs', 'lib/scene-presence.mjs', 'lib/data-quality.mjs', 'lib/lyrics.mjs', 'lib/planning.mjs', 'lib/message-actions.mjs', 'lib/oracle-context.mjs', 'lib/save-care.mjs', 'lib/story-profiles.mjs', 'lib/relationship-fields.mjs', 'lib/feeling-evidence.mjs', 'lib/runtime-core.mjs', 'lib/story-parser.mjs', 'lib/weibo-core.mjs', 'lib/state-transactions.mjs', 'lib/data-integrity.mjs', 'lib/phone-core.mjs', 'lib/initial-data.mjs', 'lib/feed-core.mjs', 'lib/wardrobe-repair.mjs', 'lib/writing-style-core.mjs', 'lib/writing-style-host.mjs', 'lib/scent-text-sync.mjs']) hash.update(readFileSync(new URL('./' + name, import.meta.url), 'utf8').replace(/\r\n/g, '\n'));
     return 'host-v71-' + version + '-' + hash.digest('hex').slice(0, 12);
   } catch { return 'host-v71-source-unavailable'; }
 })();
@@ -672,7 +673,12 @@ async function avatarFromFile(name) {
     return STORE_DIR + 'simulator-' + safeId(gameId) + '.bak.json';
   }
 
-  function normalizeWear(old) {
+  function omitEmptyMaleSock(wear, sex) {
+    if (String(sex || '').includes('男') && wear?.袜子?.气味 === '') delete wear.袜子.气味;
+    return wear;
+  }
+
+  function normalizeWear(old, sex) {
     const blank = { 物品: '', 稀有度: '', 状态: '', 气味: '', 简介: '' };
     const out = {};
     WEAR_KEYS.forEach((k) => {
@@ -681,7 +687,7 @@ async function avatarFromFile(name) {
       else if (typeof v === 'string') out[k] = Object.assign({}, blank, { 物品: v });
       else out[k] = Object.assign({}, blank);
     });
-    return out;
+    return omitEmptyMaleSock(out,sex);
   }
 
   function migrateTags(p) {
@@ -3520,15 +3526,6 @@ function purgeOldScent(s) {
   return out;
 }
 
-function humanSockHours(h) {
-  const n = Number(h) || 0;
-  if (n < 1) return '刚换上';
-  if (n < 24) return Math.round(n) + ' 小时';
-  const d = Math.floor(n / 24);
-  const r = Math.round(n - d * 24);
-  return r ? d + ' 天 ' + r + ' 小时' : d + ' 天';
-}
-
 /**
  * 每轮结算后推进「穿着中」的袜子气味强度。
  *
@@ -3674,7 +3671,7 @@ function applyFanDeltas(s, changes, now) {
 function ensureWear(s) {
   (Array.isArray(s && s.npcs) ? s.npcs : []).forEach(function (n) {
     if (!n || typeof n !== 'object') return;
-    n.穿着 = normalizeWear(n.穿着 || {});
+    n.穿着 = normalizeWear(n.穿着 || {}, n.性别);
   });
   return s;
 }
@@ -4008,13 +4005,13 @@ function guessUnderSlot(owner, key) {
   return Object.assign(底, { 强度: 强度, 小时: 小时 });
 }
 
-function tickUnderScent(s, dh, body) {
+function tickUnderScent(s, dh, body, present) {
   // 气味文本归谁写：默认引擎（scE-lines 整句库），开了开关就交给模型
   const byAI = !!(s.config && s.config.scentByAI);
   const out = [];
   const bodyText = String(body || '');
   const list = [];
-  list.push({ owner: s.protagonist, base: [] });
+  list.push({ owner: s.protagonist, base: ['protagonist'] });
   (Array.isArray(s.npcs) ? s.npcs : []).forEach((n, i) => list.push({ owner: n, base: ['npcs', i] }));
 
   // ── 一次性迁移：把上一版补的「0 / 刚换上」换成按角色哈希出来的初值 ──
@@ -4129,14 +4126,16 @@ function tickUnderScent(s, dh, body) {
       // ① 累加：只在时间推进时
       if (!(scentStepHours(dh) > 0)) return;
       // 不在场就不跟时间走（跟袜子一个道理：我们不知道她换没换）
-      const who = String(owner.姓名 || '').trim();
-      if (bodyText && who.length >= 2 && bodyText.indexOf(who) < 0) return;
+      const who = String(owner.姓名 || owner.名字 || '').trim();
+      if (present && owner !== s.protagonist) {
+        if (!present.has(who)) return;
+      } else if (bodyText && who.length >= 2 && !nameMention(bodyText,who)) return;
       const dhEff = scentStepHours(dh);
       const rate = 100 / full;
       const before = Number(slot.气味强度) || 0;
       const beforeH = Number(slot.穿着小时) || 0;
-      const after = Math.min(100, Math.round((before + dhEff * rate) * 10) / 10);
-      const afterH = Math.min(160, Math.round((beforeH + dhEff) * 10) / 10);
+      const after = advanceStrength(before,beforeH,dhEff,rate);
+      const afterH = advanceWearHours(beforeH, dhEff);
       if (after !== before) {
         out.push(engineDiff(base.concat(['穿着', key, '气味强度']), before, after, 'underscent'));
         slot.气味强度 = after;
@@ -4338,7 +4337,7 @@ function engineDiff(path, before, after, tag) {
  */
 const CURRENT_STATE_TTL = 24;   // 小时
 
-function tickCurrentState(s, dh, body) {
+function tickCurrentState(s, dh, body, present) {
   const out = [];
   if (!(dh > 0)) return out;
   const text = String(body || '');
@@ -4351,14 +4350,13 @@ function tickCurrentState(s, dh, body) {
     const cur = String(n.当前状态 || '');
     const nm = String(n.姓名 || n.名字 || '').trim();
     const rec = meta[key];
-    // 正文提到她 = 这一轮在场，状态是新的，计时归零
-    const mentioned = nm.length >= 2 && text.indexOf(nm) >= 0;
+    const mentioned = present ? present.has(nm) : nm.length >= 2 && nameMention(text,nm);
     if (!rec || rec.文本 !== cur || mentioned) {
       meta[key] = { 文本: cur, 时: 0 };
       return;
     }
     if (!cur) return;
-    const 已过 = (Number(rec.时) || 0) + dh;
+    const 已过 = Math.round(((Number(rec.时) || 0) + dh) * 60) / 60;
     if (已过 >= CURRENT_STATE_TTL) {
       out.push(engineDiff(['npcs', i, '当前状态'], cur, '', 'cstate'));
       n.当前状态 = '';
@@ -4485,7 +4483,7 @@ function tickBodyState(s, dh) {
   return out;
 }
 
-function tickSockScent(s, body) {
+function tickSockScent(s, body, present) {
     s._lastDh = 0;
   // 气味文本归谁写：默认引擎（scE-lines 整句库），开了开关就交给模型
   const byAI = !!(s.config && s.config.scentByAI);
@@ -4509,11 +4507,16 @@ function tickSockScent(s, body) {
         // 设成 undefined 而不是 0/''：JSON 序列化时键会消失，
         // 界面上 Number.isFinite(NaN) 也不成立 —— 胶囊上的浓度环就不会画出来。
         if (w0[k] === undefined) return;
+        if (k === '气味' && w0[k] === '') { delete w0[k]; return; }
         out.push(engineDiff(['npcs', i, '穿着', '袜子', k], w0[k], undefined, 'male'));
         delete w0[k];
       });
     });
 
+    const active = actor => {
+      const name = String(actor.姓名 || actor.名字 || '').trim();
+      return present ? present.has(name) : !body || (name.length >= 2 && nameMention(body,name));
+    };
     // ⓪ 老数据补初始值（不依赖时间基准，第一轮就补上）
     npcs.forEach((n, i) => {
       if (!isAdultScentActor(n, sceneTimeOf(s.world))) return;
@@ -4538,7 +4541,7 @@ function tickSockScent(s, body) {
         // 顺手把「穿着多久」也对齐一次：导入的旧存档里这一行常是模型写的
         //（「半日」「多日未换」），跟引擎累加的 穿着小时 对不上。
         const hvNow = Number(w.穿着小时);
-        if (Number.isFinite(hvNow) && hvNow > 0) {
+        if (active(n) && Number.isFinite(hvNow) && hvNow > 0) {
           const durNow = humanSockHours(hvNow);
           if (String(w.穿着时长 || '') !== durNow) {
             out.push(engineDiff(['npcs', i, '穿着', '袜子', '穿着时长'], String(w.穿着时长 || ''), durNow));
@@ -4576,15 +4579,12 @@ function tickSockScent(s, body) {
     s._lastDh = dh;
     if (!(dhEff > 0)) return out;
     
-    // 正文原文：用来判断这一轮哪些角色在场
-    const bodyText = String(body || '');
-
-    // ① 穿着中的
+    // ① 只推进本轮出场者，不在场时不做换装推断或时长校正。
     npcs.forEach((n, i) => {
       if (!isAdultScentActor(n, sceneTimeOf(s.world))) return;
       const w = n && n.穿着 && n.穿着.袜子;
       if (!w || !String(w.物品 || '').trim()) return;
-      const nmNow = String(n.姓名 || '').trim();
+      if (!active(n)) return;
       const curName = String(w.物品 || '').trim();
       const prevName = String(w._上一双 || '').trim();
       // 换了新袜子：先归零，别把上一双的浓度接着算下去
@@ -4603,12 +4603,11 @@ function tickSockScent(s, body) {
         if (!byAI) w.气味 = t0;
         w.穿着时长 = '刚换上';
       }
-      w._上一双 = curName;
+      if (w._上一双 !== curName) {
+        out.push(engineDiff(['npcs',i,'穿着','袜子','_上一双'],w._上一双,curName));
+        w._上一双 = curName;
+      }
       if (w.睡眠中 === true) return;
-      // 这一轮正文没提到她 → 她的袜子不跟着时间走。
-      // 不在场的人我们不知道换没换，默认她过着正常生活（换了），
-      // 比默认她连续穿三天爆表更合理。
-      if (bodyText && (nmNow.length < 2 || bodyText.indexOf(nmNow) < 0)) return;
       // 连续穿超过两天 → 当作换过。现实里没人会连着穿同一双袜子 48 小时，
       // 累到 72 小时那种数只是「出场攒出来的」，继续算下去只会让弹窗越来越离谱。
       // 阈值取 48 而不是 24：SOCK_FULL_HOURS 里棉袜满档就是 48，
@@ -4631,14 +4630,14 @@ function tickSockScent(s, body) {
       const mat = w.材质 || detectSockMaterial(w.物品);
       const rate = 100 / (SOCK_FULL_HOURS[mat] || SOCK_FULL_HOURS.混纺);
       const before = Number(w.气味强度) || 0;
-      const after = Math.min(100, Math.round((before + dhEff * rate) * 10) / 10);
+      const after = advanceStrength(before,Number(w.穿着小时)||0,dhEff,rate);
       if (!w.材质) {
         out.push(engineDiff(['npcs', i, '穿着', '袜子', '材质'], undefined, mat));
         w.材质 = mat;
       }
       // 浓度封顶不代表停止穿着；时间与浓度分别更新。
       const beforeH = Number(w.穿着小时) || 0;
-      const afterH = Math.min(160, Math.round((beforeH + dhEff) * 10) / 10);
+      const afterH = advanceWearHours(beforeH, dhEff);
       out.push(engineDiff(['npcs', i, '穿着', '袜子', '穿着小时'], beforeH, afterH));
       w.穿着小时 = afterH;
       if (after !== before) {
@@ -5051,6 +5050,7 @@ const SETTLE_TOOL = {
       虚拟资产: { type: 'array', items: { type: 'object', additionalProperties: true } },
       simulationUpdates: SIMULATION_UPDATE_SCHEMA,
       cpUpdates: CP_SCHEMA,
+      sceneNpcs: SCENE_SCHEMA,
       feelingEvidence: FEELING_SCHEMA,
       phoneEvents: PHONE_EVENTS_SCHEMA,
       skills_items: { type: 'object', additionalProperties: true },
@@ -6264,7 +6264,9 @@ let aiPickFail = '';
     if (v && typeof v === 'object') {
       const out = {};
       Object.keys(v).forEach((k) => {
-        const kept = pruneEmpty(v[k]);
+        // 仅对结算输入投影，不能按下划线统删自定义资料或裁掉有效的 0 / false。
+        if (k === '_scentTextSync' || k === '_上一双') return;
+        const kept = k === '穿着小时' && Number.isFinite(v[k]) ? Number(v[k].toFixed(3)) : pruneEmpty(v[k]);
         if (kept === undefined) {
           // 定长表里的部位：空了也得给个「有这个部位、物品还没填」的样子。
           // 给 {} 不行 —— 模型会理解成「这个部位不适用」而跳过；给 {物品:''} 它才当「待填」。
@@ -6348,6 +6350,8 @@ let aiPickFail = '';
     const assets = capList(s.实体资产, '实体资产');
     const vassets = capList(s.虚拟资产, '虚拟资产');
 
+    const story = { ...s.story };
+    for (const key of ['sockTick','fanTick','underSeedV1','underSeedV2','dataCompletion']) delete story[key];
     const box = {
       world: s.world,
       protagonist: p,
@@ -6357,7 +6361,7 @@ let aiPickFail = '';
       skills_items: s.skills_items,
       实体资产: assets,
       虚拟资产: vassets,
-      story: s.story,
+      story,
     };
     // 截断说明放在最前面，模型一眼能看见
     if (notes.length) {
@@ -6748,8 +6752,8 @@ let aiPickFail = '';
     '未知内容用空字符串、空数组或0，不写无、暂无、未提供、未提及等占位说明。',
   ].join('\n');
 
-  async function completeBasicData(s, gid, body, seq, force, newNames=[]) {
-    const plan=completionPlan(s,body,seq,!!force),profiles=npcProfileTasks(s,{seq,force:!!force,names:newNames});
+  async function completeBasicData(s, gid, body, seq, force, newNames=[], present) {
+    const plan=completionPlan(s,body,seq,!!force,present),profiles=npcProfileTasks(s,{seq,force:!!force,names:newNames});
     const result={diffs:[],issues:[],called:false,wardrobe:{targets:plan.wardrobes.length,completed:0,missing:[]},profile:{targets:profiles.length,completed:0,missing:[]}};
     const finish=()=>reconcileNpcProfileIssues(s,reconcileWardrobeIssues(s,result.issues,body));
     if(!plan.wardrobes.length&&!plan.events.length&&!profiles.length){result.issues=finish();return result;}
@@ -7022,6 +7026,7 @@ async function settleSystemPrompt(s, gameId, body, phoneBridge) {
       '- 新角色的字段尽量给齐（之后每轮只补有变化的部分）：姓名／性别／**生日**／年龄（有生日就不用写）／**出生地**／种族／身份／外貌／身高／体重（女性还要三围、罩杯）／**健康状况**／**疾病与伤病**／**表性格**／**里性格**／标签与特点（可空）／当前想法与当前状态（按各自依据）／**联系方式**（对象：{电话, 微信, QQ}。**「电话」必须给** —— 凡是跟主角有实质关系的角色（父母／兄弟姐妹／子女／配偶／同学／同事／对手／朋友）都要有一个手机号，11 位，格式按年代和身份给（2000 年前后可以用「139xxxx」这种，或座机「0513-8xxxxxx」；现代一律 13x/15x/18x 开头）。**「微信」「QQ」先留空**，等正文里明确出现了「加了微信」「QQ 多少」才补）／**私密物品**（数组，可空：{名称, 藏处, 来历}，如「用完一半的润唇膏／笔袋夹层／去年生日同学送的」；**只写她藏起来、不想让人看见的东西**，不超过 3 件）／**自察**（数组，可空：{时刻, 部位, 感觉}，如「昨晚睡前／小腹／摸到一小块硬的」；**只写她自己私下留意到的身体变化**，不超过 2 条）／**与主角关系**（她是谁：父亲／母亲／妹妹／室友…，不是「父子」这种关系性质）。**和主角真的没关系就留空** —— 只是同学的父母、只见过一面的路人，这个字段留空就行；「是谁的谁」这种说明写进「特点」，**不要写「无（沈清越的父亲）」**，那会让他在关系图上长出一条假线／穿着。标签仅供分类，特点记具体细节，用短词数组；没有额外信息可留空，不把性格拆成标签。**「出生地」写籍贯或老家**（如「北京东城」「江南苏州」），不是现在住的地方；按他的年龄、身份、口音合理给一个，别留空。',
       '【NPC分栏记录】一件事只记一次，按新增信息选栏。表性格、里性格用句子，不用形容词列表。动态字段各自有变化才更新，没变化就省略，不为填满而编造、同义改写或清空旧值。',
       '当前状态写本轮结束时仍在持续的处境或行动；当前想法写从本人视角出发的真实念头、牵挂或误会，限其所知，依据本轮情境与已有经历，不复述动作，不替人物诊断或预定成长。两者可以只变一项。',
+      SCENE_RULE,
       FEELING_RULE,
       '关系备注（relationships.备注）只记影响双方后续相处的具体事实，如新约定、边界或共同经历。不把一方的心声当作双方共识，不同步抄进 chars 的关系备注或背景。一次互动里不同的信息可以分开记：仍在等车是状态，怕赶不上面试是想法，约好明天轮流接送才是约定。',
       '- **疾病与伤病是数组**（主角和角色都要写）：按角色的年龄／职业／生活方式给常见的那些小毛病，每条只写「程度 + 病名」，6~10 字（如 ["轻度腰肌劳损","中度脂肪肝"]）；不要写成因、来历、症状（不要写「因常年伏案签署文件偶有轻微颈椎劳损」）。年轻健康的角色留空数组，不要写「无」「健康」。已有角色身体出问题时也按同样格式补进去。',
@@ -7096,6 +7101,7 @@ async function settleSystemPrompt(s, gameId, body, phoneBridge) {
     }
     const heroAdult = sj.protagonist && typeof sj.protagonist === 'object' ? restrictProfile(s.protagonist, sj.protagonist) : isAdult(s.protagonist, sceneDate);
     diffs = diffs.filter(d => {
+      if (d.path[0] === 'npcs' && d.path[2] === '最近出场') return false;
       if (d.path[0] === 'protagonist' && privateFields.has(d.path[1])) return heroAdult;
       if (d.path[0] === 'npcs' && privateFields.has(d.path[2])) return isAdult(s.npcs[d.path[1]], sceneDate);
       return true;
@@ -7132,10 +7138,14 @@ async function settleSystemPrompt(s, gameId, body, phoneBridge) {
       // 关系条目里的对象随人物改名。
       const alias = String(raw['旧名'] || raw['原名'] || raw['别名'] || '').trim();
       const item = Object.assign({}, raw, { 姓名: nm });
+      delete item.最近出场;
       delete item['旧名'];
       delete item['原名'];
       delete item['别名'];
-      if (item.穿着) item.穿着 = normalizeWear(item.穿着);
+      if (item.穿着) {
+        item.穿着 = normalizeWear(item.穿着, item.性别);
+        for (const slot of Object.values(item.穿着)) { delete slot._scentTextSync; delete slot._上一双; }
+      }
       let at = item.actorId ? npcs.findIndex((x) => x.actorId === item.actorId) : -1;
       let renamedFrom = at >= 0 && nameOf(npcs[at], ['姓名', '名字']) !== nm ? nameOf(npcs[at], ['姓名', '名字']) : '';
       if (at < 0) at = npcs.findIndex((x) => nameOf(x, ['姓名', '名字']) === nm);
@@ -7169,7 +7179,7 @@ async function settleSystemPrompt(s, gameId, body, phoneBridge) {
         if (k === '姓名' || k.startsWith('_')) return;
         const cur = npcs[at][k];
         if (k === '穿着') {
-          const merged = mergeWear(cur, item.穿着, !!(s.config && s.config.scentByAI));
+          const merged = omitEmptyMaleSock(mergeWear(cur, item.穿着, !!(s.config && s.config.scentByAI)), item.性别 || npcs[at].性别);
           if (!same(merged, cur || {})) diffs.push({ path: ['npcs', at, '穿着'], to: merged });
           return;
         }
@@ -7285,6 +7295,8 @@ async function settleSystemPrompt(s, gameId, body, phoneBridge) {
         return bi[f] == null ? '' : bi[f];
       };
       out[k] = { 物品: pick('物品'), 稀有度: pick('稀有度'), 状态: pick('状态'), 气味: pick('气味'), 简介: pick('简介') };
+      // 快照已去掉的内部依据只能沿用旧值，不能让模型伪造或在整套更新时丢失。
+      for (const f of ['_scentTextSync','_上一双']) if (bi[f] !== undefined) out[k][f] = JSON.parse(JSON.stringify(bi[f]));
       // 引擎算出来的字段（气味强度／穿着小时／材质／穿着时长／沾染）模型不写，
       // 但整体替换穿着时必须原样带过来 —— 否则每轮都被抹掉，下一轮又从头补一遍，
       // 界面上就是「强度永远回到 0、气味句子每轮换一句」。
@@ -7652,27 +7664,16 @@ function seasonText(s) {
 
   // ────────────────────────────── 一轮生成 ──────────────────────────────
 
-  /**
-   * 标记这一轮有哪些角色出场（把「最近出场」写成本轮序号）。
-   *
-   * 为什么用代码判断而不是让模型写：
-   *   模型每轮给每个角色补一个数字，既吃输出预算，又经常漏；
-   *   而"角色名有没有出现在这一轮的正文里"这件事，字符串比对比模型可靠得多，
-   *   也方便以后核对。名字少于 2 个字的跳过，免得单字误命中。
-   *
-   * 副作用（可接受）：第一次跑到这段代码时，老存档里所有角色都没有「最近出场」，
-   * 会被统一设成本轮 —— 相当于"从现在开始重新计"，之后按真实出场更新。
-   */
-  function markAppearances(s, body, round, changes) {
-    const text = String(body || '');
+  // 模型只报名字；轮次和回退信息由程序写，旧档无名单时才从文本推断。
+  function markAppearances(s, body, round, changes, present = sceneNames(s,body)) {
     (Array.isArray(s.npcs) ? s.npcs : []).forEach((n, index) => {
       if (!n || typeof n !== 'object') return;
       const name = String(n.姓名 || n.名字 || '').trim();
-      if (name.length < 2) return;
+      if (!name || (name.length < 2 && !present.has(name))) return;
       let next = n.最近出场;
-      if (text.includes(name)) next = round;
+      if (present.has(name)) next = round;
       else if (next == null) {
-        const previous = (s.transcript || []).filter((entry) => entry.role !== 'user' && Number(entry.seq) < Number(round) && String(entry.body || '').includes(name)).map((entry) => Number(entry.seq)).filter(Number.isFinite);
+        const previous = (s.transcript || []).filter((entry) => entry.role !== 'user' && Number(entry.seq) < Number(round) && nameMention(entry.body,name)).map((entry) => Number(entry.seq)).filter(Number.isFinite);
         next = previous.length ? Math.max(...previous) : 0;
       }
       if (next === n.最近出场) return;
@@ -7709,7 +7710,7 @@ function seasonText(s) {
     opts=Object.assign({},opts,{phoneBridge});
     const genericPlan = await genericHost.prepareTurn(s, opts.simulationActions || [], sendText);
     sendText = String(sendText).replace(/\n*【本轮经营待办】[\s\S]*?【经营待办结束】/g, '');
-    const enginePaths = [['_收支结算月'], ['_lastDh'], ['_状态追踪'], ['_当前状态追踪'], ['_自察追踪'], ['story', 'sockTick']];
+    const enginePaths = [['_收支结算月'], ['_lastDh'], ['_状态追踪'], ['_当前状态追踪'], ['_自察追踪'], ['story', 'sockTick'], ['story','underSeedV2']];
     const engineBefore = enginePaths.map((path) => ({ path, value: getByPath(s, path) === undefined ? undefined : JSON.parse(JSON.stringify(getByPath(s, path))) }));
     const userEntry = {
       seq,
@@ -7973,7 +7974,7 @@ if (微博新条.length) {
     let cpSubmitted = null, cpSettlementOK = false;
     let settledPhoneEvents = [];
     let diffs = [];
-    let feelingEvidence;
+    let feelingEvidence, present;
     let summary = '';
     let settleOptions = [];
     const settleCfg = (s.config && s.config.settle) || {};
@@ -8034,8 +8035,9 @@ if (微博新条.length) {
           settleOptions = Array.isArray(sj.options) ? sj.options : [];
           applyDiffs(s, diffs);
           phoneSettled=diagnostics.length===0&&(diffs.length>0||!!String(sj.summary||'').trim());
+          present = sceneNames(s,sp.body,isTruncated(settleRes?.finish) ? undefined : originalSettlement.sceneNpcs);
           const modelDiffs = diffs.slice();
-          const completed = seq === 0 ? {diffs:[],issues:[]} : await completeBasicData(s, gid, sp.body, seq, false, (s.npcs||[]).filter(n=>!profileBeforeNames.has(n.姓名)).map(n=>n.姓名));
+          const completed = seq === 0 ? {diffs:[],issues:[]} : await completeBasicData(s, gid, sp.body, seq, false, (s.npcs||[]).filter(n=>!profileBeforeNames.has(n.姓名)).map(n=>n.姓名), present);
           diffs.push(...completed.diffs);
           dataWarnings.push(...completed.issues, ...dataIntegrityIssues(dataBefore, s, sp.body, modelDiffs));
           dataWarnings.splice(0,dataWarnings.length,...reconcileNpcProfileIssues(s,reconcileWardrobeIssues(s,dataWarnings,sp.body)));
@@ -8057,16 +8059,16 @@ if (微博新条.length) {
           // 袜子气味强度：纯算术推进，不叫模型。
           // 返回的条目自带 from（applyDiffs 已跑过），重算/删轮才能一起退回去。
           const scentTextBeforeEngine = captureScentTextState(s);
-          const sockDiffs = tickSockScent(s, sp.body);
+          const sockDiffs = tickSockScent(s, sp.body, present);
           sockDiffs.forEach((d) => diffs.push(d));
 
           // 内衣内裤的气味（跟袜子分开算：材质表、满值小时都不一样）
           // 需要 dh 和正文：dh 判断推进多久，正文判断她这一轮在不在场
-          const underDiffs = tickUnderScent(s, Number(s._lastDh) || 0, sp.body);
+          const underDiffs = tickUnderScent(s, Number(s._lastDh) || 0, sp.body, present);
           underDiffs.forEach((d) => diffs.push(d));
 
           // 使用两处计时结束后的最终资料；不重跑主结算，不对失败条目自动重试。
-          const scentTextResult = sj ? await syncScentTextForState(s, { before: scentTextBefore, beforeEngine: scentTextBeforeEngine, seq, body: sp.body, gameId: gid }) : { diffs: [], issues: [] };
+          const scentTextResult = sj ? await syncScentTextForState(s, { before: scentTextBefore, beforeEngine: scentTextBeforeEngine, seq, body: sp.body, present, gameId: gid }) : { diffs: [], issues: [] };
           diffs.push(...scentTextResult.diffs);
           dataWarnings.push(...scentTextResult.issues);
 
@@ -8091,7 +8093,7 @@ if (微博新条.length) {
           bstateDiffs.forEach((d) => diffs.push(d));
 
           // 当前状态过期：不在场的人，那句「深夜还在练琴」过一天就该消失了
-          const cstateDiffs = tickCurrentState(s, Number(s._lastDh) || 0, sp.body);
+          const cstateDiffs = tickCurrentState(s, Number(s._lastDh) || 0, sp.body, present);
           cstateDiffs.forEach((d) => diffs.push(d));
 
           // 自察：她自己私下留意到的身体变化，24 小时没人提就清掉（最多留 4 条）
@@ -8256,10 +8258,7 @@ if (微博新条.length) {
       if (genericPlan) entry.simulationActionsCommitted = true;
       await genericHost.afterTurn(s, entry);
     }
-    // 标记这一轮谁出场了。纯代码判断，不让模型写 ——
-    // 让它每轮给每个角色补一个「最近出场」既费输出预算又容易漏，
-    // 而"名字有没有出现在这一轮正文里"代码判断得比模型准（也更好核对）。
-    markAppearances(s, sp.body, seq, diffs);
+    markAppearances(s, sp.body, seq, diffs, present);
     engineBefore.forEach(({ path, value }) => {
       const after = getByPath(s, path);
       if (JSON.stringify(value) !== JSON.stringify(after)) diffs.push(engineDiff(path, value, after, 'runtime'));
@@ -10351,7 +10350,7 @@ reg('stopGenerate', async ({ gameId }) => {
     (s.npcs || []).forEach((npc) => {
       if (!npc || npc.最近出场 == null || Number(npc.最近出场) < n) return;
       const name = String(npc.姓名 || npc.名字 || '');
-      const found = s.transcript.filter((t) => t.role !== 'user' && name && String(t.body || '').includes(name)).map((t) => Number(t.seq)).filter(Number.isFinite);
+      const found = s.transcript.filter((t) => t.role !== 'user' && nameMention(t.body,name)).map((t) => Number(t.seq)).filter(Number.isFinite);
       npc.最近出场 = found.length ? Math.max(...found) : 0;
     });
     const cache = normalizeWeiboCache(await readJson(weiboCachePath(s.gameId)));
@@ -12637,7 +12636,7 @@ reg('rebuildSummaries', async ({ gameId }) => {
     });
     if (!Object.keys(dirty).length) throw new Error('模型返回的穿着是空的');
   
-    const merged = normalizeWear(Object.assign({}, before, dirty));
+    const merged = normalizeWear(Object.assign({}, before, dirty), npc.性别);
     // 同件衣物的引擎数值不让重生成覆盖；换了衣物才补新的初值。
     Object.keys(dirty).forEach(k => {
       if (String(before[k]?.物品 || '') !== String(merged[k]?.物品 || '')) return;
@@ -12804,7 +12803,8 @@ reg('rebuildSummaries', async ({ gameId }) => {
 
       const repaired = settleToDiffs(s, safe, diagnostics, compatibility.submittedFor);
       applyDiffs(s, repaired);
-      tickSockScent(s, latest.body).forEach(d => repaired.push(d));
+      const present = sceneNames(s, latest.body, res2.stopped || isTruncated(res2.finish) ? undefined : sj.sceneNpcs);
+      tickSockScent(s, latest.body, present).forEach(d => repaired.push(d));
       const cpResult = recalculateCP(); repaired.push(...cpResult.diffs); diagnostics.push(...cpResult.issues);
       const intimacyResult = recalculateIntimacy(false); repaired.push(...intimacyResult.diffs); diagnostics.push(...intimacyResult.issues);
       repairPhone(repaired);
@@ -12842,10 +12842,16 @@ reg('rebuildSummaries', async ({ gameId }) => {
       diffs.push(...oldFanDiffs);
       if(fanRejected)diagnostics.push({path:['粉丝动态'],why:'粉丝事件未完整返回，原有粉丝结果及回滚记录保留'});
     }
-    // 重算只跑了 applyDiffs —— 补「气味强度 / 穿着小时 / 材质」那段在 tickSockScent 里，
-    // 不跑它的话模型新写的袜子会一直缺字段：胶囊上的浓度环退化成点阵，气味还是模型写的那句。
-    // 这时 dh 通常是 0（时间没动），所以它只补值、不累加。
-    tickSockScent(s, latest.body).forEach((d) => diffs.push(d));
+    // 普通重算已撤掉旧轮；从轮前游标重新走一次，保留下一次删除/重算所需的旧值。
+    const present = sceneNames(s,latest.body,res2.stopped || isTruncated(res2.finish) ? undefined : sj.sceneNpcs);
+    diffs.push(...tickSockScent(s, latest.body, present));
+    diffs.push(...tickUnderScent(s, Number(s._lastDh) || 0, latest.body, present));
+    diffs.push(...tickCurrentState(s, Number(s._lastDh) || 0, latest.body, present));
+    for (const path of [['_lastDh'],['_当前状态追踪'],['story','sockTick'],['story','underSeedV2']]) {
+      const old = getByPath(beforeRecalculation,path), next = getByPath(s,path);
+      if (JSON.stringify(old) !== JSON.stringify(next)) diffs.push(engineDiff(path,old,next,'runtime'));
+    }
+    markAppearances(s, latest.body, latest.seq, diffs, present);
     const cpResult = recalculateCP(); diffs.push(...cpResult.diffs); diagnostics.push(...cpResult.issues);
     const intimacyResult = recalculateIntimacy(true); diffs.push(...intimacyResult.diffs); diagnostics.push(...intimacyResult.issues);
     refreshRecalculatedIssues(s,latest,{before:beforeRecalculation,diagnostics});
