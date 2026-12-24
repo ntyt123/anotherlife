@@ -12346,6 +12346,51 @@ reg('rebuildSummaries', async ({ gameId }) => {
     return withKeyStatus(s);
   });
 
+  // 单步撤销仅在本局下一次写入前有效。不保存整局快照，也不把历史正文交给浏览器回填。
+  const sliceUndo = new Map();
+  reg('editStorySlice', async ({gameId, revision, seq, textVersion, start, end, replacement, undo}) => {
+    if (!gameId || RUNNING.has(String(gameId))) throw Error('请等当前生成结束再编辑');
+    await transactions.recover(gameId);
+    // 用水合后的原始主档发布，避免普通 saveState 的经营身份维护、默认字段等改动无关数据。
+    const raw = await readJson(statePath(gameId));
+    validateImportState(raw);
+    const hits = raw.transcript.filter(t => t.role === 'assistant' && Number(t.seq) === seq);
+    const hit = hits[0], body = hit?.body;
+    if (hits.length !== 1 || !Number.isSafeInteger(seq) || typeof body !== 'string' || !raw.story ||
+        !Number.isSafeInteger(revision) || revision !== Number(raw._revision ?? 0) ||
+        textVersion !== (hit.textVersion || createHash('sha256').update(body).digest('hex').slice(0,24)))
+      throw Error('存档或正文已经变化，请刷新后重新选择');
+    let before;
+    if (undo === true) {
+      const saved = sliceUndo.get(gameId);
+      if (!saved || saved.revision !== revision || saved.seq !== seq || saved.version !== textVersion)
+        throw Error('这次局部修改已不能撤销');
+      Object.assign(hit, saved.before.turn);
+      for (const [i, value] of saved.before.flags) raw.summaries[i].stale = value;
+      raw.story.summarised_through = saved.before.through;
+    } else {
+      const boundary = i => Number.isSafeInteger(i) && i >= 0 && i <= body.length &&
+        !(i && /[\uD800-\uDBFF]/.test(body[i-1]) && /[\uDC00-\uDFFF]/.test(body[i]));
+      if (!boundary(start) || !boundary(end) || start >= end || typeof replacement !== 'string') throw Error('选区无效，请重新选择');
+      const next = body.slice(0,start) + replacement + body.slice(end);
+      if (!next.trim() || next === body) throw Error('请保留非空正文并确认内容有变化');
+      const flags = (raw.summaries || []).map((x,i) => [i,x?.stale]);
+      before = { turn:{body, textVersion:hit.textVersion, summary:hit.summary}, through:raw.story.summarised_through };
+      hit.body = next;
+      hit.textVersion = randomUUID();
+      invalidateMemory(raw,seq);
+      before.flags = flags.filter(([i,v]) => raw.summaries[i]?.stale !== v);
+    }
+    raw._revision = Math.max(Date.now(),(revisions.get(String(gameId))||0)+1,revision+1);
+    await publishState(gameId,raw);
+    sliceUndo.delete(gameId);
+    if (before) {
+      sliceUndo.set(gameId,{seq, revision:raw._revision, version:hit.textVersion, before});
+      if (sliceUndo.size > 8) sliceUndo.delete(sliceUndo.keys().next().value);
+    }
+    return withKeyStatus(await loadState(gameId));
+  });
+
   /** 改某一段的文字（编辑）。用户那层连「发给模型的文本」一起改。 */
   reg('editTurnBody', async ({ gameId, seq, role, body }) => {
     const s = await loadState(gameId);

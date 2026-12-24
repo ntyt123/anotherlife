@@ -1917,6 +1917,14 @@ return {...createLyricViews(React),css:LYRIC_CSS,useLyrics,mark:lyricMark};
       '.sim-ibtn:hover{opacity:1;background:rgba(128,128,128,.16)}',
       '.sim-ibtn.danger:hover{background:rgba(200,60,60,.18)}',
       '.sim-edit{display:flex;flex-direction:column;gap:8px;margin:6px 0 8px}',
+      '.sim-msg.assistant [data-story-line]{-webkit-user-select:text;user-select:text}.sim-msg .sim-role .sim-slice-trigger{min-height:36px;padding:4px 8px;font-size:13px;background:rgba(0,0,0,.14)}',
+      '.sim-slice-bar{display:flex;flex:none;min-width:0;align-items:center;justify-content:center;flex-wrap:wrap;gap:5px;padding:6px;background:var(--sim-bg2);border-top:1px solid var(--sim-bd);overflow-wrap:anywhere}',
+      '.sim-slice-bar .sim-btn{min-width:0;padding:6px 9px;min-height:38px;touch-action:manipulation;white-space:normal}.sim-slice-bar span{min-width:0;font-size:12px}',
+      '.sim-mask.sim-slice-mask{position:fixed;bottom:auto;height:100%;height:100dvh;z-index:160;padding:12px}.sim-slice-mask .sim-modal{max-width:620px;max-height:100%;min-width:0}',
+      '.sim-slice-mask .sim-modal-b{display:block;flex:1 1 auto;overflow:auto;overscroll-behavior:contain;min-width:0;overflow-wrap:anywhere}.sim-slice-tip{color:var(--sim-t2);font-size:13px;margin-bottom:10px}',
+      '.sim-slice-mask textarea{width:100%;display:block;min-width:0;resize:vertical;height:clamp(104px,30vh,360px);padding:10px;background:var(--sim-bg);color:var(--sim-t);border:1px solid var(--sim-bd);border-radius:8px;font:inherit;font-size:max(16px,var(--sim-read-fs,16px));line-height:1.75;overflow:auto}',
+      '.sim-slice-context{white-space:pre-wrap;margin-top:8px;line-height:1.75}.sim-slice-context mark{background:rgba(234,179,8,.28);color:inherit}.sim-slice-context del{color:var(--sim-err)}',
+      '@media(max-width:640px),(pointer:coarse){.sim-slice-bar{gap:4px;padding:4px}.sim-slice-bar .sim-btn{flex:1 1 auto;min-height:44px;padding:5px;font-size:13px}.sim-msg .sim-role .sim-slice-trigger{min-height:44px}.sim-slice-mask .sim-modal-h{padding:7px 12px}.sim-slice-mask .sim-modal-b{padding:10px}.sim-slice-mask .sim-slice-bar .sim-btn{flex-basis:40%}.sim-mask.sim-slice-mask{padding:max(6px,env(safe-area-inset-top)) max(6px,env(safe-area-inset-right)) max(6px,env(safe-area-inset-bottom)) max(6px,env(safe-area-inset-left))}}',
       // 编辑框：正文动辄上千字，太矮没法用。给到半屏以上，还能手动往下拖。
       // 字号与行高跟正文一致（按 --sim-read-fs），改的时候看着跟读的时候一样。
       '.sim-edit textarea{min-height:52vh;max-height:80vh;resize:vertical;background:var(--sim-bg);border:1px solid var(--sim-bd);border-radius:8px;color:var(--sim-t);padding:12px 14px;font-size:var(--sim-read-fs,15.5px);font-family:inherit;line-height:1.9}',
@@ -2893,6 +2901,7 @@ async function receiveStateReply(response, {read, release, timeoutMs = 20000, sa
               return host;
             }).catch((error) => { hostCompatibility = null; throw error; });
             const host = await hostCompatibility;
+            if (name === 'editStorySlice' && !String(host.registeredNames || '').split(',').includes(NS+'edit-story-slice')) throw Error('请完整重启服务端 DSH 后再使用局部编辑');
             if (host.settingsReceipt === 1 && ['saveConfig','saveReasoning','saveOracleAgent','setSkin'].includes(name)) payload.settingsReceipt = 1;
             if (name === 'saveTokens' && payload.tokenKey !== undefined && host.tokenReceipt !== 1) throw Error('请完整重启服务端 DSH 后再修改输出上限');
           }
@@ -4121,13 +4130,14 @@ const WARN_FALLBACK = {
          * 极简 Markdown 行内与块级渲染。
          * 正文段与助手回复共用（原来只给助手用，所以放在 App 内部，正文拿不到）。
          */
-        function mdNodes(text, names, onName, inline = mdInline) {
+        function mdNodes(text, names, onName, inline = mdInline, firstLine) {
+          const sourceLine = i => firstLine == null ? {} : { 'data-story-line': firstLine + i };
           const lines = String(text == null ? '' : text).split(/\r?\n/);
           const out = [];
           let list = null; // { ordered, items: [] }
           const flush = () => {
             if (!list) return;
-            const items = list.items.map((it, i) => h('li', { key: i }, inline(it, names, onName)));
+            const items = list.items.map(({value,line}, i) => h('li', { key: i, ...sourceLine(line) }, inline(value, names, onName)));
             out.push(
               h(list.ordered ? 'ol' : 'ul', { key: 'l' + out.length, className: 'sim-md-list' }, items)
             );
@@ -4146,7 +4156,7 @@ const WARN_FALLBACK = {
                 flush();
                 list = { ordered: true, items: [] };
               }
-              list.items.push(ol[2]);
+              list.items.push({value:ol[2],line:i});
               return;
             }
             if (ul) {
@@ -4154,7 +4164,7 @@ const WARN_FALLBACK = {
                 flush();
                 list = { ordered: false, items: [] };
               }
-              list.items.push(ul[1]);
+              list.items.push({value:ul[1],line:i});
               return;
             }
             flush();
@@ -4166,19 +4176,19 @@ const WARN_FALLBACK = {
             const hd = /^(#{1,4})\s+(.*)$/.exec(t);
             if (hd) {
               // 记下层级，好让字号分档次（# 比 ### 大）
-              out.push(h('div', { key: i, className: 'sim-md-h lv' + hd[1].length }, inline(hd[2], names, onName)));
+              out.push(h('div', { key: i, ...sourceLine(i), className: 'sim-md-h lv' + hd[1].length }, inline(hd[2], names, onName)));
               return;
             }
             const qt = /^>\s?(.*)$/.exec(t);
             if (qt) {
-              if (qt[1]) out.push(h('div', { key: i, className: 'sim-md-q' }, inline(qt[1], names, onName)));
+              if (qt[1]) out.push(h('div', { key: i, ...sourceLine(i), className: 'sim-md-q' }, inline(qt[1], names, onName)));
               return;
             }
             out.push(
               h(
                 'div',
                 // 对白不按「整段」判 —— 由 mdInline 把引号里的内容单独配色，
-                { key: i, className: 'sim-md-p' },
+                { key: i, ...sourceLine(i), className: 'sim-md-p' },
                 inline(t, names, onName)
               )
             );
@@ -4315,13 +4325,14 @@ const WARN_FALLBACK = {
           };
           const out = [];
           const textBuf = [];
+          let firstLine;
           const flushText = () => {
             if (!textBuf.length) return;
             const buf = textBuf.join('\n');
             textBuf.length = 0;
             // 正文段落也走 Markdown —— 模型会写 ### 小标题、--- 分隔线、加粗，
             // 不渲染的话在界面上就是一堆字面符号。
-            out.push(h('div', { className: 'sim-md-block', key: 't' + out.length }, mdNodes(buf, names, onName)));
+            out.push(h('div', { className: 'sim-md-block', key: 't' + out.length }, mdNodes(buf, names, onName, mdInline, firstLine)));
           };
           for (let i = 0; i < lines.length; i++) {
             const L = lines[i];
@@ -4358,6 +4369,7 @@ const WARN_FALLBACK = {
                 continue;
               }
             }
+            if (!textBuf.length) firstLine = i;
             textBuf.push(L);
           }
           flushText();
@@ -6467,6 +6479,42 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
 
       const { WritingStylePanel } = createWritingStyleViews(React);
       // WRITING_STYLE_VIEWS_END
+      // 只认本轮正文中的同一连续文本块，按行号和 DOM 字符偏移回到原文；不按选中文字查找。
+      function storyLineAt(body, element, range, finish) {
+        const index = Number(element.dataset.storyLine);
+        const row = Array.from(body.matchAll(/[^\n]*(?:\n|$)/g))[index];
+        if (!row) return null;
+        const raw = row[0].replace(/\r?\n$/, '');
+        const from = row.index + raw.length - raw.trimStart().length, to = row.index + raw.trimEnd().length;
+        if (!range) return {start:from, end:to};
+        const prefix = range.cloneRange();
+        prefix.selectNodeContents(element);
+        prefix.setEnd(finish ? range.endContainer : range.startContainer, finish ? range.endOffset : range.startOffset);
+        const n = prefix.toString().length;
+        // 对白、角色链接、搜索标黄不改变字数。格式标记和隐藏来源不能靠猜偏移截断。
+        const line = raw.trim(), text = element.textContent;
+        if (!text || !line.endsWith(text) || n > text.length) return null;
+        const extra = line.slice(0, line.length-text.length);
+        if (extra && !/^(?:#{1,4}\s+|>\s?|(?:\d+\s*[.、)]|[-*•])\s+)$/.test(extra)) return null;
+        return to - text.length + n;
+      }
+
+      function storySelection(root, range, turns) {
+        const line = node => (node.nodeType === 1 ? node : node.parentElement)?.closest('[data-story-line]');
+        const a = line(range.startContainer), b = line(range.endContainer);
+        const block = a?.closest('.sim-md-block'), msg = a?.closest('.sim-msg.assistant');
+        if (!a || !b || !block || !msg || block !== b.closest('.sim-md-block') || !root?.contains(msg) ||
+            !block.parentElement?.classList.contains('sim-body-text')) return null;
+        const turn = turns.find(t => t.role === 'assistant' && String(t.seq) === msg.dataset.seq);
+        if (!turn) return null;
+        const start = storyLineAt(turn.body,a,range,false), end = storyLineAt(turn.body,b,range,true);
+        if (start == null || end == null) {
+          const left = storyLineAt(turn.body,a), right = storyLineAt(turn.body,b);
+          return left && right ? {turn,start:left.start,end:right.end,whole:true} : null;
+        }
+        return start < end ? {turn,start,end} : null;
+      }
+
       function App({ gameId, close }) {
           const [genericPendingByGame, setGenericPendingByGame] = React.useState({});
           const genericPendingGroup = { gameId, actions: genericPendingByGame[gameId] || [] };
@@ -7128,6 +7176,33 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
           const [logOpen, setLogOpen] = React.useState(false); // 日志弹窗
           const [logKey, setLogKey] = React.useState(0); // 点「刷新」时加一，触发重新读取
           const bodyRef = React.useRef(null); // 正文滚动容器
+          const [slicePick,setSlicePick] = React.useState(null);
+          const [sliceDraft,setSliceDraft] = React.useState(null);
+          const [sliceUndo,setSliceUndo] = React.useState(null);
+          const slicePanel = React.useRef(null), sliceSaving = React.useRef(false);
+          const sliceActive = tab === 'play' && state?.phase === 'play' && !editingKey && !busy && !state?.recoveryInfo;
+          React.useEffect(() => {
+            setSlicePick(null); setSliceDraft(null);
+          }, [gameId,tab,editingKey,state?._revision]);
+          React.useEffect(() => {
+            if (!sliceActive || sliceDraft || slicePick?.tap) return;
+            let timer;
+            function read() {
+              const sel = window.getSelection?.();
+              const value = sel?.rangeCount === 1 && !sel.isCollapsed && storySelection(bodyRef.current,sel.getRangeAt(0),state.transcript);
+              setSlicePick(value ? {...value,gameId} : null);
+            }
+            function change() { window.clearTimeout(timer); timer = window.setTimeout(read,90); }
+            document.addEventListener('selectionchange',change);
+            return () => { window.clearTimeout(timer); document.removeEventListener('selectionchange',change); };
+          },[gameId,state,sliceActive,!!sliceDraft,!!slicePick?.tap]);
+          React.useLayoutEffect(() => {
+            const panel = slicePanel.current, view = window.visualViewport;
+            if (!panel || !view) return;
+            const fit = () => { panel.style.height = view.height+'px'; panel.style.top = view.offsetTop+'px'; };
+            fit(); view.addEventListener('resize',fit); view.addEventListener('scroll',fit);
+            return () => { view.removeEventListener('resize',fit); view.removeEventListener('scroll',fit); };
+          },[!!sliceDraft]);
           const lyricUI=LyricUI.useLyrics(React,{gameId,activeGameRef,call,tab,state,goTab,setShown,setErr,stripStorySources,bodyRef});
           const playScrollRef = React.useRef(0); // 离开正文时读到哪儿（切回来还原用）
           const prevTabRef = React.useRef('play'); // 上一个页签（认得出「刚离开正文」）
@@ -7807,6 +7882,91 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
               }
             );
           }
+          function clearSlice() {
+            setSlicePick(null); setSliceDraft(null);
+            window.getSelection?.()?.removeAllRanges();
+          }
+          function openSlice({turn,start,end,whole},mode='edit') {
+            clearSlice();
+            const data = {seq:Number(turn.seq),textVersion:turn.textVersion,revision:state._revision,gameId};
+            const body = turn.body;
+            if (mode==='cut') { start=end; end=body.length; }
+            setSliceDraft({...data,body,start,end,mode,whole,value:mode==='edit'?body.slice(start,end):'',cursor:null});
+          }
+          function tapStoryLine(event,t) {
+            const line = event.target.closest?.('[data-story-line]');
+            if (!line || line.closest('.sim-md-block')?.parentElement !== event.currentTarget) return;
+            if (window.getSelection?.()?.isCollapsed === false) { event.stopPropagation(); return; }
+            if (!sliceActive || !slicePick?.tap || slicePick.gameId!==gameId || slicePick.turn!==t) return;
+            event.stopPropagation();
+            const bounds = storyLineAt(t.body,line);
+            if (bounds && bounds.end>bounds.start) openSlice({turn:t,...bounds});
+          }
+          async function saveSlice(data,undo=false) {
+            if (!sliceActive || data.gameId!==activeGameRef.current || sliceSaving.current) return;
+            const {seq,textVersion,revision,start,end,value} = data;
+            sliceSaving.current=true; setBusy(true); setErr('');
+            const top = bodyRef.current?.scrollTop || 0;
+            try {
+              const next = await call('editStorySlice',{seq,textVersion,revision,...(undo?{undo:true}:{start,end,replacement:value})},gameId);
+              if (gameId!==activeGameRef.current) return;
+              const hit=next?.transcript?.find(t=>t.role==='assistant' && Number(t.seq)===seq);
+              if (!hit || next.gameId!==gameId || !(next._revision>revision)) throw Error('未收到保存确认，请刷新核对');
+              window.clearTimeout(scrollSaveRef.current);
+              writeScrollPos(gameId,top,txFingerprint(next));
+              setState(next);
+              setSliceUndo(undo?null:{seq,textVersion:hit.textVersion,revision:next._revision,gameId});
+              clearSlice();
+            } catch (e) { if (gameId===activeGameRef.current) setErr(msg(e)); }
+            finally { sliceSaving.current=false; if (gameId===activeGameRef.current) setBusy(false); }
+          }
+          function sliceButton(label,click,kind='',disabled=false) {
+            return h('button',{type:'button',className:'sim-btn '+kind,disabled:disabled||busy,onMouseDown:e=>e.preventDefault(),onClick:click},label);
+          }
+          function sliceBar() {
+            if (!sliceActive || sliceDraft) return null;
+            const p=slicePick;
+            if (p?.gameId===gameId && state.transcript.includes(p.turn)) return h('div',{className:'sim-slice-bar'},
+              p.tap ? h('span',null,'点第 '+p.turn.seq+' 轮要修改的段落') : h(React.Fragment,null,
+                sliceButton(p.whole?'编辑所涉原段':'局部编辑',()=>openSlice(p),'primary'),
+                !p.whole && sliceButton('删除选区',()=>openSlice(p,'remove'),'',!p.turn.body.slice(0,p.start).trim()&&!p.turn.body.slice(p.end).trim()),
+                !p.whole && sliceButton('保留到此处',()=>openSlice(p,'cut'),'',!p.turn.body.slice(p.end).trim())),
+              sliceButton('取消',clearSlice));
+            if (sliceUndo?.gameId===gameId && sliceUndo.revision===state._revision && !sliceUndo.hidden)
+              return h('div',{className:'sim-slice-bar'},h('span',null,'已改第 '+sliceUndo.seq+' 轮 · 未重算'),
+                sliceButton('撤销修改',()=>saveSlice(sliceUndo,true)),sliceButton('收起',()=>setSliceUndo({...sliceUndo,hidden:true})));
+            return null;
+          }
+          function sliceDialog() {
+            const d = sliceDraft;
+            if (!d || d.gameId!==gameId || tab!=='play') return null;
+            const {body,start,end,value,mode,cursor}=d, old=body.slice(start,end), editing=mode==='edit';
+            const title = editing?'局部编辑':mode==='cut'?'保留到此处':'删除选区';
+            const prefix = body.slice(0,start), suffix = body.slice(end);
+            const preview = s => s.length>160?s.slice(0,90)+' … '+s.slice(-60):s;
+            const note = d.whole?'选区含格式，已展开原段。':'';
+            // textarea 对 CRLF 只计一个字符；截断与删除仍按原文边界提交。
+            const offset = n => start + (old.includes('\r\n') ? (old.match(/\r\n|[\s\S]/g)||[]).slice(0,n).join('').length : n);
+            const cut = offset(cursor??0), selected = d.anchor!=null && cursor>d.anchor;
+            const from = selected ? offset(d.anchor) : start, to = selected ? cut : end;
+            const canCut = cursor!=null && old===value && body.slice(cut).trim() && body.slice(0,cut).trim();
+            return h('div',{ref:slicePanel,className:'sim-mask sim-slice-mask',onKeyDown:e=>{if(e.key==='Escape'&&!busy)clearSlice();}},
+              h('div',{className:'sim-modal',role:'dialog','aria-modal':true,'aria-label':title},
+                h('div',{className:'sim-modal-h'},h('strong',null,title+' · 第 '+d.seq+' 轮')),
+                h('div',{className:'sim-modal-b'},
+                  h('div',{className:'sim-slice-tip'},note+'只改本轮叙事，不改后续轮次或变量。旧小结和相关摘要失效，下一次存档变更前可撤销。'),
+                  editing ? h('textarea',{'aria-label':'编辑选中文字',defaultValue:old,readOnly:busy,
+                    onSelect:e=>{const {selectionStart:anchor,selectionEnd:cursor}=e.target;setSliceDraft(prev=>prev?.mode==='edit'?{...prev,anchor,cursor}:prev);},
+                    onChange:e=>setSliceDraft({...d,value:e.target.value,cursor:e.target.selectionEnd})}) : null,
+                  h('div',{className:'sim-slice-context'},prefix.slice(-58),editing?h('mark',null,preview(value)):
+                    h('strong',null,mode==='cut'?' 【到此为止】':' 【删除】'),suffix.slice(0,58)),
+                  !editing && h('div',{className:'sim-slice-context'},'将删除 '+Array.from(old).length+' 字：',h('del',null,preview(old)))),
+                h('div',{className:'sim-slice-bar'},sliceButton(d.back?'返回':'取消',()=>d.back?setSliceDraft({...d.back,cursor:null,anchor:null}):clearSlice()),
+                  editing && old===value && sliceButton(selected?'删除所选':'删除这段',()=>setSliceDraft({...d,mode:'remove',start:from,end:to,value:'',back:d}),'',!(body.slice(0,from)+body.slice(to)).trim()),
+                  editing && old===value && sliceButton('保留到光标',()=>setSliceDraft({...d,mode:'cut',start:cut,end:body.length,value:'',back:d}),'',!canCut),
+                  sliceButton(editing?'保存修改':'确认删除',()=>saveSlice(d),editing?'primary':'danger',old===value||!(prefix+value+suffix).trim()))));
+          }
+
           // ── 每段正文的行头操作：编辑 / 重发（重新生成）/ 删除 ──
           function startEdit(t) {
             setEditingKey(t.role + '-' + t.seq);
@@ -11949,6 +12109,10 @@ const applyBirth = (text) => setProtagMany({ 生日: text });
                   t.role === 'assistant' && /^:::sms[^\S\r\n]*\r?\n[\s\S]*?^:::[^\S\r\n]*$/mi.test(String(t.body || ''))
                     ? h('button', {className:'sim-ibtn',disabled:busy,title:'同步这段短信到手机，不重新生成',onClick:()=>openStoryPhone(t)},'📩') : null,
                   t.role==='assistant'&&!editing?h('button',{type:'button',className:'sim-ibtn sim-song-extract',title:'提取歌词（可先选中本轮文字）','aria-label':'提取歌词',onPointerDown:e=>lyricUI.pick(t,e),onClick:e=>lyricUI.pick(t,e)},'♫'):null,
+                  t.role==='assistant' && !editing && t.body ? h('button',{type:'button',className:'sim-ibtn sim-slice-trigger',disabled:!sliceActive,
+                    title:'点选一段编辑，或直接长按划选文字',onClick:()=>{clearSlice();setSlicePick({gameId,turn:t,tap:true});}},'局部编辑') : null,
+                  t.role==='assistant' && sliceUndo?.gameId===gameId && sliceUndo.revision===state._revision && sliceUndo.seq===Number(t.seq)
+                    ? h('button',{type:'button',className:'sim-ibtn sim-slice-trigger',disabled:!sliceActive,onClick:()=>saveSlice(sliceUndo,true)},'撤销局改') : null,
                   h('button', { className: 'sim-ibtn', title: '编辑这段文字', onClick: () => startEdit(t) }, '✏️'),
                   t.role === 'user'
                     ? h('button', { className: 'sim-ibtn', title: '重发：删掉这一轮及之后的所有轮，用同样的话重新生成', onClick: () => regenTurn(t) }, '➤')
@@ -11995,7 +12159,7 @@ const applyBirth = (text) => setProtagMany({ 生日: text });
                       )
                     )
                   : null,
-                h('div', { className: 'sim-body-text' }, editing ? null : renderBody(t.role === 'assistant' ? stripStorySources(t.body) : t.body, av, bodyNames, openByName, {events:t.phoneEvents || [],protagonist:state.protagonist?.姓名,songs:lyricUI.story(t)})),
+                h('div', { className: 'sim-body-text', key:t.textVersion, onClickCapture:t.role==='assistant'?e=>tapStoryLine(e,t):undefined }, editing ? null : renderBody(t.role === 'assistant' ? stripStorySources(t.body) : t.body, av, bodyNames, openByName, {events:t.phoneEvents || [],protagonist:state.protagonist?.姓名,songs:lyricUI.story(t)})),
                 // 这一轮出过的问题：不折叠、直接列在正文下面。
                 // 进度条上的黄灯一刷新就没了，玩家事后回来看不出哪轮出过事。
                 Array.isArray(t.issues) && t.issues.some(x => x && !oldDebutNotice(x))
@@ -17480,6 +17644,7 @@ sysMeta ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, sysMeta) 
                 view
               ),
               settingsBar,
+              sliceBar(),
               inputBar,
               // 报错固定在视口底部：不管正文滚到哪儿都看得见。点 ✕ 关掉。
               err
@@ -17501,6 +17666,7 @@ sysMeta ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, sysMeta) 
             itemModalView(),
             skillFloatView(),
             objEditModal(),
+            sliceDialog(),
             UiPreviewModal(uiPrevOpen, () => setUiPrevOpen(false)),
             // 自己的确认框（替代 window.confirm —— 后者在 webview 里会把焦点弄丢）
             // 读快照：正文页按钮打开的列表
