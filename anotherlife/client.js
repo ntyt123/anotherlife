@@ -2205,6 +2205,16 @@ return {...createLyricViews(React),css:LYRIC_CSS,useLyrics,mark:lyricMark};
       '.sim-plan-body>*{flex:none;min-width:0}',
       '.sim-plan-prompt{width:100%;box-sizing:border-box;min-height:66px;max-height:140px;resize:vertical;padding:8px 10px;border:1px solid var(--sim-bd);border-radius:8px;background:var(--sim-bg);color:var(--sim-t);font:inherit;line-height:1.55}',
       '.sim-plan-list{display:flex;flex-direction:column;gap:8px}',
+      '.sim-plan-stage-tools{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:6px}.sim-plan-stage-tools .sim-btn{min-height:44px;max-width:100%;white-space:normal}',
+      '.sim-plan-dock{flex:none;min-width:0;padding:3px 10px;background:var(--sim-bg2);border-bottom:1px solid var(--sim-bd)}',
+      '.sim-plan-strip{display:flex;min-width:0;gap:5px;align-items:center}.sim-plan-strip .sim-btn{flex:none;min-height:44px;min-width:44px;padding:4px 9px;line-height:1.35}',
+      '.sim-plan-strip .sim-plan-jump{flex:1 1 0;min-width:0;text-align:left;display:flex;align-items:center;gap:6px;background:transparent;border-color:transparent}.sim-plan-jump b{color:var(--sim-ac);flex:none}.sim-plan-jump span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      '.sim-plan-peek{min-width:0;max-height:min(20vh,170px);overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere;white-space:pre-wrap;line-height:1.55;font-size:var(--sim-fs-3);padding:3px 4px 6px}',
+      '@media(max-width:540px){.sim-plan-dock{padding:2px 4px}.sim-plan-strip{gap:3px}.sim-plan-strip .sim-btn{padding:4px;font-size:13px}.sim-plan-strip .sim-plan-jump{gap:4px}.sim-plan-stage-tools .sim-btn{padding:5px 8px}}',
+      '.sim-plan-strip .sim-plan-arrow{font-size:24px}.sim-plan-jump i{font-style:normal;flex:none}',
+      '@media(max-width:365px){.sim-plan-strip .sim-plan-jump{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto;gap:0;line-height:1.2}.sim-plan-jump span{grid-column:1/-1}.sim-plan-jump i{grid-area:1/2}}',
+      '@media(max-height:420px){.sim-plan-peek{max-height:15vh}}',
+      '@media(max-width:700px),(max-height:500px){.sim-input-wrap:has(.sim-input textarea:focus) .sim-plan-peek{display:none}}',
       '.sim-plan-body{overflow-anchor:none}.sim-plan-actions .sim-plan-prompt{flex:0 0 100%;min-width:0;max-height:min(140px,24vh);font-size:max(16px,var(--sim-fs-4))}',
       '.sim-plan-panel .sim-plan-me{align-self:flex-end;max-width:90%;background:var(--sim-bg2);background:color-mix(in srgb,var(--sim-ac) 11%,var(--sim-bg));border-radius:12px 12px 2px 12px}',
       '.sim-plan-panel .sim-plan-ai{align-self:flex-start;width:97%;border-left:3px solid var(--sim-ac);border-radius:2px 12px 12px 12px}',
@@ -6686,6 +6696,66 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
           const planFloat = React.useRef(null);
           const [planMenu,setPlanMenu] = React.useState(null);
           const planStay = React.useRef(false);
+          const planRead = React.useRef({});
+          const planScroll = React.useRef(null);
+          const [planStep,setPlanStep] = React.useState(0);
+          const [planPeek,setPlanPeek] = React.useState(false);
+          const [planHidden,setPlanHidden] = React.useState(false);
+          const actionBox = React.useRef(null), appendedPlan = React.useRef(false);
+          React.useLayoutEffect(()=>{
+            if (!appendedPlan.current) return;
+            appendedPlan.current=false;
+            const box=actionBox.current;
+            if (box) { box.setSelectionRange(input.length,input.length); box.scrollTop=box.scrollHeight; }
+          },[input]);
+          const planKey = 'anotherlife:plan-view:'+gameId;
+          function savePlanView(patch) {
+            const next={...planRead.current,...patch};
+            planRead.current=next;
+            // 只保存本机阅读坐标与弧线指纹；不缓存策划文字，不改评估或主档。
+            try { window.localStorage.setItem(planKey,JSON.stringify(next)); } catch {}
+          }
+          function restorePlanView(result,name) {
+            const route=result.arc;
+            const id=route ? txFingerprint({transcript:[{role:'arc',seq:0,body:JSON.stringify([route.title,route.stages])}]}) : '';
+            let saved=planRead.current;
+            if (saved.key!==planKey) {
+              try { saved=JSON.parse(window.localStorage.getItem(planKey)) || {}; } catch { saved={}; }
+            }
+            if (saved?.key!==planKey || saved.id!==id || name==='planningFinalize') saved={};
+            const evaluated=name==='planningEvaluate' && !result.unchanged;
+            const step=route && !evaluated && Number.isInteger(saved.step) && route.stages[saved.step]
+              ? saved.step : (route?.evaluation?.currentStage || 1)-1;
+            const page=name==='planningGet' && saved.version===result.version ? saved.page : null;
+            planRead.current={key:planKey,id,version:result.version,step,page,
+              arc:evaluated ? null : saved.arc, discussion:saved.version===result.version ? saved.discussion : null};
+            setPlanStep(step); setPlanPeek(false); setPlanHidden(false);
+            return route && name!=='planningMessage' && page!=='discussion' ? 'arc' : 'discussion';
+          }
+          function rememberPlan() {
+            const node=planScroll.current;
+            if (!node || !planData || planData.gameId!==gameId) return;
+            const pos={top:node.scrollTop};
+            if (planMode==='arc') {
+              const top=node.getBoundingClientRect().top;
+              const items=Array.from(node.querySelectorAll?.('[data-plan-step]') || []);
+              const visible=items.filter(el=>{
+                const rect=el.getBoundingClientRect();
+                return rect.bottom>top+12 && rect.top<top+node.clientHeight;
+              });
+              // 靠近末尾时浏览器无法把最后一张顶到开头，优先保留仍可见的指定步骤。
+              const item=visible.find(el=>Number(el.dataset.planStep)===planRead.current.arc?.index) || visible[0];
+              if (item) {
+                pos.index=Number(item.dataset.planStep); pos.offset=item.getBoundingClientRect().top-top;
+                setPlanStep(pos.index);
+              }
+            }
+            savePlanView({page:planMode,[planMode]:pos,...(pos.index!=null ? {step:pos.index} : {})});
+          }
+          function hidePlan() {
+            rememberPlan(); setPlanConfirm(''); setPlanMenu(null); setPlanHidden(false); setPlanPeek(false); setPlanOpen(false);
+          }
+          function switchPlan(mode) { if (mode!==planMode) { rememberPlan(); setPlanMode(mode); } }
           const planCards = React.useMemo(() => (planOpen && planData?.discussion || []).map(m=>planDetail(m.content)),[planOpen,planData]);
           const planMessages = (planOpen && planData?.discussion || []).map((m,i) => {
             const ai = m.role === 'assistant';
@@ -6695,13 +6765,22 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
           });
           // 仅在打开、切换模式或拿到新数据后定位。输入和重绘不抢走阅读位置。
           const planBody = React.useCallback(node => {
-            if (!node) return;
+            planScroll.current=node;
+            if (!node || !planData) return;
             if (planStay.current) { planStay.current=false; return; }
+            const saved=planRead.current[planMode];
+            if (saved && planRead.current.key===planKey) {
+              const item=Number.isInteger(saved.index) && node.querySelector('[data-plan-step="'+saved.index+'"]');
+              const offset=item && saved.offset<node.clientHeight && saved.offset> -item.getBoundingClientRect().height ? saved.offset : 10;
+              node.scrollTop=item ? Math.max(0,node.scrollTop+item.getBoundingClientRect().top-node.getBoundingClientRect().top-offset) : Number(saved.top)||0;
+              return;
+            }
             const reply = planMode === 'discussion' && node.querySelector('.sim-plan-ai:last-child');
             node.scrollTop = reply ? Math.max(0, node.scrollTop + reply.getBoundingClientRect().top - node.getBoundingClientRect().top - 10) : 0;
-          }, [planMode, planData, planOpen]);
+          }, [planMode, planData, planOpen, planKey]);
           React.useEffect(() => {
             planRequest.current = null;
+            planRead.current={}; setPlanStep(0); setPlanPeek(false); setPlanHidden(false);
             setPlanOpen(false); setPlanData(null); setPlanBusy(false); setPlanErr('');
             setPlanConfirm(''); setPlanInput(''); setPlanFocus(''); setPlanMenu(null); planStay.current=false;
           }, [gameId]);
@@ -17317,6 +17396,8 @@ sysMeta ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, sysMeta) 
             const t = input.trim() ? input : pendingActions.length ? '执行已选择的经营操作。' : '';
             if (!t.trim() || busy || genericSendingRef.current) return;
             genericSendingRef.current = true;
+            if (planOpen && viewingArc && !planBusy && !planConfirm) hidePlan();
+            setPlanPeek(false);
             setInput('');
             setOptsOpen(false);
             // 生成失败时这一轮不会写进存档（正文里没有可点「重发」的那一行），
@@ -17437,6 +17518,8 @@ sysMeta ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, sysMeta) 
               const result = await call(name, args, gameId);
               if (!current()) return;
               if (name === 'planningClose') {
+                planRead.current={}; setPlanStep(0); setPlanPeek(false); setPlanHidden(false);
+                try { window.localStorage.removeItem(planKey); } catch {}
                 setPlanOpen(false); setPlanData(null); setPlanInput(''); setPlanFocus('');
                 return;
               }
@@ -17444,7 +17527,7 @@ sysMeta ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, sysMeta) 
               planStay.current = name === 'planningMessage';
               setPlanMenu(null);
               setPlanData({ ...result, gameId });
-              setPlanMode(result.arc && name !== 'planningMessage' ? 'arc' : 'discussion');
+              setPlanMode(restorePlanView(result,name));
               if (name === 'planningChat') setPlanInput('');
               if (name === 'planningEvaluate' && !result.unchanged) setPlanFocus('');
             } catch (e) {
@@ -17454,16 +17537,44 @@ sysMeta ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, sysMeta) 
             }
           }
           function openPlanning() {
-            setPlanMenu(null); planStay.current=false; setPlanOpen(true); setPlanData(null); setPlanMode('discussion'); planCall('planningGet');
+            if (planOpen) { hidePlan(); return; }
+            setOptsOpen(false); setPlanMenu(null); planStay.current=false; setPlanOpen(true); setPlanData(null); setPlanMode('discussion'); planCall('planningGet');
           }
           function planningChat() {
             const text = planInput.trim();
             if (text && !planLocked) planCall('planningChat', { text });
           }
-          const arc = planData?.arc, evaluation = arc?.evaluation;
+          const arc = planData?.gameId===gameId ? planData.arc : null, evaluation = arc?.evaluation;
           const discussion = planData?.discussion || [];
           const viewingArc = arc && planMode === 'arc';
           const planLocked = busy || planBusy || planMenu?.type === 'edit';
+          function browsePlan(index,peek) {
+            if (!arc?.stages[index] || activeGameRef.current!==gameId) return;
+            savePlanView({step:index,page:'arc',arc:{index,offset:10}});
+            setPlanStep(index); setPlanOpen(false); setPlanHidden(false); setPlanPeek(peek); setOptsOpen(false);
+          }
+          function appendPlan(index) {
+            const step=arc?.stages[index];
+            if (!step || planLocked || planConfirm || activeGameRef.current!==gameId) return;
+            const line=step.title+'：'+step.purpose;
+            appendedPlan.current=true;
+            setInput(old=>old+(old && !/[\r\n]$/.test(old)?'\n':'')+line);
+            browsePlan(index,false);
+          }
+          const selectedStep=arc?.stages[planStep];
+          const planDock=selectedStep && !planOpen && !planHidden && !optsOpen && tab==='play' && !busy ? h('div',
+            {className:'sim-plan-dock','aria-label':'剧情规划速览'},
+            planPeek ? h('div',{key:planStep,className:'sim-plan-peek',tabIndex:0,'aria-live':'polite'},
+              h('strong',null,selectedStep.title), ' · '+(evaluation?.statuses[planStep]||'待推进'),
+              planData.needsReview ? '（评估待复核）' : '', '\n'+selectedStep.purpose) : null,
+            h('div',{className:'sim-plan-strip'},
+              h('button',{type:'button',className:'sim-btn sim-plan-arrow',title:'上一条规划','aria-label':'上一条规划',disabled:!planStep,onClick:()=>browsePlan(planStep-1,true)},'‹'),
+              h('button',{type:'button',className:'sim-btn sim-plan-jump','aria-expanded':planPeek,title:planPeek?'收起规划详情':'展开规划详情',onClick:()=>setPlanPeek(v=>!v)},
+                h('b',null,(planStep+1)+'/'+arc.stages.length), h('span',null,selectedStep.title),h('i',null,planPeek?'▴':'▾')),
+              h('button',{type:'button',className:'sim-btn sim-plan-arrow',title:'下一条规划','aria-label':'下一条规划',disabled:planStep===arc.stages.length-1,onClick:()=>browsePlan(planStep+1,true)},'›'),
+              h('button',{type:'button',className:'sim-btn primary',title:'追加到输入框',disabled:planLocked || !!planConfirm,onClick:()=>appendPlan(planStep)},'追加'),
+              h('button',{type:'button',className:'sim-btn',title:'隐藏规划栏，点 🧭 可重新打开','aria-label':'隐藏规划栏',onClick:()=>setPlanHidden(true)},'✕'))
+          ) : null;
           function hasPair(rows,first) {
             const q=rows[first], a=rows[first+1];
             return q?.role==='user' && a?.role==='assistant' && !q.unpaired && !a.unpaired;
@@ -17531,12 +17642,12 @@ sysMeta ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, sysMeta) 
               h('div', { className:'sim-modal-h', title:'按住标题栏拖动窗口', onPointerDown:planDragStart, onPointerMove:planDragMove,
                 onPointerUp:planDragEnd, onPointerCancel:planDragEnd, onLostPointerCapture:planDragEnd },
                 h('div', { className:'who' }, h('div', { className:'nm' }, '⠿  🧭 剧情策划')),
-                h('button', { className:'sim-modal-x', title:'关闭并保留策划', onClick:() => setPlanOpen(false) }, '✕')
+                h('button', { className:'sim-modal-x', title:'关闭并保留策划', onClick:hidePlan }, '✕')
               ),
               h('div', { className:'sim-modal-b sim-plan-body', ref:planBody, tabIndex:0, role:'region', 'aria-label':'剧情讨论与弧线' },
                 h('div', { className:'sim-acts' },
-                  h(Btn, { primary:!viewingArc, disabled:planBusy, onClick:() => setPlanMode('discussion') }, arc ? '讨论记录' : '讨论'),
-                  h(Btn, { primary:!!viewingArc, disabled:planBusy || !arc || planMenu?.type==='edit', onClick:() => setPlanMode('arc') }, '当前弧线')
+                  h(Btn, { primary:!viewingArc, disabled:planBusy, onClick:() => switchPlan('discussion') }, arc ? '讨论记录' : '讨论'),
+                  h(Btn, { primary:!!viewingArc, disabled:planBusy || !arc || planMenu?.type==='edit', onClick:() => switchPlan('arc') }, '当前弧线')
                 ),
                 !planData ? h('div', { className:'sim-hint' }, planBusy ? '正在读取本局策划…' : '请关闭后重新打开。') :
                 !viewingArc ? h('div', { className:'sim-plan-list' },
@@ -17554,10 +17665,13 @@ sysMeta ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, sysMeta) 
                   planLines('讨论约定', arc.boundaries),
                   h('textarea', { className:'sim-plan-prompt', value:planFocus, disabled:planBusy, placeholder:'本次评估重点（可选）',
                     onChange:e => setPlanFocus(e.target.value), onKeyDown:e => e.stopPropagation() }),
-                  arc.stages.map((st,i) => h('div', { className:'sim-plan-card', key:i,
+                  arc.stages.map((st,i) => h('div', { className:'sim-plan-card', key:i, 'data-plan-step':i,
                     style:evaluation?.currentStage === i+1 ? { borderColor:'var(--sim-ac)' } : undefined },
                     h('strong', null, ...mdInlineCore((i+1)+'. '+st.title+' · '+(evaluation?.statuses[i] || '待推进'))),
-                    planDetail(st.purpose)))
+                    planDetail(st.purpose),
+                    h('div',{className:'sim-plan-stage-tools'},
+                      h(Btn,{disabled:planBusy || !!planConfirm,onClick:()=>browsePlan(i,true)},'在正文旁看'),
+                      h(Btn,{primary:true,disabled:planLocked || !!planConfirm,onClick:()=>appendPlan(i)},'追加到输入框'))))
                 )
               ),
               h('div', { className:'sim-plan-actions' },
@@ -17575,7 +17689,7 @@ sysMeta ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, sysMeta) 
                   viewingArc ? h(Btn, { key:'evaluate', primary:true, disabled:planLocked, onClick:() => planCall('planningEvaluate',{focus:planFocus.trim()}) }, '评估当前进度') : null,
                   viewingArc ? h(Btn, { key:'complete', disabled:planBusy, onClick:() => setPlanConfirm('complete') }, '完成并删除') : null,
                   (discussion.length || arc) ? h(Btn, { key:'cancel', disabled:planBusy, onClick:() => setPlanConfirm('cancel') }, '取消并删除') : null,
-                  h(Btn, { key:'hide', onClick:() => setPlanOpen(false) }, planBusy ? '处理中 · 收起' : '关闭')
+                  h(Btn, { key:'hide', onClick:hidePlan }, planBusy ? '处理中 · 收起' : '关闭')
                 ]
               )
             )
@@ -17589,6 +17703,7 @@ sysMeta ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, sysMeta) 
                   busy || stage ? stageBar() : null,
                   optsPanel,
                   planPanel,
+                  planDock,
                   genericPending.length ? h(GenericPending, { key: String(gameId) + ':pending', actions: genericPending, busy, onChange: actions => setGenericPendingGroup({gameId,actions}) }) : null,
                   h(
                     'div',
@@ -17609,7 +17724,7 @@ sysMeta ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, sysMeta) 
                       '🧭'
                     ),
                     h('textarea', {
-                      value: input,
+                      ref: actionBox, value: input,
                       placeholder: lastOpts.length ? '输入你的行动，回车发送（Shift+回车换行），或点左边的 🎯 选一条……' : '输入你的行动，回车发送（Shift+回车换行）……',
                       onChange: (e) => setInput(e.target.value),
                       // 回车直接发送；Shift+回车换行
