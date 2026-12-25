@@ -16469,7 +16469,7 @@ function thinkDrifted(t) {
                   onBlur:()=>lensEdit?.typing && saveLens(lens)})),
                 h('div',{className:'sim-acts'},h(Btn,{disabled:busy,onClick:()=>saveLens({...lensDefault,emotion:lens.emotion})},'恢复默认')))),
               h('div',{className:'sim-card'},toggle('emotion','情感与暧昧描写增强'),
-                h('p',{className:'sim-hint'},'仅本局 · 细写成年人已有的感情、共同经历与互动分寸，不额外推动关系。')),
+                h('p',{className:'sim-hint'},'仅本局 · 按年龄和关系细写亲情、友情、默契与已有好感，不额外推动关系。')),
               lensEdit?.error ? h('div',{role:'alert'},'偏好未保存：'+lensEdit.error,h(Btn,{disabled:busy,onClick:()=>saveLens(lens)},'重试')) :
                 lensEdit ? h('div',{role:'status',className:'sim-hint'},lensEdit.typing?'移开焦点后保存':'正在保存…') : null);
           }

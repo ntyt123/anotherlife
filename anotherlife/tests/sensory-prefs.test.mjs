@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {createHarness,clone} from './harness.mjs';
 import {loadClient} from './client-harness.mjs';
 import {createSimulation,updateSimulationSettings} from '../lib/generic-simulation.mjs';
-import {sensoryPrefs,sensoryPrompt,PARTS} from '../lib/sensory-prefs.mjs';
+import {sensoryPrefs,sensoryPrompt,readingPrompt,PARTS} from '../lib/sensory-prefs.mjs';
 
 const gameId='test', note='保留雨后空气的湿意', scene='她站在浴室门口，用手试了试水温。';
 const prefs={enabled:true,emotion:false,intensity:'浓厚',parts:{肩颈:'重点',足部:'偏爱',身姿:'淡化'},note};
@@ -174,7 +174,8 @@ test('旧档如截图无损读取：合并按重点、偏爱、淡化优先级�
 });
 
 test('感官与情感独立保存：备注失焦和连点共用队列，重置不影响情感，两个开关都可独立关',async t=>{
-  const {e,c,find,click}=await ui(t);const em='情感与暧昧描写增强',sense='成人感官描写增强';
+  const {e,c,find,click,panel:uiPanel}=await ui(t);const em='情感与暧昧描写增强',sense='成人感官描写增强';
+  assert.match(text(uiPanel()),/按年龄和关系细写亲情、友情/);
   assert.equal(find(em).props['aria-checked'],false);await click(em);
   assert.equal(find(sense).props['aria-checked'],false);assert.ok(find(em).props['aria-checked']);
   await click(sense);find('其他阅读偏好').props.onChange({target:{value:'穿袜子时留意织纹'}});
@@ -183,6 +184,18 @@ test('感官与情感独立保存：备注失焦和连点共用队列，重置�
   await click(em);await click('恢复默认');assert.deepEqual(e.getState(gameId).sensoryPrefs,{...sensoryPrefs(),emotion:true});
   await click(em);assert.deepEqual(e.getState(gameId).sensoryPrefs,sensoryPrefs());
   assert.equal(c.render().functions.getState()._revision,e.getState(gameId)._revision);assert.equal(e.requests.length,0);
+});
+
+test('日常情感不限成年：正常正文和仅重写保留年龄、关系分寸，不扩展成人感官偏好',()=>{
+  for(const rewrite of [false,true]){
+    const emotion=readingPrompt({...prefs,enabled:false,emotion:true},rewrite);
+    assert.match(emotion,/各年龄都可写亲情、友情/);assert.match(emotion,/同龄人间已有的青涩好感/);
+    assert.match(emotion,/成人与未成年人之间不渲染暧昧/);assert.ok(!emotion.includes(note));
+    const lens=sensoryPrompt(prefs,rewrite);
+    assert.match(lens,/明确已满18岁的女性/);assert.match(lens,/未成年、年龄不明或有疑义时不用/);
+    assert.equal(readingPrompt({...prefs,emotion:true},rewrite),lens+'\n\n'+emotion);
+    assert.equal(readingPrompt(prefs,rewrite),lens);
+  }
 });
 
 test('四种组合的完整预览与请求保持分离，关闭感官时不带备注，情感不分配剧情动作',async t=>{
