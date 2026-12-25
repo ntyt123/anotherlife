@@ -12,7 +12,7 @@ window.__ModuleLoader__.load({
     const h = React.createElement;
     // INTIMACY_PANEL_BEGIN
 // 统一的成年资格判断。显式年龄和生日任一显示未成年，都不能由另一项覆盖。
-const ADULT_AGE = 10;
+const ADULT_AGE = 18;
 function adultDate(value) {
   const m = String(value ?? '').match(/(\d{1,4})\s*[年./-]\s*(\d{1,2})\s*[月./-]\s*(\d{1,2})/);
   if (!m) return null;
