@@ -40,12 +40,12 @@ async function rig(t,{enabled=true,tool=false,fetcher=proof,maxTimerMs}={}) {
 test('完整历史按角色转换，长消息、默认档和零温度均保留；不混用函数',()=>{
   const long='旧剧情'.repeat(200000);
   const messages=['system','system','user','assistant','user'].map((role,i)=>({role,content:i===3?long:String(i)}));
-  const body=geminiBody(messages,0,65536,true);
+  const body=geminiBody(messages,0,65536);
   assert.deepEqual(body.systemInstruction.parts,[{text:'0'},{text:'1'}]);assert.deepEqual(body.contents.map(c=>c.role),['user','model','user']);
   assert.equal(body.contents[1].parts[0].text,long);assert.deepEqual(body.generationConfig,{temperature:0,maxOutputTokens:65536});
-  for (const effort of ['low','medium','high','xhigh']) assert.equal(geminiBody(messages,1,6000,true,effort).generationConfig.thinkingConfig.thinkingLevel,effort.toUpperCase());
-  assert.throws(()=>geminiBody(messages,1,6000,true,'minimal'),/思考档/);
-  assert.throws(()=>geminiBody([{role:'tool',content:'test'}],1,6000,true),/普通文本/);
+  for (const effort of ['low','medium','high','xhigh']) assert.equal(geminiBody(messages,1,6000,effort).generationConfig.thinkingConfig.thinkingLevel,effort.toUpperCase());
+  assert.throws(()=>geminiBody(messages,1,6000,'minimal'),/思考档/);
+  assert.throws(()=>geminiBody([{role:'tool',content:'test'}],1,6000),/普通文本/);
 });
 
 test('隔离宿主流程只直连一次普通正文，保留篇幅、配置和结算；STOP 后统计独立于正文和日志',async t=>{
@@ -97,7 +97,7 @@ test('断流、HTTP 错误和意外函数均保留重发前正文，不重试也
   assert.equal(calls.length,4);assert.ok(!e.requests.some(r=>r.system?.includes('叙事引擎')));
 });
 
-test('长流超过调试上限，跨帧遮蔽凭据；原生截断保留已有正文',async t=>{
+test('长流超过 1 MiB，跨帧遮蔽凭据；原生截断保留已有正文',async t=>{
   const raw=frame({candidates:[{content:{parts:[{thought:true,text:'x'.repeat(1100000)},{text:story+secret.slice(0,5)}]}}]})+frame(packet(secret.slice(5),'MAX_TOKENS'));
   const {step,last,calls}=await rig(t,{fetcher:()=>new Response(raw)});await step();assert.equal(calls.length,1);assert.equal(last().body,story+'[已隐藏]');
 });
@@ -122,6 +122,8 @@ test('320px 设置开关走轻量确认，只存本局，换模型后仍可关�
   c.setViewport(320,640);c.render().functions.initLoaded(s);c.render().functions.openSettings();
   const nodes=()=>walk(c.render().tree),box=()=>nodes().find(n=>n.props?.['aria-label']==='启用 Google 原生联网搜索');
   nodes().find(n=>n.props?.onClick&&text(n)==='模型').props.onClick();await c.render().functions.loadMainModels();
+  assert.doesNotMatch(text(c.render().tree),/正文联网调试|直连调试|复制调试日志|发送 GG 测试/);
+  assert.ok(![...e.handles.keys()].some(k=>/probe-(body|gg)-search$/.test(k)));
   assert.equal(box().props.checked,false);await box().props.onChange({target:{checked:true}});assert.equal(state().ggStorySearch,true);assert.equal(box().props.checked,true);
   assert.notEqual((await e.api.loadState('other')).ggStorySearch,true);assert.equal(conf.reads,0);assert.equal(calls.length,0);
   conf.selected={provider:'other',model:'other'};await c.render().functions.loadMainModels();assert.match(text(c.render().tree),/已暂停/);
