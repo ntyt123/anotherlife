@@ -158,7 +158,7 @@ test('实际宿主每5次成功正文更新，返回状态当轮可展开且下�
   const tool = (name, args) => (async function* () { yield { type: 'tool-call-delta', id: name, index: 0, name, argumentsDelta: JSON.stringify(args) }; yield { type: 'finish', reason: { kind: 'tool-calls' } }; })();
   const e = await createHarness({ stream: request => {
     const names = (request.tools || []).map(item => item.name);
-    if (names.includes('emit_simulation_background')) { issue++; return tool('emit_simulation_background', {news:payload.news.map(x=>({...x,content:'第'+issue+'期：'+x.content}))}); }
+    if (names.includes('game') && request.tools[0].parameters.properties.news) { issue++; return tool('game', {game_content:'你在窗前整理今天的日程。',news:payload.news.map(x=>({...x,content:'第'+issue+'期：'+x.content}))}); }
     if (names.includes('game')) return tool('game', { game_content: '你在窗前整理今天的日程。', think: '', summary: '你整理了日程。', options: [] });
     return (async function* () { yield { type: 'text-delta', index: 0, text: JSON.stringify(names.includes('emit_state_update') ? { summary: '你整理了日程。' } : { chars: [], profiles: [] }) }; yield { type: 'finish', reason: { kind: 'stop' } }; })();
   } });
@@ -167,7 +167,7 @@ test('实际宿主每5次成功正文更新，返回状态当轮可展开且下�
     state.world.世界观类型 = '现代'; state.world.当前日期时间 = '2026年1月1日 上午'; state.config.settle = { provider: 'test', model: 'test-model' }; state.config.toolMode = true;
     state.simulation = updateSimulationSettings(createSimulation(), { settings: { managementEnabled: false, boundSystemEnabled: false, worldNewsEnabled: true, worldNewsInterval: 5 } });
     state.simulation.setupReady = true; fillOrdinaryCreation(state); state.npcs = []; e.seed('test', state);
-    const newsRequests = () => e.requests.filter(request => (request.tools || []).some(item => item.name === 'emit_simulation_background')).length;
+    const newsRequests = () => e.requests.filter(request => (request.tools || []).some(item => item.name === 'game' && item.parameters.properties.news)).length;
     let result = await e.call('openGame', { gameId: 'test', protagonist: state.protagonist, npcs: state.npcs, skillsItems: state.skills_items, simulationOptions: state.simulation });
     assert.equal(newsRequests(), 1); assert.ok(render(result));
     for (let i = 1; i <= 5; i++) {

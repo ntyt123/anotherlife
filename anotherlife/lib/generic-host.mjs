@@ -1,6 +1,7 @@
 import {managementAssetDiffs,MANAGEMENT_ASSET_RULES} from './management-assets.mjs';
 import { OCCUPATION_RULES } from './npc-profile.mjs';
 import { OPENING_BALANCE_RULES, withOpeningBalanceSchema, checkOpeningFundingOperations, setOpeningBalance } from './opening-balances.mjs';
+import {turnNewsPrompt} from './turn-news.mjs';
 import {NEWS_RULES,newsGenerationRules,newsRequestContext,mergeStoryNews} from './news-text.mjs';
 import {duplicateAssetSummary} from './asset-identity.mjs';
 import {MANAGEMENT_PROFILE_RULES,managementProfileTasks,managementProfileSourceDiffs,withManagementProfileSchema,inspectManagementProfiles} from './management-profile.mjs';
@@ -12,7 +13,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { assertSafeValue } from './runtime-core.mjs';
 import { contextTranscript } from './context-exclusion.mjs';
 import { normalizeManagement, previewSettlement, executeManagement, money } from './management-core.mjs';
-import { createSimulation, normalizeSimulation, updateSimulationSettings, diffSimulation, applySimulationUpdates, previewSimulationActions, simulationContext, backgroundTasks, recordBackgroundAttempt, applyBackgroundResult, SIMULATION_RULES, SIMULATION_UPDATE_SCHEMA, managementOperationDiagnostics, SIMULATION_BACKGROUND_TOOL, processBoundSystem, currentNews } from './generic-simulation.mjs';
+import { createSimulation, normalizeSimulation, updateSimulationSettings, diffSimulation, applySimulationUpdates, previewSimulationActions, simulationContext, worldNewsDue, backgroundTasks, recordBackgroundAttempt, applyBackgroundResult, SIMULATION_RULES, SIMULATION_UPDATE_SCHEMA, managementOperationDiagnostics, SIMULATION_BACKGROUND_TOOL, processBoundSystem, currentNews } from './generic-simulation.mjs';
 import {listPrompts,savePrompt,resetPrompt,loadPrompts,promptText} from './prompt-overrides.mjs';
 const clone=x=>JSON.parse(JSON.stringify(x)),rows=x=>Array.isArray(x)?x:[],str=x=>typeof x==='string'?x.trim():'',same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 export function createGenericHost(deps){
@@ -84,7 +85,11 @@ export function createGenericHost(deps){
   const permitted=new Set(['request','defineResource','defineFacility','buildFacility','upgradeFacility','defineProduction','startProduction','pauseProduction','resumeProduction','assignStaff','createUnit','recordProject','recordContract','recordWork','recordRight','updateUnitRules','advanceTime']);
   for(const action of selected){if(!permitted.has(action.type))throw new Error('待办操作类型不允许：'+action.type);if(action.type==='request'&&!str(action.text))throw new Error('经营需求为空');}
   const result=previewPlan(sim,selected,s.story?.current_message_index||0);
-  return {original,actions:selected,cancelled,deferred,result,context:simulationContext(s,sim,{actions:selected,cancelled,deferred,reports:result.reports,projectedUnits:result.simulation.management.units.map(x=>({id:x.id,balance:x.balance,stock:x.stock,orders:x.orders,facilities:x.facilities}))})};
+  // 只预判本轮成功后的节拍，不在预览、停止、截断或正文失败时记账。
+  const opening=Number(s.story?.current_message_index)===0;
+  const count=sim.settings.worldNewsEnabled?successfulTurns(s)+(opening?0:1):0;
+  const newsTurn=worldNewsDue(sim,count,opening)?count:null;
+  return {original,actions:selected,cancelled,deferred,result,newsTurn,context:simulationContext(s,sim,{actions:selected,cancelled,deferred,reports:result.reports,projectedUnits:result.simulation.management.units.map(x=>({id:x.id,balance:x.balance,stock:x.stock,orders:x.orders,facilities:x.facilities}))})};
  }
  function commitActions(s,plan,diffs,turn){
   if(!plan)return [];const result=previewPlan(simOf(s),plan.actions,turn);plan.outcomes=[...plan.cancelled,...plan.deferred,...result.reports];const handledGroups=new Set(plan.outcomes.filter(x=>['executed','delivered','cancelled','blocked'].includes(x.status)).map(x=>x.actionId)),deferredIds=new Set(rows(plan.deferred).map(x=>x.actionId));plan.consumedIds=rows(plan.original||plan.actions).filter(x=>!deferredIds.has(x.id)&&(handledGroups.has(x.id)||handledGroups.has(x.groupId||x.id))).map(x=>x.id);
@@ -117,19 +122,39 @@ export function createGenericHost(deps){
    const request=tasks.news?newsRequestContext(s,count):{world:s.world,profile:sim.profile,turn:count,tasks,recent:contextTranscript(s).filter(x=>x.role==='assistant').slice(-3).map(x=>x.body),currentNews:currentNews(s,sim).filter(x=>x.kind==='event')};
    const messages=[{role:'system',content:instructions},{role:'user',content:JSON.stringify(request)}];
    const reply=await ask(s,messages,[tool],tasks.news?'世界动态':'建设推荐',tasks.news);
-   const rawResult=unpack(reply);
-   if(!rawResult)throw new Error(tasks.news?'世界动态没有返回可解析结果，请检查新闻模型的工具调用或 JSON 输出':'没有返回可解析结果');
-   if(tasks.news&&!Array.isArray(rawResult.news)&&!Array.isArray(rawResult.storyNews))throw new Error('世界动态未返回新闻列表，请检查模型输出格式');
-   const result=tasks.news?mergeStoryNews(s,rawResult):rawResult;
+   const result=unpack(reply);
+   if(!result)throw new Error(tasks.news?'世界动态没有返回可解析结果，请检查新闻模型的工具调用或 JSON 输出':'没有返回可解析结果');
    if(tasks.units.length){const applied=applyBackgroundResult(s,sim,{...tasks,news:false},result,count);if(!applied.accepted)throw new Error('后台生成依据已变化，请重新更新');commit(s,applied.simulation,0,[],diffs);sim=simOf(s);unfinishedUnits=[];}
-   if(tasks.news){const applied=applyBackgroundResult(s,sim,{...tasks,units:[]},result,count);if(!applied.accepted)throw new Error('后台生成依据已变化，请重新更新');commit(s,applied.simulation,0,[],diffs);
-    if(applied.simulation.news.error)await turnLog('[simulation-background] '+applied.simulation.news.error);
-   }
+   if(tasks.news)await publishNews(s,sim,tasks,result,count,diffs);
    return diffs;
   }catch(error){sim=simOf(s);const message=String(error.message||error);if(tasks.news)sim.news.error=message;for(const task of unfinishedUnits){const unit=sim.management.units.find(x=>x.id===task.unitId);if(unit)unit.recommendationError=unit.name+'：'+message;}commit(s,sim,0,[],diffs);await turnLog('[simulation-background] '+message);return diffs;}
  }
  function successfulTurns(s){return rows(s.transcript).filter(x=>x.role==='assistant'&&Number(x.seq)>0&&x.simulationTurnComplete!==false).length;}
- async function afterTurn(s,entry){const diffs=entry.diffs||[],opening=Number(entry.seq)===0;await refresh(s,{turnCount:successfulTurns(s),force:opening,kind:'all',opening,diffs});}
+ function planNews(s,seq,count,storyPrompt,toolMode){
+  if(count==null)return null;
+  return {count,seq,prompt:turnNewsPrompt(s,count,seq,storyPrompt,toolMode,promptText('news',NEWS_RULES))};
+ }
+ async function publishNews(s,sim,tasks,result,count,diffs){
+  if(!Array.isArray(result?.news)&&!Array.isArray(result?.storyNews))throw new Error('世界动态未返回新闻列表，请检查模型输出格式');
+  const applied=applyBackgroundResult(s,sim,{...tasks,units:[]},mergeStoryNews(s,result),count);
+  if(!applied.accepted)throw new Error('后台生成依据已变化，请重新更新');
+  commit(s,applied.simulation,0,[],diffs);
+  if(applied.simulation.news.error)await turnLog('[simulation-background] '+applied.simulation.news.error);
+ }
+ async function afterTurn(s,entry,plan,result){
+  const diffs=entry.diffs||[],opening=Number(entry.seq)===0,count=successfulTurns(s);
+  // 推荐仍独立。新闻只消费此次正文的返回值，绝不在此补发请求。
+  await refresh(s,{turnCount:count,kind:'recommendations',diffs});
+  if(!plan||plan.seq!==entry.seq||plan.count!==count)return;
+  const tasks=backgroundTasks(s,s.simulation,count,opening);
+  if(!tasks.news)return;
+  const sim=recordBackgroundAttempt(s.simulation,{...tasks,units:[]},count);
+  try{await publishNews(s,sim,tasks,result,count,diffs);}
+  catch(error){
+   sim.news.error=String(error.message||error);commit(s,sim,0,[],diffs);
+   await turnLog('[simulation-background] '+sim.news.error);
+  }
+ }
  function recordDirect(s,next,delta=0,items=[]){const changes=[];commit(s,next,delta,items,changes);syncSkills(s,next,changes);rememberManual(s,changes);return changes;}
  reg('completeAssetDetails',async({gameId,index,name})=>{const s=await loadState(gameId);if(s.phase!=='play')throw Error('创建阶段请在开局解析区核对资产资料');if(!Number.isInteger(index)||index<0||!s.实体资产?.[index]||realAssetName(s.实体资产[index])!==String(name||'').trim())throw Error('资产记录已变化，请重新打开详情');const tasks=realAssetDetailTasks(s,{indices:[index]});if(!tasks.length)return withKeyStatus(s);const owned=beginRun(String(gameId));try{const checked=await completeAssetDescriptions(s,tasks);rememberManual(s,checked.diffs);if(checked.diffs.length)await saveState(s);if(checked.issues.length)throw Error('实体资产资料未补齐：'+checked.issues.join('；'));return withKeyStatus(s);}finally{if(owned)endRun(String(gameId));}});
  reg('completeVirtualAssetDetails',async({gameId,index,name})=>{const s=await loadState(gameId);if(s.phase!=='play')throw Error('创建阶段请在开局解析区核对资产资料');if(!Number.isInteger(index)||index<0||!s.虚拟资产?.[index]||virtualAssetName(s.虚拟资产[index])!==String(name||'').trim())throw Error('资产记录已变化，请重新打开详情');const tasks=virtualAssetDetailTasks(s,{indices:[index]});if(!tasks.length)return withKeyStatus(s);const owned=beginRun(String(gameId));try{const checked=await completeAssetDescriptions(s,[],tasks);rememberManual(s,checked.diffs);if(checked.diffs.length)await saveState(s);if(checked.issues.length)throw Error('虚拟资产资料未补齐：'+checked.issues.join('；'));return withKeyStatus(s);}finally{if(owned)endRun(String(gameId));}});
@@ -168,6 +193,6 @@ reg('simulationUnitAutoSettle',async({gameId,unitId,autoSettle})=>{const s=await
   sim.boundSystem.messages.push({role:'user',content:input},{role:'assistant',content:answer,eventResults});recordDirect(s,sim);await saveState(s);return withKeyStatus(s);
  });
 
- return {prepareInitial,prepareTurn,commitActions,settle,afterTurn,refresh,context:s=>simulationContext(s,simOf(s))+'\n'+MANAGEMENT_ASSET_RULES,simOf};
+ return {prepareInitial,prepareTurn,planNews,commitActions,settle,afterTurn,refresh,context:s=>simulationContext(s,simOf(s))+'\n'+MANAGEMENT_ASSET_RULES,simOf};
 }
 function objResult(x){return !!x&&typeof x==='object';}

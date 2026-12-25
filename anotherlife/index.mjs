@@ -45,6 +45,7 @@ import { createAuxiliaryTransactions } from './lib/state-transactions.mjs';
 import { normalizeWeiboCache, matchWeiboPost, mergeWeiboActions, findReplyAction } from './lib/weibo-core.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { createSerialQueue, createReplyStore, readJsonFile, assertSafePath, isSafePath, assertSafeValue, waitForStreamStep, closeStreamIterator } from './lib/runtime-core.mjs';
+import {withTurnNews, splitTurnNews, turnGameArgs} from './lib/turn-news.mjs';
 import {plainStoryFallback} from './lib/story-fallback.mjs';
 import {mergeActorGroup,isProtagonistEntry} from './lib/roster-tools.mjs';
 import {withoutMetrics, relationDetail} from './lib/relationship-fields.mjs';
@@ -7728,7 +7729,9 @@ function seasonText(s) {
     s.transcript.push(userEntry);
     opts.pending = userEntry;
     setProg(gid, 'retrieve', 'AI 提取信息 · 筛选本轮要注入的状态');
-    const sys = await storySystemPrompt(s, opts.all ? '' : sendText, opts) + (genericPlan ? genericPlan.context : '');
+    const mainPrompt = await storySystemPrompt(s, opts.all ? '' : sendText, opts);
+    const newsPlan = genericHost.planNews(s, seq, genericPlan?.newsTurn, mainPrompt, toolModeOf(s));
+    const sys = mainPrompt + (genericPlan ? genericPlan.context : '') + (newsPlan?.prompt || '');
     // 检索没成功（走了关键词兜底）：这一轮注入的状态可能挑不准，阶段条上标个黄灯
     const lastContext = CONTEXT_BY_GAME.get(String(s.gameId || gid));
     if (lastContext && lastContext.via === 'keyword') {
@@ -7836,19 +7839,19 @@ if (微博新条.length) {
     const cpStoryFrame = await prepareCPFrame(s, gid, seq, '', 微博待发);
     userContent += cpContext(s, cpStoryFrame.facts);
     if(phoneBridge.input)userContent+='\n\n'+phoneBridge.input;
-    setProg(gid, 'story', '正在请求正文（主模型）');
+    setProg(gid, 'story', newsPlan ? '正在请求正文和世界动态（主模型）' : '正在请求正文（主模型）');
     // 收到多少字就报一下，免得看着像卡死（尤其是不支持流式的中转，要等很久）
     const t0 = Date.now();
     const onChunk = (c, texts) => {
       const n = Object.keys(texts || {}).reduce((a, k) => a + String(texts[k] || '').length, 0);
       const sec = Math.round((Date.now() - t0) / 1000);
-      setProg(gid, 'story', '生成正文中 · 已收到 ' + n + ' 字（' + sec + 's）');
+      setProg(gid, 'story', (newsPlan ? '生成正文和世界动态中 · 已收到 ' : '生成正文中 · 已收到 ') + n + ' 字（' + sec + 's）');
     };
     // 注入量体检：sys 里含状态快照 + 衣着参考 + 全部规则，是最大的一块。
     // 有了这条，才知道该砍哪里；不然只能凭感觉。
     // 把 sys 拆开量：哪一块最肥，一眼就能看出来。不能只记总数。
     // 标记按 storySystemPrompt 里 push 的顺序排 —— 顺序错了会把块算到别人头上。
-    const 块标 = ['【写作指导', '【本轮相关状态】', '【全部设定（开局）】', '【最近剧情（逐轮原文）】', '【输出格式】', '【反模式清单】', '【作者补充的调整】', '【正文长度】'];
+    const 块标 = ['【写作指导', '【本轮相关状态】', '【全部设定（开局）】', '【最近剧情（逐轮原文）】', '【输出格式】', '【反模式清单】', '【作者补充的调整】', '【正文长度】', '【本轮附刊·世界动态】'];
     const 块pos = 块标
       .map((k) => ({ k, i: String(sys || '').indexOf(k) }))
       .filter((x) => x.i >= 0)
@@ -7871,7 +7874,8 @@ if (微博新条.length) {
     if (wordBudgetHint) {
       await turnLog('[正文] 玩家篇幅要求保留原话，设定页字数不注入；输出容量 tokens ' + baseMaxTokens + ' → ' + storyMaxTokens);
     }
-    const storyOpts = { temperature: storyTempOf(s), maxTokens: storyMaxTokens, onChunk, firstChunkMs: 420000, idleMs: 600000, purpose: opts.all ? '开场' : '正文', shouldStop: opts.shouldStop };
+    const turnMaxTokens = newsPlan ? Math.min(65536, storyMaxTokens + tokOf(s, 'news')) : storyMaxTokens;
+    const storyOpts = { temperature: storyTempOf(s), maxTokens: turnMaxTokens, onChunk, firstChunkMs: 420000, idleMs: 600000, purpose: opts.all ? '开场' : '正文', shouldStop: opts.shouldStop };
 
         const bodyEffort = await reasoningOf(s, 'body');
 
@@ -7883,9 +7887,10 @@ if (微博新条.length) {
     let r;
     if (正文走工具) {
       await turnLog('[正文·工具] 走工具通道：game');
+      const gameTool = storyLengthSubmitTool(STORY_SUBMIT_TOOL, s.config, opts.all ? '' : sendText);
       r = await callMainModel(
         [{ role: 'system', content: sys }, { role: 'user', content: userContent }],
-        Object.assign({}, storyOpts, { tools: [storyLengthSubmitTool(STORY_SUBMIT_TOOL, s.config, opts.all ? '' : sendText)], wantTools: true })
+        Object.assign({}, storyOpts, { tools: [newsPlan ? withTurnNews(gameTool) : gameTool], wantTools: true })
       );
     } else {
       await turnLog('[正文·普通兼容] 按现有配置单次请求普通正文');
@@ -7898,7 +7903,9 @@ if (微博新条.length) {
       await turnLog('[正文] 被 maxTokens 截断（' + String(r.text || '').length + ' 字），保留已生成部分');
     }
     if (r && r.stopped && !String(r.text || '').trim() && !(r.toolCalls || []).length) throw new Error('已停止生成');
-    let sp = splitStory(r.text);
+    const visible = newsPlan ? splitTurnNews(r.text) : {text:r.text};
+    let turnNews = visible.result;
+    let sp = splitStory(visible.text);
     let storyPhoneEvents = [], savedPhoneEvents = [];
     // 工具通道：正文在 submit_story 的参数里，不在 r.text。
     // 优先工具正文；缺失时兼容同次可见文本，不额外重试。
@@ -7906,8 +7913,13 @@ if (微博新条.length) {
       let toolBodyAccepted=false;
       const 调用 = (r && Array.isArray(r.toolCalls) ? r.toolCalls : []).filter((tc) => tc && tc.name === 'game')[0];
       if (调用) {
-        let a = {};
-        try { a = parseToolArgs(调用.args) || {}; } catch (e) { a = {}; }
+        let a = newsPlan ? turnGameArgs(调用.args) : parseToolArgs(调用.args);
+        if (newsPlan && typeof a.game_content === 'string') {
+          const clean = splitTurnNews(a.game_content);
+          if (Array.isArray(a.news) || Array.isArray(a.storyNews)) turnNews = {news:a.news,storyNews:a.storyNews};
+          else if (clean.result) turnNews = clean.result;
+          a = {...a,game_content:clean.text};
+        }
         if (a.think) sp.think = stripNoteTags(a.think);
         if (Array.isArray(a.phoneEvents)) storyPhoneEvents = a.phoneEvents;
         // 模型有时把「导演笔记」和「行动选项」一起塞进正文参数 —— 这里一并切走。
@@ -7924,7 +7936,7 @@ if (微博新条.length) {
         await turnLog('[正文·工具] 取到正文 ' + String(sp.body || '').length + ' 字，思考 ' + String(sp.think || '').length + ' 字，选项 ' + sp.options.length + ' 条');
       }
       if(!toolBodyAccepted){
-        const compatible=plainStoryFallback(r?.text);
+        const compatible=plainStoryFallback(visible.text);
         if(!compatible.accepted){
           if(r?.stopped)throw new Error('已停止生成');
           const originalReply=String(r?.text??'');
@@ -8224,7 +8236,7 @@ if (微博新条.length) {
        const entry = {
       seq,
       role: 'assistant',
-      ...(genericPlan ? { simulationTurnComplete: !cutStory && !(opts.shouldStop && opts.shouldStop()), simulationActionResults: genericPlan.outcomes || [], simulationConsumedActionIds: genericPlan.consumedIds || [] } : {}),
+      ...(genericPlan ? { simulationTurnComplete: !r.stopped && !cutStory && !(opts.shouldStop && opts.shouldStop()), simulationActionResults: genericPlan.outcomes || [], simulationConsumedActionIds: genericPlan.consumedIds || [] } : {}),
       textVersion: cpTextVersion,
       phoneEvents: savedPhoneEvents, phoneEventsBodyHash: storyPhoneBodyHash(sp.body),
       think: sp.think,
@@ -8252,9 +8264,9 @@ if (微博新条.length) {
     if(phoneBridge.refs.length&&phoneSettled&&!cutStory&&!(opts.shouldStop&&opts.shouldStop()))entry.phoneInputRefs=phoneBridge.refs;
     s.transcript.push(entry);
     s.story.current_message_index += 1;
-    if ((genericPlan || seq === 0) && !cutStory && !(opts.shouldStop && opts.shouldStop())) {
+    if ((genericPlan || seq === 0) && !r.stopped && !cutStory && !(opts.shouldStop && opts.shouldStop())) {
       if (genericPlan) entry.simulationActionsCommitted = true;
-      await genericHost.afterTurn(s, entry);
+      await genericHost.afterTurn(s, entry, newsPlan, turnNews);
     }
     markAppearances(s, sp.body, seq, diffs, present);
     engineBefore.forEach(({ path, value }) => {

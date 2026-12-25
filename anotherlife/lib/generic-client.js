@@ -156,7 +156,7 @@ export function createGenericViews(React) {
           check('世界动态自动更新',form.worldNewsEnabled,x=>field('worldNewsEnabled',x)),
           input('正常更新间隔（轮）',form.worldNewsInterval,x=>field('worldNewsInterval',x),'number'),
           input('失败或部分更新后重试间隔（轮）',form.worldNewsRetryInterval,x=>field('worldNewsRetryInterval',x),'number'),
-          h('div',{className:'sim-hint'},'按完成的剧情轮数计算，范围 1–1000。保存不会发起生成。'),
+          h('div',{className:'sim-hint'},'开局和到期回合随正文一起生成，不另发新闻请求。间隔按完成的剧情轮数计算（1–1000），保存不生成。'),
           button('保存新闻设置',()=>command('simulationNewsSettings',{worldNewsEnabled:form.worldNewsEnabled,worldNewsInterval:Number(form.worldNewsInterval),worldNewsRetryInterval:Number(form.worldNewsRetryInterval)}),busy)
         ):null,
         past.length?h('div',{className:'sim-news-archive'},

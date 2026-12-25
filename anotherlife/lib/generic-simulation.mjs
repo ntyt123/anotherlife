@@ -188,10 +188,13 @@ export function applySimulationUpdates(raw, update, turn=0, setup=false) {
 export function currentNews(state,simulation){return arr(simulation.news?.items).filter(newsVisibility(state,simulation,true));}
 export const worldNewsKey=newsWorldKey;
 export function simulationBasis(state,simulation){const anchor=arr(state.transcript).filter(x=>x.role==='assistant').at(-1);return createHash('sha256').update(JSON.stringify([state.gameId||'',state.world||{},state.story?.current_message_index||0,anchor?.textVersion||'',simulation.profile?.id||'',simulation.profile?.description||''])).digest('hex');}
+export function worldNewsDue(sim,turnCount,force=false){
+  const interval=sim.news.error?sim.settings.worldNewsRetryInterval:sim.settings.worldNewsInterval;
+  return !!sim.enabled && !!sim.settings.worldNewsEnabled && (force || turnCount-sim.news.lastAttemptTurn>=interval);
+}
 export function backgroundTasks(state, simulation, turnCount, force=false, requestedUnitId='') {
   const sim=normalizeSimulation(simulation);if(!sim.enabled)return {news:false,units:[],basis:''};
-  const interval=sim.news.error?sim.settings.worldNewsRetryInterval:sim.settings.worldNewsInterval;
-  const news=!!sim.settings.worldNewsEnabled && (force || turnCount-sim.news.lastAttemptTurn>=interval);
+  const news=worldNewsDue(sim,turnCount,force);
   const units=sim.settings.managementEnabled?sim.management.units.filter(x=>(!requestedUnitId||x.id===requestedUnitId)&&(force||x.recommendationAttempt!==recommendationSignature(x))).map(x=>({unitId:x.id,name:x.name,kind:x.kind,basis:recommendationSignature(x),facilities:x.facilities,facilityDefinitions:x.facilityDefinitions,productionRules:x.productionRules})):[];
   return {news,units,basis:simulationBasis(state,sim)};
 }
