@@ -8,8 +8,10 @@
 
 ## 当前状态
 
-- 当前版本：`1.3.207`
-- 1.3.207：GG 直连调试新增「Gemini 原生 · Google 搜索」及同协议无声明对照。用户反馈 SillyTavern 选 Google AI Studio 来源加 GG 反代；按其 release 分支纯文本 google_search 声明和默认 v1beta 流式路径测试同站 pg-gemini-4-neon。与该分支不同，凭据只放 x-goog-api-key 请求头。路径、鉴权和模型名是否适用 GG 尚待用户手测。逐次确认、单请求，不改 gg 配置、正式正文或浏览器脚本。按原生 finishReason 判断结束，继续读取尾帧的 groundingMetadata，结合 PG 声明和搜索来源交叉核实。此前用户实测 OpenAI web_search_options 返回 200、无结构化搜索证据，执行器脚本未识别声明，不推断原生协议结果。
+- 当前版本：`1.3.208`
+- 1.3.208：设定 → 常规关闭「正文走工具」，模型 → 主模型开启「启用 Google 原生联网搜索（仅本局）」。默认关；ggStorySearch 独立于全局 config，导入不授权。只在 gg/pg-gemini-4-neon + 普通回复时接管开局、正文、重发和仅改写叙事。lib/gg-native.mjs 与调试共用同站鉴权、SSE/JSON 和结束检查；复用正文超时、取消、篇幅及附刊预算。失败或无搜索证据不切路、不重发，不改结算、神谕和 game。完整提示发送 GG，查询由模型决定，仅用提示约束公开关键词，不能保证查询隐私。仅按正文版本展示去重查询/来源计数与耗时，不保存原生查询、来源或搜索 HTML。上线前需按实际渠道确认 Google 搜索建议与归因要求。
+- 1.3.208 验证：源码全量 2041 通过、12 跳过；源码与两处安装各 156 项定向及 check 通过。隔离 VM、模拟流、MapFS、React 树；未触发真实模型、修改正式存档、重启 DSH 或验证真实浏览器。用户完整重启后验收长上下文、思考档和实际正文搜索。
+- 1.3.207：GG 直连调试新增「Gemini 原生 · Google 搜索」及同协议无声明对照。用户反馈 SillyTavern 选 Google AI Studio 来源加 GG 反代；按其 release 分支纯文本 google_search 声明和默认 v1beta 流式路径测试同站 pg-gemini-4-neon。与该分支不同，凭据只放 x-goog-api-key 请求头。用户后续实测此原生探针 HTTP 200、STOP，groundingMetadata 显示查询 4 条、网页来源 6 条，证明该路径有结构化搜索记录，不验证回答事实或长正文。逐次确认、单请求，不改 gg 配置、正式正文或浏览器脚本。按原生 finishReason 判断结束，继续读取尾帧的 groundingMetadata，结合 PG 声明和搜索来源交叉核实。此前用户实测 OpenAI web_search_options 返回 200、无结构化搜索证据，执行器脚本未识别声明，不推断原生协议结果。
 - 1.3.207 验证：源码全量 2026 通过、12 跳过，源码和两处安装各 103 项定向及 check 通过。隔离宿主、模拟 SSE/JSON 与 React 树测试；未调用真实模型、读写正式档、重启或验证真实浏览器。完整重启 DSH 后由用户操作。
 - 1.3.206：仅 gg/pg-gemini-4-neon 主模型显示「GG 直连调试（纯文本）」。probeGgSearch 独立于 llm.stream，逐次手动确认后通过 DSH 脱敏配置核对唯一 gg 路由和凭据引用，限既定 HTTPS Chat Completions 地址，拒绝跳转。固定双题，流式单请求，web_search_options:{} 或无声明对照，无 game、不自动重试、不改正常正文。HTTP 成功、链接和自述不等于原生搜索执行。
 - 1.3.206 验证：源码全量 2021 通过、12 跳过；源码和两处安装版各 98 项定向通过、check 通过。仅隔离模型、凭据桩、模拟 SSE 和 React 树，未读真实配置或凭据、未触发真实模型、读写正式存档或重启 DSH。需完整重启后手动验收配置可用性和上游行为。

@@ -2915,12 +2915,13 @@ async function receiveStateReply(response, {read, release, timeoutMs = 20000, sa
               return host;
             }).catch((error) => { hostCompatibility = null; throw error; });
             const host = await hostCompatibility;
+            if (name === 'saveStorySearch' && (host.ggStorySearch !== 1 || host.settingsReceipt !== 1 || !String(host.registeredNames || '').split(',').includes(NS+'save-story-search'))) throw Error('请完整重启服务端 DSH 后再设置正文联网');
             if (name === 'probeGgSearch' && ['gemini','gemini-control'].includes(payload.variant) && host.ggNativeProbe !== 1) throw Error('请完整重启服务端 DSH 后再调试 Gemini 原生联网');
             if (name === 'probeGgSearch' && !String(host.registeredNames || '').split(',').includes(NS+'probe-gg-search')) throw Error('请完整重启服务端 DSH 后再调试 GG 直连');
             if (name === 'probeBodySearch' && !String(host.registeredNames || '').split(',').includes(NS+'probe-body-search')) throw Error('请完整重启服务端 DSH 后再调试联网');
             if (name === 'editStorySlice' && !String(host.registeredNames || '').split(',').includes(NS+'edit-story-slice')) throw Error('请完整重启服务端 DSH 后再使用局部编辑');
             if (name === 'saveSensoryPrefs' && (host.sensoryPrefsVersion !== 2 || host.settingsReceipt !== 1 || !String(host.registeredNames || '').split(',').includes(NS+'save-sensory-prefs'))) throw Error('请完整重启服务端 DSH 后再修改感官偏好');
-            if (host.settingsReceipt === 1 && ['saveConfig','saveReasoning','saveOracleAgent','setSkin','saveSensoryPrefs'].includes(name)) payload.settingsReceipt = 1;
+            if (host.settingsReceipt === 1 && ['saveConfig','saveReasoning','saveOracleAgent','setSkin','saveSensoryPrefs','saveStorySearch'].includes(name)) payload.settingsReceipt = 1;
             if (name === 'saveTokens' && payload.tokenKey !== undefined && host.tokenReceipt !== 1) throw Error('请完整重启服务端 DSH 后再修改输出上限');
           }
           if ((name === 'generateStory' || payload.settingsReceipt === 1 || (name === 'saveTokens' && payload.tokenKey !== undefined)) && synchronizedStates.has(String(payload.gameId))) payload.syncBasis = stateBasis(synchronizedStates.get(String(payload.gameId)));
@@ -2934,7 +2935,8 @@ async function receiveStateReply(response, {read, release, timeoutMs = 20000, sa
             value.config && value.world && value.protagonist && Array.isArray(value.transcript);
           if (payload.settingsReceipt === 1 && !legacySettings) {
             const sent = payload.sensoryPrefs, saved = value?.sensoryPrefs;
-            const valid = name === 'saveSensoryPrefs' ? saved?.enabled === sent.enabled && saved.emotion === sent.emotion && saved.intensity === sent.intensity &&
+            const valid = name === 'saveStorySearch' ? value?.ggStorySearch === payload.enabled :
+              name === 'saveSensoryPrefs' ? saved?.enabled === sent.enabled && saved.emotion === sent.emotion && saved.intensity === sent.intensity &&
               saved.note === sent.note.trim() && saved.parts && Object.keys(saved.parts).length === Object.keys(sent.parts).length &&
               Object.keys(sent.parts).every(k => saved.parts[k] === sent.parts[k]) :
               name === 'setSkin' ? value?.skin === (payload.skin || 'paper') : value?.config && typeof value.config === 'object' && !Array.isArray(value.config);
@@ -7790,6 +7792,7 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
               const next = { ...old };
               if (Number(old._revision || 0) === reply.previousRevision) next._revision = reply.revision;
               if (reply.kind === 'setSkin') next.skin = reply.skin;
+              else if (reply.kind === 'saveStorySearch') next.ggStorySearch = reply.ggStorySearch;
               else if (reply.kind === 'saveSensoryPrefs') next.sensoryPrefs = reply.sensoryPrefs;
               else if (!draftOnly) next.config = reply.config;
               else if (reply.kind === 'saveOracleAgent') next.config = { ...old.config, oracleAgent:reply.config.oracleAgent };
@@ -12252,6 +12255,7 @@ const applyBirth = (text) => setProtagMany({ 生日: text });
            */
           function EntryView({ t, av, key }) {
             const visibleChanges = t.role === 'assistant' ? settlementRows(t.diffs, state) : [];
+            const search = t.role === 'assistant' && t.textVersion && t.googleSearch?.textVersion === t.textVersion ? t.googleSearch : null;
             const editing = editingKey === t.role + '-' + t.seq;
             return h(
               'div',
@@ -12287,6 +12291,10 @@ const applyBirth = (text) => setProtagMany({ 生日: text });
                 'div',
                 { className: 'sim-msg-body' },
                 t.role === 'assistant' ? WorldNewsNotice({ state, entry: t }) : null,
+                search && [search.queries,search.sources,search.ms].every(v=>Number.isSafeInteger(v)&&v>=0) ? h('div',
+                  {className:'sim-hint',style:{minWidth:0,overflowWrap:'anywhere'},title:'仅统计渠道返回的不同查询和网页地址，不代表每项事实都已核实。'},
+                  (search.queries || search.sources ? '🌐 Google 联网搜索 · 查询 '+search.queries+' 条 · 网页来源 '+search.sources+' 条' : '🌐 联网已启用 · 本轮未见搜索记录') +
+                  ' · 正文耗时 '+(search.ms/1000).toFixed(1)+' 秒') : null,
                 editing
                   ? h(
                       'div',
@@ -16745,15 +16753,15 @@ function thinkDrifted(t) {
                 h('div', { className: 'sim-field', style: { marginTop: 10 } },
                   h('label', null, '正文走工具'),
                   h(Btn, {
-                    primary: !!(dcfg && dcfg.toolMode),
+                    primary: state.config?.toolMode !== false, disabled:busy,
                     onClick: function () {
                       var c = Object.assign({}, dcfg);
-                      c.toolMode = !c.toolMode;
+                      c.toolMode = state.config?.toolMode === false;
                       upd({ config: c });
                       run(call('saveConfig', { config: c }, gameId));
                     },
-                  }, (dcfg && dcfg.toolMode) ? '✅ 走工具' : '⬜ 走普通回复'),
-                  h('div', { className: 'sim-hint', style: { marginTop: 4 } }, '正文改从 submit_story 工具的参数提交。正文被拦时试它。')
+                  }, state.config?.toolMode !== false ? '✅ 走工具' : '⬜ 走普通回复'),
+                  h('div', { className: 'sim-hint', style: { marginTop: 4 } }, '走工具时用 game 提交，Google 原生联网暂停。')
                 ),
                 h('div', { className: 'sim-field', style: { marginTop: 10 } },
                   h('label', null, '自己的调整'),
@@ -16863,8 +16871,17 @@ function thinkDrifted(t) {
                   )
                 ),
                 h('div', { className: 'sim-hint' }, '换的就是 DSH 的主模型，正文生成跟着它走。'),
+                ggSelected || state.ggStorySearch === true ? h('div',{className:'sim-field',style:{display:'grid',gap:6,minWidth:0,overflowWrap:'anywhere'}},
+                  h('label',{style:{display:'flex',gap:6,alignItems:'center',flexWrap:'wrap'}},
+                    h('input',{type:'checkbox','aria-label':'启用 Google 原生联网搜索',checked:state.ggStorySearch===true,
+                      disabled:!!(busy || mmBusy || searchProbe.pending || (!state.ggStorySearch && (!ggSelected || state.config?.toolMode!==false))),
+                      onChange:e=>run(call('saveStorySearch',{enabled:e.target.checked},gameId)).catch(()=>{})}),
+                    '启用 Google 原生联网搜索（仅本局）'),
+                  !ggSelected || state.config?.toolMode!==false ? h('div',{className:'sim-hint'},
+                    (state.ggStorySearch?'已暂停，切回后恢复。':'')+(!ggSelected?'请选择 gg/pg-gemini-4-neon。':'请在「常规」关闭「正文走工具」。')) : null,
+                  h('div',{className:'sim-hint'},'开局、正文、重发及重写将直连当前 GG 的 Gemini 接口。由模型按需检索，可能增加耗时和费用。完整正文上下文会发给 GG，模型生成的查询可能含剧情信息并发给 Google。失败不自动重发。')) : null,
                 h('div', {className:'sim-field',style:{display:'grid',gridTemplateColumns:'minmax(0,1fr)',gap:6,minWidth:0}},
-                  h('div',{className:'sim-hint'},'调试当前生效的主模型：请渠道联网核对近期 NASA 每日天文图和《忙忙碌碌寻宝藏》。每次点击请求一次，可能计费。不发送存档，不调用神谕搜索。'),
+                  h('div',{className:'sim-hint'},'下方调试独立于正文开关：请渠道联网核对近期 NASA 每日天文图和《忙忙碌碌寻宝藏》。每次点击请求一次，可能计费。不发送存档，不调用神谕搜索。'),
                   state.config?.toolMode !== false ? h('label', {style:{display:'flex',gap:6,alignItems:'center',flexWrap:'wrap'}},
                     h('input',{type:'checkbox',style:{width:'auto'},checked:plainProbe,disabled:!!searchProbe.pending,onChange:e=>setPlainProbe(e.target.checked)}),
                     '对照测试：本次不带 game 工具') : null,
@@ -16879,7 +16896,7 @@ function thinkDrifted(t) {
                       h('option',{value:'gemini'},'Gemini 原生 · Google 搜索'),
                       h('option',{value:'gemini-control'},'Gemini 原生 · 不声明搜索')),
                     h('div',{className:'sim-hint'},ggVariant.startsWith('gemini')
-                      ? '测试路径：/v1beta/models/pg-gemini-4-neon:streamGenerateContent?alt=sse（请求头鉴权，GG 是否支持待验证）。'
+                      ? '测试路径：/v1beta/models/pg-gemini-4-neon:streamGenerateContent?alt=sse（请求头鉴权）。'
                       : '测试路径：/v1/chat/completions。'),
                     h('label',{style:{display:'flex',alignItems:'start',gap:6,margin:'6px 0'}},
                       h('input',{type:'checkbox',style:{width:16,height:16,flex:'0 0 16px'},checked:ggConsent,disabled:!!searchProbe.pending,onChange:e=>setGgConsent(e.target.checked)}),
