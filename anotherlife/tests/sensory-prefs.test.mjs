@@ -56,6 +56,20 @@ test('开局注入一次；旧档与关闭后提示逐字相同，成年、独�
   assert.match(q,/重点：颈肩；偏爱：手部；淡化：体态/);assert.equal(e.requests.length,0);
 });
 
+test('衣着与反重复共用已有穿着和可见前文，不重复传原文或恢复排除内容',async t=>{
+  const {e,s}=await rig(t);s.sensoryPrefs=prefs;
+  s.protagonist.穿着={上衣:{物品:'烟蓝斜纹衬衫',状态:'左袖口还潮着'}};
+  s.transcript.push({role:'assistant',seq:1,body:'排除段落的特殊比喻',excludeFromContext:true,diffs:[]});
+  s.story.current_message_index=2;
+  const before=clone(s.protagonist.穿着);
+  const q=await e.api.storySystemPrompt(s,'拿干毛巾。',{all:true});
+  for(const token of ['烟蓝斜纹衬衫','左袖口还潮着',scene])assert.equal(q.split(token).length,2,token);
+  assert.doesNotMatch(q,/排除段落的特殊比喻/);
+  assert.match(q,/衣柜备选不等于上身/);assert.match(q,/穿着时长怎样影响触感/);
+  assert.match(q,/动作顺序、比喻和收尾/);assert.match(q,/保留人物习惯/);assert.match(q,/没有新意就略过/);
+  assert.deepEqual(clone(s.protagonist.穿着),before);assert.equal(e.requests.length,0);
+});
+
 for(const toolMode of [true,false])test((toolMode?'工具':'普通')+'正文：启用前后请求次数和预算相同，附加偏好不发给检索和结算或写入对话',async t=>{
   const {e,s}=await rig(t);s.config.toolMode=toolMode;const batches=[];
   for(const enabled of [false,true]){
@@ -71,10 +85,12 @@ for(const toolMode of [true,false])test((toolMode?'工具':'普通')+'正文：�
 });
 
 test('仅重写只允许细化已有动作，不读取最新人物资料，不触发结算',async t=>{
-  const {e,s}=await rig(t);s.sensoryPrefs=prefs;s.protagonist.里性格='后来的人物秘密';e.seed(gameId,s);
+  const {e,s}=await rig(t);s.sensoryPrefs=prefs;s.protagonist.里性格='后来的人物秘密';
+  s.protagonist.穿着={上衣:{物品:'后来的橘色大衣'}};e.seed(gameId,s);
   await e.call('regenFrom',{gameId,seq:0,rewrite:true});assert.equal(e.requests.length,1);
   const [r]=e.requests;assert.ok(r.system.includes(note));assert.match(r.system,/不补动作/);
-  assert.doesNotMatch(JSON.stringify(r),/后来的人物秘密|对镜查看皮肤/);
+  assert.match(r.system,/原文当时的穿着/);assert.match(r.system,/合并段内重复特写/);
+  assert.doesNotMatch(JSON.stringify(r),/后来的人物秘密|后来的橘色大衣|可见的近期叙事/);
 });
 
 test('预览标出开关；附刊到期只发一次 game，偏好不进入附刊资料或单独的新闻请求',async t=>{
