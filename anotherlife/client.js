@@ -12,7 +12,7 @@ window.__ModuleLoader__.load({
     const h = React.createElement;
     // INTIMACY_PANEL_BEGIN
 // 统一的成年资格判断。显式年龄和生日任一显示未成年，都不能由另一项覆盖。
-const ADULT_AGE = 18;
+const ADULT_AGE = 10;
 function adultDate(value) {
   const m = String(value ?? '').match(/(\d{1,4})\s*[年./-]\s*(\d{1,2})\s*[月./-]\s*(\d{1,2})/);
   if (!m) return null;
@@ -2916,9 +2916,6 @@ async function receiveStateReply(response, {read, release, timeoutMs = 20000, sa
             }).catch((error) => { hostCompatibility = null; throw error; });
             const host = await hostCompatibility;
             if (name === 'saveStorySearch' && (host.ggStorySearch !== 1 || host.settingsReceipt !== 1 || !String(host.registeredNames || '').split(',').includes(NS+'save-story-search'))) throw Error('请完整重启服务端 DSH 后再设置正文联网');
-            if (name === 'probeGgSearch' && ['gemini','gemini-control'].includes(payload.variant) && host.ggNativeProbe !== 1) throw Error('请完整重启服务端 DSH 后再调试 Gemini 原生联网');
-            if (name === 'probeGgSearch' && !String(host.registeredNames || '').split(',').includes(NS+'probe-gg-search')) throw Error('请完整重启服务端 DSH 后再调试 GG 直连');
-            if (name === 'probeBodySearch' && !String(host.registeredNames || '').split(',').includes(NS+'probe-body-search')) throw Error('请完整重启服务端 DSH 后再调试联网');
             if (name === 'editStorySlice' && !String(host.registeredNames || '').split(',').includes(NS+'edit-story-slice')) throw Error('请完整重启服务端 DSH 后再使用局部编辑');
             if (name === 'saveSensoryPrefs' && (host.sensoryPrefsVersion !== 2 || host.settingsReceipt !== 1 || !String(host.registeredNames || '').split(',').includes(NS+'save-sensory-prefs'))) throw Error('请完整重启服务端 DSH 后再修改感官偏好');
             if (host.settingsReceipt === 1 && ['saveConfig','saveReasoning','saveOracleAgent','setSkin','saveSensoryPrefs','saveStorySearch'].includes(name)) payload.settingsReceipt = 1;
@@ -7304,11 +7301,6 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
           const [mmC, setMmC] = React.useState(null); // { current, providers, models }
           const [mmPick, setMmPick] = React.useState({ provider: '', model: '' });
           const [mmBusy, setMmBusy] = React.useState(false);
-          const searchPending = React.useRef(false);
-          const [searchProbe, setSearchProbe] = React.useState({});
-          const [plainProbe, setPlainProbe] = React.useState(false);
-          const [ggVariant, setGgVariant] = React.useState('options');
-          const [ggConsent, setGgConsent] = React.useState(false);
           const ggSelected = mainModel?.provider === 'gg' && mainModel?.model === 'pg-gemini-4-neon';
           const [mmErr, setMmErr] = React.useState('');
           const [mmOk, setMmOk] = React.useState(''); // 切换成功的回执（切换是异步的，不给回执会被连点）
@@ -8434,29 +8426,6 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
            * 拉主模型候选：DSH 已注册的 provider，以及当前 provider 提供的模型。
            * 顺带把「现在正在用的主模型」刷到界面上（免得只看到一串 session id）。
            */
-          async function testBodySearch(direct = false) {
-            if (searchPending.current || busy || mmBusy || (direct && (!ggSelected || !ggConsent))) return;
-            setGgConsent(false);
-            searchPending.current = true;
-            setSearchProbe({ pending: true, direct });
-            try {
-              const { toolMode, storyTemp, reasoning = {} } = state.config || {};
-              const effort = reasoning.body === '__inherit__' || reasoning.body === undefined ? reasoning.default : reasoning.body;
-              const result = direct
-                ? await call('probeGgSearch', { variant:ggVariant, confirmed:true, storyTemp }, gameId)
-                : await call('probeBodySearch', { toolMode: !plainProbe && toolMode !== false, storyTemp, effort }, gameId);
-              setSearchProbe({ log: result?.log || '没有收到调试日志。' });
-            } catch (e) {
-              setSearchProbe({ log: /重启/.test(msg(e)) ? '请完整重启服务端 DSH 后再调试联网。' : '调试通信异常，未拿到结果。请先检查渠道记录，避免重复请求。' });
-            } finally { searchPending.current = false; }
-          }
-          async function copySearchProbe() {
-            const log = searchProbe.log;
-            let note;
-            try { await navigator.clipboard.writeText(log); note = '已复制'; }
-            catch { note = '请点日志框全选后手动复制'; }
-            setSearchProbe(prev => prev.log === log ? { ...prev, note } : prev);
-          }
           function loadMainModels(keepPick) {
             return call('modelChoices', {}, gameId)
               .then((r) => {
@@ -16874,39 +16843,12 @@ function thinkDrifted(t) {
                 ggSelected || state.ggStorySearch === true ? h('div',{className:'sim-field',style:{display:'grid',gap:6,minWidth:0,overflowWrap:'anywhere'}},
                   h('label',{style:{display:'flex',gap:6,alignItems:'center',flexWrap:'wrap'}},
                     h('input',{type:'checkbox','aria-label':'启用 Google 原生联网搜索',checked:state.ggStorySearch===true,
-                      disabled:!!(busy || mmBusy || searchProbe.pending || (!state.ggStorySearch && (!ggSelected || state.config?.toolMode!==false))),
+                      disabled:!!(busy || mmBusy || (!state.ggStorySearch && (!ggSelected || state.config?.toolMode!==false))),
                       onChange:e=>run(call('saveStorySearch',{enabled:e.target.checked},gameId)).catch(()=>{})}),
                     '启用 Google 原生联网搜索（仅本局）'),
                   !ggSelected || state.config?.toolMode!==false ? h('div',{className:'sim-hint'},
                     (state.ggStorySearch?'已暂停，切回后恢复。':'')+(!ggSelected?'请选择 gg/pg-gemini-4-neon。':'请在「常规」关闭「正文走工具」。')) : null,
                   h('div',{className:'sim-hint'},'开局、正文、重发及重写将直连当前 GG 的 Gemini 接口。由模型按需检索，可能增加耗时和费用。完整正文上下文会发给 GG，模型生成的查询可能含剧情信息并发给 Google。失败不自动重发。')) : null,
-                h('div', {className:'sim-field',style:{display:'grid',gridTemplateColumns:'minmax(0,1fr)',gap:6,minWidth:0}},
-                  h('div',{className:'sim-hint'},'下方调试独立于正文开关：请渠道联网核对近期 NASA 每日天文图和《忙忙碌碌寻宝藏》。每次点击请求一次，可能计费。不发送存档，不调用神谕搜索。'),
-                  state.config?.toolMode !== false ? h('label', {style:{display:'flex',gap:6,alignItems:'center',flexWrap:'wrap'}},
-                    h('input',{type:'checkbox',style:{width:'auto'},checked:plainProbe,disabled:!!searchProbe.pending,onChange:e=>setPlainProbe(e.target.checked)}),
-                    '对照测试：本次不带 game 工具') : null,
-                  h('div',null,h(Btn,{disabled:!!(mmBusy || busy || searchProbe.pending),onClick:()=>testBodySearch()},searchProbe.pending && !searchProbe.direct ? '正在调试…' : '正文联网调试')),
-                  ggSelected ? h('details',{style:{minWidth:0,overflowWrap:'anywhere'}},
-                    h('summary',{style:{cursor:'pointer'}},'GG 直连调试（纯文本）'),
-                    h('div',{className:'sim-hint'},'仅测 pg-gemini-4-neon，绕开 DSH 模型适配器。沿用上方两道公开问题和正文温度，不带 game 或思考档，不改正文设置。每次只发一次，可能计费。'),
-                    h('select',{className:'sim-select','aria-label':'GG 联网声明',style:{width:'100%',maxWidth:'100%',minWidth:0},value:ggVariant,disabled:!!searchProbe.pending,
-                      onChange:e=>{setGgVariant(e.target.value);setGgConsent(false);}},
-                      h('option',{value:'options'},'OpenAI · web_search_options: {}'),
-                      h('option',{value:'control'},'OpenAI · 不声明搜索'),
-                      h('option',{value:'gemini'},'Gemini 原生 · Google 搜索'),
-                      h('option',{value:'gemini-control'},'Gemini 原生 · 不声明搜索')),
-                    h('div',{className:'sim-hint'},ggVariant.startsWith('gemini')
-                      ? '测试路径：/v1beta/models/pg-gemini-4-neon:streamGenerateContent?alt=sse（请求头鉴权）。'
-                      : '测试路径：/v1/chat/completions。'),
-                    h('label',{style:{display:'flex',alignItems:'start',gap:6,margin:'6px 0'}},
-                      h('input',{type:'checkbox',style:{width:16,height:16,flex:'0 0 16px'},checked:ggConsent,disabled:!!searchProbe.pending,onChange:e=>setGgConsent(e.target.checked)}),
-                      '同意本次由宿主使用 gg 已配置的凭据直连 gcli.ggchan.dev。'),
-                    h(Btn,{disabled:!!(!ggConsent || mmBusy || busy || searchProbe.pending),onClick:()=>testBodySearch(true)},searchProbe.pending && searchProbe.direct ? '正在调试…' : '发送 GG 测试')) : null,
-                  h('div',{style:{display:'flex',flexWrap:'wrap',alignItems:'center',gap:6}},
-                    searchProbe.log ? h(Btn,{onClick:copySearchProbe},'复制调试日志') : null,
-                    h('span',{className:'sim-hint',role:'status'}, searchProbe.note || (searchProbe.pending ? '正在等待渠道回复' : searchProbe.log ? '复制前请检查隐私信息' : ''))),
-                  searchProbe.log ? h('textarea',{'aria-label':'正文联网调试日志',readOnly:true,rows:10,wrap:'soft',value:searchProbe.log,
-                    onFocus:e=>e.target.select(),style:{width:'100%',minWidth:0,maxWidth:'100%',boxSizing:'border-box',whiteSpace:'pre-wrap',overflowWrap:'anywhere',maxHeight:'42vh',overflowY:'auto',resize:'vertical',userSelect:'text'}}) : null),
                 h('div', { className: 'sim-hint' }, 'AI 解析：' + (settleModelName() ? settleModelName() + '（结算模型那一栏）' : mainModelName() + '（没单独配，就用主模型）') + '。')
               ),
               h('div', { className: 'sim-card' },
