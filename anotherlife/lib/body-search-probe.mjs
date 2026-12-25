@@ -24,7 +24,7 @@ function failureLabel(failure, error) {
   return label + '请求异常或无有效输出';
 }
 
-export async function probeBodySearch({ callMainModel, selection, gameTool, reasoningEffort, temperature, rev }) {
+export async function probeBodySearch({ callMainModel, selection, gameTool, reasoningEffort, temperature, rev, declaration }) {
   const start = Date.now();
   const date = new Date(start - 3 * 86400000).toISOString().slice(0, 10);
   const query = `请现在使用渠道内置的联网搜索，分别核对：① NASA Astronomy Picture of the Day 在 ${date} 发布的英文标题；② 芒果TV《忙忙碌碌寻宝藏》第4期（下）的官方标题。每条给出原始标题、官方详情页链接和简短证据。找不到就标明未核实。若无法实际联网，只回答“未联网”及简短原因，不凭记忆猜测或编造链接。`;
@@ -79,7 +79,7 @@ export async function probeBodySearch({ callMainModel, selection, gameTool, reas
   const log = [
     '【正文联网调试】' + rev, '开始：' + new Date(start).toISOString() + ' · ' + clean(provider) + '/' + clean(model),
     `提交：${gameTool ? 'game' : '纯文本'} · 思考档 ${clean(reasoningEffort || '默认')} · 温度 ${temperature} · 上限 4096`,
-    '仅提示模型使用渠道原生搜索，未显式声明 Google Search，未调用插件搜索。',
+    declaration || '仅提示模型使用渠道原生搜索，未显式声明 Google Search，未调用插件搜索。',
     '问题：' + query, '结果：' + outcome + ' · finish=' + clean(kind || '未收到', 32),
     `首包 ${firstMs ?? '—'} ms · 总耗时 ${Date.now()-start} ms · 流块 ${[...types].join(',') || '无'}`,
     '模型返回的工具（不执行）：' + (calls.slice(0, 8).map(c => clean(c.name, 48)).join(', ') || '无'),

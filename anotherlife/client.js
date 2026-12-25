@@ -2915,6 +2915,7 @@ async function receiveStateReply(response, {read, release, timeoutMs = 20000, sa
               return host;
             }).catch((error) => { hostCompatibility = null; throw error; });
             const host = await hostCompatibility;
+            if (name === 'probeGgSearch' && !String(host.registeredNames || '').split(',').includes(NS+'probe-gg-search')) throw Error('请完整重启服务端 DSH 后再调试 GG 直连');
             if (name === 'probeBodySearch' && !String(host.registeredNames || '').split(',').includes(NS+'probe-body-search')) throw Error('请完整重启服务端 DSH 后再调试联网');
             if (name === 'editStorySlice' && !String(host.registeredNames || '').split(',').includes(NS+'edit-story-slice')) throw Error('请完整重启服务端 DSH 后再使用局部编辑');
             if (name === 'saveSensoryPrefs' && (host.sensoryPrefsVersion !== 2 || host.settingsReceipt !== 1 || !String(host.registeredNames || '').split(',').includes(NS+'save-sensory-prefs'))) throw Error('请完整重启服务端 DSH 后再修改感官偏好');
@@ -7303,6 +7304,9 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
           const searchPending = React.useRef(false);
           const [searchProbe, setSearchProbe] = React.useState({});
           const [plainProbe, setPlainProbe] = React.useState(false);
+          const [ggVariant, setGgVariant] = React.useState('options');
+          const [ggConsent, setGgConsent] = React.useState(false);
+          const ggSelected = mainModel?.provider === 'gg' && mainModel?.model === 'pg-gemini-4-neon';
           const [mmErr, setMmErr] = React.useState('');
           const [mmOk, setMmOk] = React.useState(''); // 切换成功的回执（切换是异步的，不给回执会被连点）
           const [stInfo, setStInfo] = React.useState(null); // 这一局存档的大小 / 轮数（设定页显示）
@@ -8426,14 +8430,17 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
            * 拉主模型候选：DSH 已注册的 provider，以及当前 provider 提供的模型。
            * 顺带把「现在正在用的主模型」刷到界面上（免得只看到一串 session id）。
            */
-          async function testBodySearch() {
-            if (searchPending.current || busy || mmBusy) return;
+          async function testBodySearch(direct = false) {
+            if (searchPending.current || busy || mmBusy || (direct && (!ggSelected || !ggConsent))) return;
+            setGgConsent(false);
             searchPending.current = true;
-            setSearchProbe({ pending: true });
+            setSearchProbe({ pending: true, direct });
             try {
               const { toolMode, storyTemp, reasoning = {} } = state.config || {};
               const effort = reasoning.body === '__inherit__' || reasoning.body === undefined ? reasoning.default : reasoning.body;
-              const result = await call('probeBodySearch', { toolMode: !plainProbe && toolMode !== false, storyTemp, effort }, gameId);
+              const result = direct
+                ? await call('probeGgSearch', { variant:ggVariant, confirmed:true, storyTemp }, gameId)
+                : await call('probeBodySearch', { toolMode: !plainProbe && toolMode !== false, storyTemp, effort }, gameId);
               setSearchProbe({ log: result?.log || '没有收到调试日志。' });
             } catch (e) {
               setSearchProbe({ log: /重启/.test(msg(e)) ? '请完整重启服务端 DSH 后再调试联网。' : '调试通信异常，未拿到结果。请先检查渠道记录，避免重复请求。' });
@@ -16860,8 +16867,19 @@ function thinkDrifted(t) {
                   state.config?.toolMode !== false ? h('label', {style:{display:'flex',gap:6,alignItems:'center',flexWrap:'wrap'}},
                     h('input',{type:'checkbox',style:{width:'auto'},checked:plainProbe,disabled:!!searchProbe.pending,onChange:e=>setPlainProbe(e.target.checked)}),
                     '对照测试：本次不带 game 工具') : null,
+                  h('div',null,h(Btn,{disabled:!!(mmBusy || busy || searchProbe.pending),onClick:()=>testBodySearch()},searchProbe.pending && !searchProbe.direct ? '正在调试…' : '正文联网调试')),
+                  ggSelected ? h('details',{style:{minWidth:0,overflowWrap:'anywhere'}},
+                    h('summary',{style:{cursor:'pointer'}},'GG 直连调试（纯文本）'),
+                    h('div',{className:'sim-hint'},'仅测 pg-gemini-4-neon，绕开 DSH 模型适配器。沿用上方两道公开问题和正文温度，不带 game 或思考档，不改正文设置。每次只发一次，可能计费。'),
+                    h('select',{className:'sim-select','aria-label':'GG 联网声明',style:{width:'100%',maxWidth:'100%',minWidth:0},value:ggVariant,disabled:!!searchProbe.pending,
+                      onChange:e=>{setGgVariant(e.target.value);setGgConsent(false);}},
+                      h('option',{value:'options'},'声明 web_search_options: {}'),
+                      h('option',{value:'control'},'对照：不声明搜索')),
+                    h('label',{style:{display:'flex',alignItems:'start',gap:6,margin:'6px 0'}},
+                      h('input',{type:'checkbox',style:{width:'auto'},checked:ggConsent,disabled:!!searchProbe.pending,onChange:e=>setGgConsent(e.target.checked)}),
+                      '同意本次由宿主使用 gg 已配置的凭据直连 gcli.ggchan.dev。'),
+                    h(Btn,{disabled:!!(!ggConsent || mmBusy || busy || searchProbe.pending),onClick:()=>testBodySearch(true)},searchProbe.pending && searchProbe.direct ? '正在调试…' : '发送 GG 测试')) : null,
                   h('div',{style:{display:'flex',flexWrap:'wrap',alignItems:'center',gap:6}},
-                    h(Btn,{disabled:!!(mmBusy || busy || searchProbe.pending),onClick:testBodySearch},searchProbe.pending ? '正在调试…' : '正文联网调试'),
                     searchProbe.log ? h(Btn,{onClick:copySearchProbe},'复制调试日志') : null,
                     h('span',{className:'sim-hint',role:'status'}, searchProbe.note || (searchProbe.pending ? '正在等待渠道回复' : searchProbe.log ? '复制前请检查隐私信息' : ''))),
                   searchProbe.log ? h('textarea',{'aria-label':'正文联网调试日志',readOnly:true,rows:10,wrap:'soft',value:searchProbe.log,
