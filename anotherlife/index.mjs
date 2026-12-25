@@ -31,6 +31,7 @@ import { WARDROBE_RULES, wardrobeCompletionTool, inspectWardrobeResult, currentW
 import { INITIAL_DATA_RULES, initialParseTool, mergeInitialData, sanitizeInitialHomes, initialDataIssues, initialRepairPatch, seedInitialAssets } from './lib/initial-data.mjs';
 import {createCreationHost,worldCreationTool,creationWorldResult,normalizeCreationCareer,recordCreationWarnings,syncCreationWardrobes,creationBasis,WORLD_CREATION_RULES} from './lib/creation-flow.mjs';
 import { createWritingStyleHost } from './lib/writing-style-host.mjs';
+import { probeBodySearch } from './lib/body-search-probe.mjs';
 import { reasoningFor, normalizeReasoning, modelRequestOptions } from './lib/model-options.mjs';
 import { cpEnabled, cpWeiboFacts, cpContext, CP_RULES, CP_SCHEMA, cpSettlementTool, collectCPResults, applyCPUpdates } from './lib/cp-core.mjs';
 import { intimacyEnabled, intimacyFrame, INTIMACY_RULES, intimacyContext, intimacySettlementTool, intimacyPayload, applyIntimacyEvents } from './lib/intimacy-core.mjs';
@@ -188,7 +189,7 @@ export function apply(ctx) {
   const revisions = new Map();
   const requestContext = new AsyncLocalStorage();
   const transactions = createAuxiliaryTransactions({ readJson, writeJson, statePath, readExtras: readBundleExtras, writeExtras: writeBundleExtras, warn: (message) => turnLog(message) });
-  const readonlyHandles = new Set(['ping', 'lyricIndex', 'getState', 'turnProgress', 'stopGenerate', 'replyChunk', 'releaseReply', 'mainModel', 'modelChoices', 'modelsOf', 'readLogs', 'stateInfo', 'performanceStats', 'dataQualityReport', 'reasoningOptions', 'cardName', 'previewStoryPhone']);
+  const readonlyHandles = new Set(['ping', 'lyricIndex', 'getState', 'turnProgress', 'stopGenerate', 'replyChunk', 'releaseReply', 'mainModel', 'probeBodySearch', 'modelChoices', 'modelsOf', 'readLogs', 'stateInfo', 'performanceStats', 'dataQualityReport', 'reasoningOptions', 'cardName', 'previewStoryPhone']);
   const sharedHandles = new Set(['writingStyleDelete', 'saveWritingPrefs', 'saveJailbreak', 'savePerson', 'saveWritingSkill', 'applyPreset', 'saveOracleAgent', 'setKey', 'setSkin', 'saveConfig', 'saveReasoning', 'saveTokens', 'listPresets', 'savePreset', 'deletePreset', 'setRepoDir', 'gitStatus', 'checkUpdate', 'pullUpdate', 'commitPush', 'cloneRepo', 'galleryList', 'galleryGet', 'galleryAdd', 'galleryRename', 'galleryRemove']);
   ctx.effect(() => () => replies.clear());
 
@@ -564,6 +565,7 @@ const WEAR_KEYS = ['头部', '上衣', '内衣', '内裤', '下衣', '袜子', '
    * 体量上限与其他日志同一套（见 LOG_MAX）。
    */
   async function apiLog(line, t0) {
+    if (requestContext.getStore()?.privateProbe) return;
     await appendLogRaw('simulator-api.log', spanOf(t0) + ' ' + String(line) + '\n');
   }
 
@@ -9821,6 +9823,24 @@ reg('saveOracleAgent', async (args) => {
     } catch (e) {
       return { provider: '', model: '' };
     }
+  });
+
+  // 只测已生效的正文模型；不加载/恢复存档，不记录原始错误，不占用正文运行槽。
+  let probingSearch = false;
+  reg('probeBodySearch', async ({ gameId, toolMode, storyTemp, effort }) => {
+    if (probingSearch || RUNNING.has(String(gameId || ''))) return {ok:false,log:'正在生成或调试，请稍后再试。'};
+    if (!llm) return {ok:false,log:'当前运行时没有可用的 llm 服务。'};
+    let selection;
+    try { selection = adm?.currentSelection?.(); } catch { /* 未配置 */ }
+    if (!selection?.provider || !selection?.model) return {ok:false,log:'请先选择并切换到正文主模型。'};
+    probingSearch = true;
+    try {
+      return await requestContext.run({privateProbe:true}, () => probeBodySearch({
+        callMainModel, selection, gameTool: toolMode === false ? null : STORY_SUBMIT_TOOL,
+        temperature: storyTempOf({config:{storyTemp}}), rev: REV,
+        reasoningEffort: typeof effort === 'string' && effort.length <= 80 && effort !== '__inherit__' ? effort || undefined : undefined
+      }));
+    } finally { probingSearch = false; }
   });
 
   /** 某个服务（provider）能提供的模型清单；拿不到就返回空表，不抛错 */

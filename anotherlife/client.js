@@ -2915,6 +2915,7 @@ async function receiveStateReply(response, {read, release, timeoutMs = 20000, sa
               return host;
             }).catch((error) => { hostCompatibility = null; throw error; });
             const host = await hostCompatibility;
+            if (name === 'probeBodySearch' && !String(host.registeredNames || '').split(',').includes(NS+'probe-body-search')) throw Error('请完整重启服务端 DSH 后再调试联网');
             if (name === 'editStorySlice' && !String(host.registeredNames || '').split(',').includes(NS+'edit-story-slice')) throw Error('请完整重启服务端 DSH 后再使用局部编辑');
             if (name === 'saveSensoryPrefs' && (host.sensoryPrefsVersion !== 2 || host.settingsReceipt !== 1 || !String(host.registeredNames || '').split(',').includes(NS+'save-sensory-prefs'))) throw Error('请完整重启服务端 DSH 后再修改感官偏好');
             if (host.settingsReceipt === 1 && ['saveConfig','saveReasoning','saveOracleAgent','setSkin','saveSensoryPrefs'].includes(name)) payload.settingsReceipt = 1;
@@ -7299,6 +7300,9 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
           const [mmC, setMmC] = React.useState(null); // { current, providers, models }
           const [mmPick, setMmPick] = React.useState({ provider: '', model: '' });
           const [mmBusy, setMmBusy] = React.useState(false);
+          const searchPending = React.useRef(false);
+          const [searchProbe, setSearchProbe] = React.useState({});
+          const [plainProbe, setPlainProbe] = React.useState(false);
           const [mmErr, setMmErr] = React.useState('');
           const [mmOk, setMmOk] = React.useState(''); // 切换成功的回执（切换是异步的，不给回执会被连点）
           const [stInfo, setStInfo] = React.useState(null); // 这一局存档的大小 / 轮数（设定页显示）
@@ -8422,6 +8426,26 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
            * 拉主模型候选：DSH 已注册的 provider，以及当前 provider 提供的模型。
            * 顺带把「现在正在用的主模型」刷到界面上（免得只看到一串 session id）。
            */
+          async function testBodySearch() {
+            if (searchPending.current || busy || mmBusy) return;
+            searchPending.current = true;
+            setSearchProbe({ pending: true });
+            try {
+              const { toolMode, storyTemp, reasoning = {} } = state.config || {};
+              const effort = reasoning.body === '__inherit__' || reasoning.body === undefined ? reasoning.default : reasoning.body;
+              const result = await call('probeBodySearch', { toolMode: !plainProbe && toolMode !== false, storyTemp, effort }, gameId);
+              setSearchProbe({ log: result?.log || '没有收到调试日志。' });
+            } catch (e) {
+              setSearchProbe({ log: /重启/.test(msg(e)) ? '请完整重启服务端 DSH 后再调试联网。' : '调试通信异常，未拿到结果。请先检查渠道记录，避免重复请求。' });
+            } finally { searchPending.current = false; }
+          }
+          async function copySearchProbe() {
+            const log = searchProbe.log;
+            let note;
+            try { await navigator.clipboard.writeText(log); note = '已复制'; }
+            catch { note = '请点日志框全选后手动复制'; }
+            setSearchProbe(prev => prev.log === log ? { ...prev, note } : prev);
+          }
           function loadMainModels(keepPick) {
             return call('modelChoices', {}, gameId)
               .then((r) => {
@@ -16831,6 +16855,17 @@ function thinkDrifted(t) {
                   )
                 ),
                 h('div', { className: 'sim-hint' }, '换的就是 DSH 的主模型，正文生成跟着它走。'),
+                h('div', {className:'sim-field',style:{display:'grid',gridTemplateColumns:'minmax(0,1fr)',gap:6,minWidth:0}},
+                  h('div',{className:'sim-hint'},'调试当前生效的主模型：请渠道联网核对近期 NASA 每日天文图和《忙忙碌碌寻宝藏》。每次点击请求一次，可能计费。不发送存档，不调用神谕搜索。'),
+                  state.config?.toolMode !== false ? h('label', {style:{display:'flex',gap:6,alignItems:'center',flexWrap:'wrap'}},
+                    h('input',{type:'checkbox',style:{width:'auto'},checked:plainProbe,disabled:!!searchProbe.pending,onChange:e=>setPlainProbe(e.target.checked)}),
+                    '对照测试：本次不带 game 工具') : null,
+                  h('div',{style:{display:'flex',flexWrap:'wrap',alignItems:'center',gap:6}},
+                    h(Btn,{disabled:!!(mmBusy || busy || searchProbe.pending),onClick:testBodySearch},searchProbe.pending ? '正在调试…' : '正文联网调试'),
+                    searchProbe.log ? h(Btn,{onClick:copySearchProbe},'复制调试日志') : null,
+                    h('span',{className:'sim-hint',role:'status'}, searchProbe.note || (searchProbe.pending ? '正在等待渠道回复' : searchProbe.log ? '复制前请检查隐私信息' : ''))),
+                  searchProbe.log ? h('textarea',{'aria-label':'正文联网调试日志',readOnly:true,rows:10,wrap:'soft',value:searchProbe.log,
+                    onFocus:e=>e.target.select(),style:{width:'100%',minWidth:0,maxWidth:'100%',boxSizing:'border-box',whiteSpace:'pre-wrap',overflowWrap:'anywhere',maxHeight:'42vh',overflowY:'auto',resize:'vertical',userSelect:'text'}}) : null),
                 h('div', { className: 'sim-hint' }, 'AI 解析：' + (settleModelName() ? settleModelName() + '（结算模型那一栏）' : mainModelName() + '（没单独配，就用主模型）') + '。')
               ),
               h('div', { className: 'sim-card' },
