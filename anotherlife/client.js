@@ -1847,7 +1847,7 @@ return {...createLyricViews(React),css:LYRIC_CSS,useLyrics,mark:lyricMark};
       '.sim-setting-nav button[aria-pressed=true]{color:var(--sim-acfg);background:var(--sim-ac);font-weight:600}',
       '.sim-lens-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:8px 0 12px}.sim-lens-grid .sim-btn{min-width:0;min-height:42px;padding:6px 3px;white-space:normal;overflow-wrap:anywhere;line-height:1.3}',
       '.sim-lens-grid small{display:block;font-size:.85em}.sim-lens-grid [data-rank=偏爱]{color:var(--sim-ac);border-color:var(--sim-ac)}.sim-lens-grid [data-rank=淡化]{border-style:dashed;color:var(--sim-t2)}',
-      '@media(min-width:760px){.sim-lens-grid.parts{grid-template-columns:repeat(6,minmax(0,1fr))}}',
+      '.sim-lens-grid.parts{max-width:720px}.sim-lens-grid.parts .sim-btn{min-height:52px}',
       '.sim-setting-bar{border-top:1px solid var(--sim-bd);flex-wrap:wrap;padding-bottom:max(8px,env(safe-area-inset-bottom))}',
       '.sim-setting-bar span{flex:1;min-width:5em;font-size:var(--sim-fs-2);color:var(--sim-t2);overflow-wrap:anywhere}',
       '.sim-settings,.sim-setting-pane,.sim-setting-pane .sim-card{min-width:0;overflow-wrap:anywhere}.sim-setting-pane[hidden]{display:none}',
@@ -2916,7 +2916,7 @@ async function receiveStateReply(response, {read, release, timeoutMs = 20000, sa
             }).catch((error) => { hostCompatibility = null; throw error; });
             const host = await hostCompatibility;
             if (name === 'editStorySlice' && !String(host.registeredNames || '').split(',').includes(NS+'edit-story-slice')) throw Error('请完整重启服务端 DSH 后再使用局部编辑');
-            if (name === 'saveSensoryPrefs' && (host.settingsReceipt !== 1 || !String(host.registeredNames || '').split(',').includes(NS+'save-sensory-prefs'))) throw Error('请完整重启服务端 DSH 后再修改感官偏好');
+            if (name === 'saveSensoryPrefs' && (host.sensoryPrefsVersion !== 2 || host.settingsReceipt !== 1 || !String(host.registeredNames || '').split(',').includes(NS+'save-sensory-prefs'))) throw Error('请完整重启服务端 DSH 后再修改感官偏好');
             if (host.settingsReceipt === 1 && ['saveConfig','saveReasoning','saveOracleAgent','setSkin','saveSensoryPrefs'].includes(name)) payload.settingsReceipt = 1;
             if (name === 'saveTokens' && payload.tokenKey !== undefined && host.tokenReceipt !== 1) throw Error('请完整重启服务端 DSH 后再修改输出上限');
           }
@@ -2931,7 +2931,7 @@ async function receiveStateReply(response, {read, release, timeoutMs = 20000, sa
             value.config && value.world && value.protagonist && Array.isArray(value.transcript);
           if (payload.settingsReceipt === 1 && !legacySettings) {
             const sent = payload.sensoryPrefs, saved = value?.sensoryPrefs;
-            const valid = name === 'saveSensoryPrefs' ? saved?.enabled === sent.enabled && saved.intensity === sent.intensity &&
+            const valid = name === 'saveSensoryPrefs' ? saved?.enabled === sent.enabled && saved.emotion === sent.emotion && saved.intensity === sent.intensity &&
               saved.note === sent.note.trim() && saved.parts && Object.keys(saved.parts).length === Object.keys(sent.parts).length &&
               Object.keys(sent.parts).every(k => saved.parts[k] === sent.parts[k]) :
               name === 'setSkin' ? value?.skin === (payload.skin || 'paper') : value?.config && typeof value.config === 'object' && !Array.isArray(value.config);
@@ -16410,7 +16410,7 @@ function thinkDrifted(t) {
                 h('span', null, row.stage), h('span', { className: 'sim-performance-ms' }, row.ms + ' ms'), h('span', null, row.outcome === 'error' ? '失败' : '完成'), h('span', { className: 'sim-performance-time' }, new Date(row.at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }))))) : h('div', { className: 'sim-hint' }, '本次运行还没有性能记录。')));
 
           // 快速连点只保留最新待写值。失焦和随后点击共用草稿，避免丢失补充文本。
-          const lensDefault = { enabled:false, intensity:'中度', parts:{}, note:'' };
+          const lensDefault = { enabled:false, emotion:false, intensity:'中度', parts:{}, note:'' };
           const lensEdit = sensoryEdit?.gameId === gameId ? sensoryEdit : null;
           const lens = lensEdit?.value || state.sensoryPrefs || lensDefault;
           function saveLens(value) {
@@ -16438,20 +16438,22 @@ function thinkDrifted(t) {
           }
           function sensoryPanel() {
             const ranks = ['普通','偏爱','重点','淡化'];
-            const parts = '面容 头发 嘴唇 颈肩 锁骨 背部 胸部 腰部 腹部 臀部 大腿 小腿 脚踝 足部 手部 皮肤 身形 体态'.split(' ');
-            return h('div',{className:'sim-card','aria-label':'感官偏好'},
-              h('div',{className:'sim-acts',style:{alignItems:'center',justifyContent:'space-between'}},
-                h('strong',null,'成人感官描写增强'),
-                h('button',{type:'button',className:'sim-btn'+(lens.enabled?' primary':''),role:'switch','aria-label':'成人感官描写增强','aria-checked':lens.enabled,
-                  disabled:busy,onClick:()=>saveLens({...lens,enabled:!lens.enabled})},lens.enabled?'已开启':'已关闭')),
+            const parts = '容貌 肩颈 胸部 腰腹 臀部 腿部 足部 皮肤 身姿'.split(' ');
+            const toggle = (key,label) => h('div',{className:'sim-acts',style:{alignItems:'center',justifyContent:'space-between'}},
+              h('strong',null,label),
+              h('button',{type:'button',className:'sim-btn'+(lens[key]?' primary':''),role:'switch','aria-label':label,'aria-checked':!!lens[key],
+                disabled:busy,onClick:()=>saveLens({...lens,[key]:!lens[key]})},lens[key]?'已开启':'已关闭'));
+            return h('div',{'aria-label':'感官偏好'},
+              h('div',{className:'sim-card'},toggle('enabled','成人感官描写增强'),
               h('p',{className:'sim-hint'},'仅本局 · 只增强明确成年女性的描写，不代表角色的视线或意愿。'),
               lens.enabled && h('div',null,
                 h('strong',null,'描写浓度'),
+                h('div',{className:'sim-hint'},'浓度决定写多深，不决定出现多少次。'),
                 h('div',{className:'sim-lens-grid',role:'group','aria-label':'描写浓度'},['轻度','中度','浓厚'].map(intensity=>
                   h('button',{type:'button',key:intensity,disabled:busy,'aria-pressed':lens.intensity===intensity,className:'sim-btn'+(lens.intensity===intensity?' primary':''),
                     onClick:()=>saveLens({...lens,intensity})},intensity))),
                 h('strong',null,'部位偏好'),
-                h('div',{className:'sim-hint'},'点击切换：普通 → 偏爱 → 重点 → 淡化。适合时优先写，不要求每轮出现。'),
+                h('div',{className:'sim-hint'},'点击切换：普通 → 偏爱 → 重点 → 淡化。偏爱优先选，重点适合时写深，不必全部出现。'),
                 h('div',{className:'sim-lens-grid parts',role:'group','aria-label':'部位偏好'},parts.map(name=>{
                   const rank = lens.parts[name] || '普通';
                   return h('button',{type:'button',key:name,disabled:busy,className:'sim-btn'+(rank==='重点'?' primary':''),'data-rank':rank,'aria-label':name+'：'+rank,
@@ -16461,11 +16463,13 @@ function thinkDrifted(t) {
                       return saveLens({...lens,parts:next});
                     }},name,h('small',null,rank));
                 })),
-                h('div',{className:'sim-field'},h('textarea',{'aria-label':'其他阅读偏好',placeholder:'其他阅读偏好（可选，最多200字）',maxLength:200,rows:2,
+                h('div',{className:'sim-field'},h('textarea',{'aria-label':'其他阅读偏好',placeholder:'其他阅读偏好（可选，最多200字），例如：穿袜子时留意织纹和质感',maxLength:200,rows:2,
                   style:{width:'100%',minWidth:0},disabled:busy,value:lens.note,
                   onChange:e=>setSensoryEdit({gameId,value:{...lens,note:e.target.value},typing:true}),
                   onBlur:()=>lensEdit?.typing && saveLens(lens)})),
-                h('div',{className:'sim-acts'},h(Btn,{disabled:busy,onClick:()=>saveLens(lensDefault)},'恢复默认'))),
+                h('div',{className:'sim-acts'},h(Btn,{disabled:busy,onClick:()=>saveLens({...lensDefault,emotion:lens.emotion})},'恢复默认')))),
+              h('div',{className:'sim-card'},toggle('emotion','情感与暧昧描写增强'),
+                h('p',{className:'sim-hint'},'仅本局 · 细写成年人已有的感情、共同经历与互动分寸，不额外推动关系。')),
               lensEdit?.error ? h('div',{role:'alert'},'偏好未保存：'+lensEdit.error,h(Btn,{disabled:busy,onClick:()=>saveLens(lens)},'重试')) :
                 lensEdit ? h('div',{role:'status',className:'sim-hint'},lensEdit.typing?'移开焦点后保存':'正在保存…') : null);
           }

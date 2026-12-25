@@ -6,7 +6,8 @@ import {createSimulation,updateSimulationSettings} from '../lib/generic-simulati
 import {sensoryPrefs,sensoryPrompt,PARTS} from '../lib/sensory-prefs.mjs';
 
 const gameId='test', note='保留雨后空气的湿意', scene='她站在浴室门口，用手试了试水温。';
-const prefs={enabled:true,intensity:'浓厚',parts:{颈肩:'重点',手部:'偏爱',体态:'淡化'},note};
+const prefs={enabled:true,emotion:false,intensity:'浓厚',parts:{肩颈:'重点',足部:'偏爱',身姿:'淡化'},note};
+const emotionMark='【情感表现与关系分寸·仅正文】';
 const mark='【读者镜头偏好·仅正文】';
 async function* answer(req) {
   const tool=req.tools?.some(x=>x.name==='game');
@@ -27,10 +28,10 @@ async function rig(t) {
 test('仅接受明示开关、标准部位和档位；普通不注入，补充内容作为有界的单行数据',()=>{
   assert.equal(sensoryPrompt(), '');assert.equal(sensoryPrompt({...prefs,enabled:'true'}),'');
   const p=sensoryPrefs({enabled:true,intensity:'超强',parts:{皮肤:'普通',背部:'无效',未知:'重点',体态:'偏爱'},note:'换行\n'+('一'.repeat(500))});
-  assert.equal(p.intensity,'中度');assert.equal(p.note.length,200);assert.deepEqual(p.parts,{体态:'偏爱'});
-  const prompt=sensoryPrompt(p);assert.match(prompt,/偏爱：体态/);assert.doesNotMatch(prompt,/未知|换行\n|重点：/);
+  assert.equal(p.intensity,'中度');assert.equal(p.note.length,200);assert.deepEqual(p.parts,{身姿:'偏爱'});
+  const prompt=sensoryPrompt(p);assert.match(prompt,/偏爱：身姿/);assert.doesNotMatch(prompt,/未知|换行\n|重点：/);
   for (const intensity of ['轻度','中度','浓厚']) assert.ok(sensoryPrompt({...prefs,intensity}).includes(intensity+'：'));
-  assert.equal(PARTS.length,18);
+  assert.deepEqual(PARTS,'容貌 肩颈 胸部 腰腹 臀部 腿部 足部 皮肤 身姿'.split(' '));
 });
 
 test('按局存储，不随 saveConfig 传给新局，不写角色和历史，不触发模型；重建保留，清空重置',async t=>{
@@ -53,7 +54,7 @@ test('开局注入一次；旧档与关闭后提示逐字相同，成年、独�
   const original=await prompt();s.sensoryPrefs={...prefs,enabled:false};assert.equal(await prompt(),original);
   s.sensoryPrefs=prefs;const q=await prompt();assert.equal(q.split(mark).length,2);assert.equal(q.split(note).length,2);
   assert.match(q,/明确已满18岁/);assert.match(q,/年龄不明/);assert.match(q,/不代玩家/);assert.match(q,/不是主角或其他人物的目光/);
-  assert.match(q,/重点：颈肩；偏爱：手部；淡化：体态/);assert.equal(e.requests.length,0);
+  assert.match(q,/重点：肩颈；偏爱：足部；淡化：身姿/);assert.equal(e.requests.length,0);
 });
 
 test('衣着与反重复共用已有穿着和可见前文，不重复传原文或恢复排除内容',async t=>{
@@ -123,17 +124,17 @@ async function ui(t,intercept){
   return {e,c,saves,panel,find,click};
 }
 
-test('窄屏设置：默认收起、十八个标签、四档循环、关后保留、重置清空，无对象和场景选择',async t=>{
+test('窄屏设置：默认收起、九宫格、四档循环、关后保留、重置清空，无对象和场景选择',async t=>{
   const {e,c,panel,click,find,saves}=await ui(t);const toggle='成人感官描写增强';
   assert.equal(find(toggle).props['aria-checked'],false);assert.equal(find('描写浓度'),undefined);
   await click(toggle);assert.equal(find('中度').props['aria-pressed'],true);
   assert.deepEqual(walk(panel()).filter(n=>n.props?.['data-rank']).map(n=>n.kids[0]),PARTS);
   assert.doesNotMatch(text(panel()),/适用对象|场景选择|场景偏好/);
-  for(const rank of ['普通','偏爱','重点','淡化'])await click('手部：'+rank);
+  for(const rank of ['普通','偏爱','重点','淡化'])await click('身姿：'+rank);
   assert.deepEqual(e.getState(gameId).sensoryPrefs.parts,{});
-  await click('浓厚');await click('锁骨：普通');await click(toggle);
-  assert.equal(find('部位偏好'),undefined);assert.equal(e.getState(gameId).sensoryPrefs.parts.锁骨,'偏爱');
-  await click(toggle);assert.ok(find('锁骨：偏爱'));assert.ok(find('浓厚').props['aria-pressed']);
+  await click('浓厚');await click('肩颈：普通');await click(toggle);
+  assert.equal(find('部位偏好'),undefined);assert.equal(e.getState(gameId).sensoryPrefs.parts.肩颈,'偏爱');
+  await click(toggle);assert.ok(find('肩颈：偏爱'));assert.ok(find('浓厚').props['aria-pressed']);
   await click('恢复默认');assert.equal(find(toggle).props['aria-checked'],false);
   assert.deepEqual(e.getState(gameId).sensoryPrefs,sensoryPrefs());assert.equal(c.render().functions.getState()._revision,e.getState(gameId)._revision);
   assert.ok(saves.every(x=>x.settingsReceipt===1&&!x.config));assert.equal(e.requests.length,0);
@@ -143,16 +144,67 @@ test('补充文本失焦与连点标签合并；保存失败保留选择，可�
   let fail=false;
   const {e,find,click,saves}=await ui(t,api=>{if(api==='saveSensoryPrefs'&&fail)throw Error('测试网络失败');});
   await click('成人感官描写增强');find('其他阅读偏好').props.onChange({target:{value:note}});
-  const writing=find('其他阅读偏好').props.onBlur();click('手部：普通');click('手部：偏爱');click('轻度');await writing;
-  assert.equal(saves.length,3);assert.deepEqual(e.getState(gameId).sensoryPrefs,{enabled:true,intensity:'轻度',parts:{手部:'重点'},note});
+  const writing=find('其他阅读偏好').props.onBlur();click('足部：普通');click('足部：偏爱');click('轻度');await writing;
+  assert.equal(saves.length,3);assert.deepEqual(e.getState(gameId).sensoryPrefs,{enabled:true,emotion:false,intensity:'轻度',parts:{足部:'重点'},note});
   fail=true;await click('中度');assert.ok(find('重试'));assert.equal(e.getState(gameId).sensoryPrefs.intensity,'轻度');
   fail=false;await click('重试');assert.equal(e.getState(gameId).sensoryPrefs.intensity,'中度');assert.equal(find('重试'),undefined);
 });
 
 test('旧宿主和不匹配的设置回执不显示保存成功',async t=>{
-  const stale=await ui(t,api=>api==='ping'?{protocol:16,settingsReceipt:1,registeredNames:''}:undefined);
+  const stale=await ui(t,api=>api==='ping'?{protocol:16,settingsReceipt:1,registeredNames:'simulator/save-sensory-prefs'}:undefined);
   await stale.click('成人感官描写增强');assert.match(text(stale.panel()),/重启服务端 DSH/);assert.equal(stale.saves.length,0);
   const invalid=await ui(t,api=>api==='saveSensoryPrefs'?{settingsReceipt:1,gameId,kind:api,previousRevision:7,revision:8,sensoryPrefs:prefs}:undefined);
   await invalid.click('成人感官描写增强');assert.match(text(invalid.panel()),/保存未确认/);
   assert.equal(invalid.c.render().functions.getState()._revision,7);
+});
+
+test('旧档如截图无损读取：合并按重点、偏爱、淡化优先级，单独手部取消，重读稳定',async t=>{
+  const {e,s}=await rig(t);
+  const parts={头发:'淡化',嘴唇:'淡化',颈肩:'淡化',胸部:'偏爱',臀部:'偏爱',大腿:'偏爱',小腿:'偏爱',足部:'偏爱',皮肤:'偏爱',体态:'偏爱',身形:'偏爱'};
+  s.sensoryPrefs={enabled:true,parts,intensity:'浓厚',note:'穿袜子时留意织纹和质感'};e.seed(gameId,s);
+  const saved=e.getState(gameId);const current=clone((await e.call('getState',{gameId})).sensoryPrefs);
+  assert.deepEqual(e.getState(gameId),saved);
+  assert.deepEqual(current,{...s.sensoryPrefs,emotion:false,parts:{容貌:'淡化',肩颈:'淡化',胸部:'偏爱',臀部:'偏爱',腿部:'偏爱',足部:'偏爱',皮肤:'偏爱',身姿:'偏爱'}});
+  assert.deepEqual(sensoryPrefs(current),current);
+  assert.deepEqual(sensoryPrefs({parts:{面容:'重点',头发:'偏爱',背部:'偏爱',锁骨:'淡化',手部:'重点',脚踝:'重点',足部:'偏爱',腹部:'重点',腰部:'淡化'}}).parts,
+    {容貌:'重点',肩颈:'偏爱',足部:'重点',腰腹:'重点'});
+  const q=await e.api.storySystemPrompt({...s,sensoryPrefs:current},'进屋。',{all:true});
+  assert.equal(q.split(current.note).length,2);assert.match(q,/加深而不加频/);assert.match(q,/不求覆盖或轮换/);assert.match(q,/换姿势不必重写身形/);
+  assert.ok(!q.includes(emotionMark));
+});
+
+test('感官与情感独立保存：备注失焦和连点共用队列，重置不影响情感，两个开关都可独立关',async t=>{
+  const {e,c,find,click}=await ui(t);const em='情感与暧昧描写增强',sense='成人感官描写增强';
+  assert.equal(find(em).props['aria-checked'],false);await click(em);
+  assert.equal(find(sense).props['aria-checked'],false);assert.ok(find(em).props['aria-checked']);
+  await click(sense);find('其他阅读偏好').props.onChange({target:{value:'穿袜子时留意织纹'}});
+  const a=find('其他阅读偏好').props.onBlur();click(em);await a;
+  assert.equal(e.getState(gameId).sensoryPrefs.note,'穿袜子时留意织纹');assert.equal(e.getState(gameId).sensoryPrefs.emotion,false);
+  await click(em);await click('恢复默认');assert.deepEqual(e.getState(gameId).sensoryPrefs,{...sensoryPrefs(),emotion:true});
+  await click(em);assert.deepEqual(e.getState(gameId).sensoryPrefs,sensoryPrefs());
+  assert.equal(c.render().functions.getState()._revision,e.getState(gameId)._revision);assert.equal(e.requests.length,0);
+});
+
+test('四种组合的完整预览与请求保持分离，关闭感官时不带备注，情感不分配剧情动作',async t=>{
+  const {e,s}=await rig(t);
+  for(const enabled of [false,true])for(const emotion of [false,true]){
+    s.sensoryPrefs={...prefs,enabled,emotion};e.seed(gameId,s);
+    const {text,steps}=await e.call('previewSystemPrompt',{gameId,input:'继续。'});
+    assert.equal(text.includes(mark),enabled);assert.equal(text.includes(note),enabled);
+    assert.equal(text.split(emotionMark).length,emotion?2:1);
+    assert.equal(steps.find(x=>x.k==='情感与暧昧描写').on,emotion);
+    if(emotion){assert.match(text,/单方感情不预设回应/);assert.match(text,/不代玩家决定反应/);assert.match(text,/不为此新增邀约/);}
+  }
+});
+
+test('仅开情感的生成与仅重写：不传感官备注、后台无额外提示，重写不补动作或当前资料',async t=>{
+  const {e,s}=await rig(t);s.sensoryPrefs={...prefs,emotion:true,enabled:false};s.protagonist.里性格='不得补写的后来性格';e.seed(gameId,s);
+  await e.call('generateStory',{gameId,input:'继续。'});
+  const matches=e.requests.filter(r=>JSON.stringify(r).includes(emotionMark));assert.equal(matches.length,1);
+  assert.ok(matches[0].tools.some(t=>t.name==='game'));assert.ok(!JSON.stringify(e.requests).includes(note));
+  const before=e.requests.length;await e.call('regenFrom',{gameId,seq:0,rewrite:true});assert.equal(e.requests.length,before+1);
+  const last=e.requests.at(-1);assert.match(last.system,/只润色原文已有表达，不新增动作/);assert.ok(last.system.includes(emotionMark));
+  assert.doesNotMatch(JSON.stringify(last),/不得补写的后来性格|雨后空气|补不改变结果/);
+  const legacy={...prefs};delete legacy.emotion;
+  await e.call('saveSensoryPrefs',{gameId,sensoryPrefs:legacy});assert.equal(e.getState(gameId).sensoryPrefs.emotion,true);
 });
