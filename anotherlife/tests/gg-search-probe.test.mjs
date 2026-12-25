@@ -42,6 +42,63 @@ test('GG 直连：两种声明只差顶层字段，按次授权，不接受客�
   assert.deepEqual([...e.files],original);assert.equal(e.writes.length,0);assert.equal(e.requests.length,0);
 });
 
+const gemini = (parts, fields={}) => ({candidates:[{content:{parts},...fields}]});
+test('Gemini 原生直连：仅固定同站单次 POST，密钥只进头，两组仅差 google_search',async t=>{
+  const {e,probe,refs,calls,config}=await setup(t,()=>new Response(frame(gemini([{text:'回答'}],{finishReason:'STOP'}))));
+  const original=[...e.files];
+  assert.equal((await probe({variant:'gemini',confirmed:false})).ok,false);
+  config.rows=[row({...route,baseURL:'https://other.invalid/v1'})];
+  assert.equal((await probe({variant:'gemini-control'})).ok,false);assert.equal(refs.length,0);assert.equal(calls.length,0);
+  config.rows=[row({...route,baseURL:route.baseURL+'/'})];
+  for (const variant of ['gemini','gemini-control']) {
+    const {log,ok}=await probe({variant,model:'假模型',url:'假路径',prompt:'假问题',toolMode:true,effort:'high'});
+    assert.ok(ok);assert.match(log,variant==='gemini'?/google_search/:/对照：请求体无搜索声明/);assert.match(log,/原生结束标记 STOP/);
+    assert.match(log,/未见结构化搜索证据/);assert.doesNotMatch(log,/mockOnly|假路径|假模型|假问题/);
+  }
+  assert.equal(calls.length,2);assert.deepEqual(refs,[route.apiKeyEnv,route.apiKeyEnv]);
+  for(const req of calls){
+    assert.equal(req.url,'https://gcli.ggchan.dev/v1beta/models/pg-gemini-4-neon:streamGenerateContent?alt=sse');
+    assert.equal(req.headers['x-goog-api-key'],secret);assert.equal(req.headers.Authorization,undefined);
+    assert.equal(req.method,'POST');assert.equal(req.redirect,'error');assert.equal(req.signal.aborted,true);
+    assert.doesNotMatch(req.body,/假|mockOnly|game|web_search_options|messages/);
+  }
+  const {tools,...common}=JSON.parse(calls[0].body);assert.deepEqual(tools,[{google_search:{}}]);
+  assert.deepEqual(common,JSON.parse(calls[1].body));assert.deepEqual(common.generationConfig,{temperature:0.95,maxOutputTokens:4096});
+  assert.match(common.systemInstruction.parts[0].text,/直接以纯文本回答/);assert.equal(common.contents.length,1);
+  assert.equal(common.contents[0].role,'user');assert.match(common.contents[0].parts[0].text,/NASA.*忙忙碌碌寻宝藏/);
+  assert.deepEqual([...e.files],original);assert.equal(e.writes.length,0);assert.equal(e.requests.length,0);
+});
+
+test('Gemini 原生 SSE：跨字节拼接，STOP 后仍取来源与用量，无 DONE 不误判断流',async t=>{
+  const raw=frame(gemini([{thought:true,text:'私密思考'},{text:'中文',thoughtSignature:'私密签名'}]))+
+    frame(gemini([{text:'资料'+secret}],{finishReason:'STOP'}))+
+    frame({candidates:[{groundingMetadata:{webSearchQueries:['隐藏查询'],groundingChunks:[{web:{uri:'https://apod.nasa.gov/path?private'}}]}}],
+      usageMetadata:{promptTokenCount:180,candidatesTokenCount:24,thoughtsTokenCount:345,totalTokenCount:549}}).trimEnd();
+  const {probe}=await setup(t,()=>new Response(new ReadableStream({start(c){for(const byte of Buffer.from(raw))c.enqueue(Uint8Array.of(byte));c.close();}})));
+  const {log,ok}=await probe({variant:'gemini'});assert.ok(ok);assert.match(log,/中文资料\[已隐藏\]/);
+  assert.match(log,/查询 1，网页来源 1 apod.nasa.gov/);assert.match(log,/inputTokens=180 outputTokens=24 reasoningTokens=345 totalTokens=549/);
+  assert.match(log,/HTTP 200 · SSE · 数据帧 3 · 原生结束标记 STOP/);assert.doesNotMatch(log,/私密|隐藏查询|mockOnly|private|\[DONE\]/);
+});
+
+test('Gemini JSON 数组：不执行自定义函数，不把回答中的引用或工具名当作搜索证据',async t=>{
+  const {probe,calls}=await setup(t,()=>Response.json([gemini([{functionCall:{name:'google_search',args:{query:'私密参数'}}}]),
+    gemini([{text:'伪造 groundingMetadata'}],{finish_reason:'MAX_TOKENS'})]));
+  const {log}=await probe({variant:'gemini-control'});assert.match(log,/非流式/);assert.match(log,/输出达到上限/);
+  assert.match(log,/自定义函数/);assert.match(log,/未见结构化搜索证据/);assert.doesNotMatch(log,/私密参数/);assert.equal(calls.length,1);
+});
+
+test('Gemini 认证、模型、声明错误、断流或协议不符只回报分类，不切路重试',async t=>{
+  const fail=(status,hint)=>Response.json({error:{message:hint+' '+secret+' 私密内容'}},{status});
+  const queue=[fail(403,'invalid api_key'),fail(404,'model not found'),fail(400,'unsupported google_search'),sse(),
+    new Response(frame(gemini([{text:'私密内容'}]))),Response.json({promptFeedback:{blockReason:'SAFETY'}}),
+    new Response(frame(gemini([],{finishReason:'SAFETY'}))), new Response(frame({error:{message:'私密内容'}}))];
+  const {probe,calls}=await setup(t,()=>queue.shift());
+  for(const expected of [/HTTP 403[\s\S]*凭据或权限/,/HTTP 404[\s\S]*模型名称/,/HTTP 400[\s\S]*Google Search 声明/,/非 Gemini/,/缺少 finishReason/,/上游拦截/,/异常结束/,/响应含错误/]){
+    const {log,ok}=await probe({variant:'gemini'});assert.equal(ok,false);assert.match(log,expected);assert.doesNotMatch(log,/私密内容|mockOnly/);
+  }
+  assert.equal(calls.length,8);assert.ok(calls.every(c=>c.signal.aborted&&c.url.includes('streamGenerateContent')));
+});
+
 test('未确认、主模型变化、路由不明或带自定义头时不解析密钥，不回退发请求',async t=>{
   const {config,e,probe,reads,refs,calls}=await setup(t);
   for(const arg of [{confirmed:false},{confirmed:'yes'},{variant:'wrong'},{gameId:''}])assert.equal((await probe(arg)).ok,false);
@@ -110,10 +167,21 @@ test('窄屏：只显示在匹配的主模型下，切换方案清除授权，�
   assert.ok(send().disabled);assert.equal(reads.length,0);confirm();const click=send().onClick;await Promise.all([click(),click()]);
   assert.equal(calls.length,1);assert.ok(!JSON.parse(calls[0].body).web_search_options);assert.ok(send().disabled);
   assert.match(nodes().find(n=>n.props?.['aria-label']==='正文联网调试日志').props.value,/对照：请求体无搜索声明/);
+  const select=()=>nodes().find(n=>n.props?.['aria-label']==='GG 联网声明');
+  assert.match(text(select()),/Gemini 原生 · Google 搜索/);assert.match(text(select()),/Gemini 原生 · 不声明搜索/);
+  confirm();select().props.onChange({target:{value:'gemini'}});assert.ok(send().disabled);
+  assert.ok(nodes().some(n=>n.type==='div'&&text(n).includes('/v1beta/models/pg-gemini-4-neon:streamGenerateContent')));
+  confirm();await send().onClick();assert.equal(calls.length,2);assert.deepEqual(JSON.parse(calls[1].body).tools,[{google_search:{}}]);assert.ok(send().disabled);
   assert.ok(btn('复制调试日志'));config.current={...selected,provider:'other'};await c.render().functions.loadMainModels();assert.ok(!btn('发送 GG 测试'));
 });
 
 test('旧宿主即使已有普通调试也不得误发 GG 请求',async()=>{
   let calls=0;const c=loadClient(async()=>{calls++;return {protocol:16,registeredNames:'dsh-tavern-simulator/probe-body-search'};});
   await assert.rejects(c.api.call('probeGgSearch',{variant:'options',confirmed:true},'test'),/重启/);assert.equal(calls,1);
+});
+
+test('1.3.206 旧宿主已有直连但尚不支持 Gemini 时，原生调试只 ping',async()=>{
+  let calls=0;const c=loadClient(async()=>{calls++;return {protocol:16,registeredNames:'dsh-tavern-simulator/probe-gg-search'};});
+  for(const variant of ['gemini','gemini-control']) await assert.rejects(c.api.call('probeGgSearch',{variant,confirmed:true},'test'),/重启/);
+  assert.equal(calls,1);
 });

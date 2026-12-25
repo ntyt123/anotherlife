@@ -8837,6 +8837,7 @@ if (微博新条.length) {
     tokenReceipt: 1,
     settingsReceipt: 1,
     sensoryPrefsVersion: 2,
+    ggNativeProbe: 1,
     rev: REV,
     plugin: name,
     apiVersion: ctx.tavern.apiVersion,

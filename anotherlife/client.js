@@ -2915,6 +2915,7 @@ async function receiveStateReply(response, {read, release, timeoutMs = 20000, sa
               return host;
             }).catch((error) => { hostCompatibility = null; throw error; });
             const host = await hostCompatibility;
+            if (name === 'probeGgSearch' && ['gemini','gemini-control'].includes(payload.variant) && host.ggNativeProbe !== 1) throw Error('请完整重启服务端 DSH 后再调试 Gemini 原生联网');
             if (name === 'probeGgSearch' && !String(host.registeredNames || '').split(',').includes(NS+'probe-gg-search')) throw Error('请完整重启服务端 DSH 后再调试 GG 直连');
             if (name === 'probeBodySearch' && !String(host.registeredNames || '').split(',').includes(NS+'probe-body-search')) throw Error('请完整重启服务端 DSH 后再调试联网');
             if (name === 'editStorySlice' && !String(host.registeredNames || '').split(',').includes(NS+'edit-story-slice')) throw Error('请完整重启服务端 DSH 后再使用局部编辑');
@@ -16873,10 +16874,15 @@ function thinkDrifted(t) {
                     h('div',{className:'sim-hint'},'仅测 pg-gemini-4-neon，绕开 DSH 模型适配器。沿用上方两道公开问题和正文温度，不带 game 或思考档，不改正文设置。每次只发一次，可能计费。'),
                     h('select',{className:'sim-select','aria-label':'GG 联网声明',style:{width:'100%',maxWidth:'100%',minWidth:0},value:ggVariant,disabled:!!searchProbe.pending,
                       onChange:e=>{setGgVariant(e.target.value);setGgConsent(false);}},
-                      h('option',{value:'options'},'声明 web_search_options: {}'),
-                      h('option',{value:'control'},'对照：不声明搜索')),
+                      h('option',{value:'options'},'OpenAI · web_search_options: {}'),
+                      h('option',{value:'control'},'OpenAI · 不声明搜索'),
+                      h('option',{value:'gemini'},'Gemini 原生 · Google 搜索'),
+                      h('option',{value:'gemini-control'},'Gemini 原生 · 不声明搜索')),
+                    h('div',{className:'sim-hint'},ggVariant.startsWith('gemini')
+                      ? '测试路径：/v1beta/models/pg-gemini-4-neon:streamGenerateContent?alt=sse（请求头鉴权，GG 是否支持待验证）。'
+                      : '测试路径：/v1/chat/completions。'),
                     h('label',{style:{display:'flex',alignItems:'start',gap:6,margin:'6px 0'}},
-                      h('input',{type:'checkbox',style:{width:'auto'},checked:ggConsent,disabled:!!searchProbe.pending,onChange:e=>setGgConsent(e.target.checked)}),
+                      h('input',{type:'checkbox',style:{width:16,height:16,flex:'0 0 16px'},checked:ggConsent,disabled:!!searchProbe.pending,onChange:e=>setGgConsent(e.target.checked)}),
                       '同意本次由宿主使用 gg 已配置的凭据直连 gcli.ggchan.dev。'),
                     h(Btn,{disabled:!!(!ggConsent || mmBusy || busy || searchProbe.pending),onClick:()=>testBodySearch(true)},searchProbe.pending && searchProbe.direct ? '正在调试…' : '发送 GG 测试')) : null,
                   h('div',{style:{display:'flex',flexWrap:'wrap',alignItems:'center',gap:6}},
