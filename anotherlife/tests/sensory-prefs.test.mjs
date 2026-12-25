@@ -1,0 +1,142 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createHarness,clone} from './harness.mjs';
+import {loadClient} from './client-harness.mjs';
+import {createSimulation,updateSimulationSettings} from '../lib/generic-simulation.mjs';
+import {sensoryPrefs,sensoryPrompt,PARTS} from '../lib/sensory-prefs.mjs';
+
+const gameId='test', note='保留雨后空气的湿意', scene='她站在浴室门口，用手试了试水温。';
+const prefs={enabled:true,intensity:'浓厚',parts:{颈肩:'重点',手部:'偏爱',体态:'淡化'},note};
+const mark='【读者镜头偏好·仅正文】';
+async function* answer(req) {
+  const tool=req.tools?.some(x=>x.name==='game');
+  if(tool) yield {type:'tool-call-delta',id:'game',index:0,name:'game',argumentsDelta:JSON.stringify({game_content:scene,options:[]})};
+  else yield {type:'text-delta',index:0,text:req.tools?.length?'{}':scene};
+  yield {type:'finish',reason:{kind:tool?'tool-calls':'stop'}};
+}
+async function rig(t) {
+  const e=await createHarness({stream:answer});t.after(e.cleanup);
+  const s=e.api.defaultState();s.gameId=gameId;s.phase='play';s._revision=7;
+  s.world.当前日期时间='2026年5月1日';s.world.世界观类型='现代';
+  Object.assign(s.protagonist,{姓名:'小林',性别:'女',年龄:28});s.npcs=[];s.simulation={enabled:false};
+  s.story.current_message_index=1;s.config.settle={provider:'test',model:'settle'};
+  s.transcript=[{role:'user',seq:0,body:'回家。'},{role:'assistant',seq:0,body:scene,diffs:[]}];e.seed(gameId,s);
+  return {e,s};
+}
+
+test('仅接受明示开关、标准部位和档位；普通不注入，补充内容作为有界的单行数据',()=>{
+  assert.equal(sensoryPrompt(), '');assert.equal(sensoryPrompt({...prefs,enabled:'true'}),'');
+  const p=sensoryPrefs({enabled:true,intensity:'超强',parts:{皮肤:'普通',背部:'无效',未知:'重点',体态:'偏爱'},note:'换行\n'+('一'.repeat(500))});
+  assert.equal(p.intensity,'中度');assert.equal(p.note.length,200);assert.deepEqual(p.parts,{体态:'偏爱'});
+  const prompt=sensoryPrompt(p);assert.match(prompt,/偏爱：体态/);assert.doesNotMatch(prompt,/未知|换行\n|重点：/);
+  for (const intensity of ['轻度','中度','浓厚']) assert.ok(sensoryPrompt({...prefs,intensity}).includes(intensity+'：'));
+  assert.equal(PARTS.length,18);
+});
+
+test('按局存储，不随 saveConfig 传给新局，不写角色和历史，不触发模型；重建保留，清空重置',async t=>{
+  const {e,s}=await rig(t);s.phase='character';s.transcript=[];s.story.current_message_index=0;e.seed(gameId,s);
+  const receipt=await e.call('saveSensoryPrefs',{gameId,sensoryPrefs:prefs,settingsReceipt:1});
+  assert.equal(receipt.kind,'saveSensoryPrefs');assert.equal(receipt.previousRevision,7);assert.ok(receipt.revision>7);
+  assert.deepEqual(clone(receipt.sensoryPrefs),prefs);assert.ok(!receipt.config&&!receipt.transcript);
+  await e.call('saveConfig',{gameId,config:{bodyMinWords:911}});
+  const stored=e.getState(gameId);assert.deepEqual(stored.sensoryPrefs,prefs);
+  assert.doesNotMatch(JSON.stringify([stored.config,stored.protagonist,stored.transcript]),/雨后空气/);
+  for(const [key,value] of e.files)if(key.endsWith('simulator-settings.json'))assert.ok(!value.includes(note));
+  assert.equal((await e.call('getState',{gameId:'second'})).sensoryPrefs?.enabled,undefined);
+  assert.deepEqual(clone((await e.call('resetCreation',{gameId})).sensoryPrefs),prefs);
+  await assert.rejects(e.call('saveSensoryPrefs',{gameId,sensoryPrefs:{}}),/核对/);
+  const cleared=await e.call('resetAll',{gameId});assert.equal(cleared.sensoryPrefs?.enabled,undefined);assert.equal(e.requests.length,0);
+});
+
+test('开局注入一次；旧档与关闭后提示逐字相同，成年、独立镜头、动作权限规则完整',async t=>{
+  const {e,s}=await rig(t);const prompt=()=>e.api.storySystemPrompt(s,'洗澡。',{all:true});
+  const original=await prompt();s.sensoryPrefs={...prefs,enabled:false};assert.equal(await prompt(),original);
+  s.sensoryPrefs=prefs;const q=await prompt();assert.equal(q.split(mark).length,2);assert.equal(q.split(note).length,2);
+  assert.match(q,/明确已满18岁/);assert.match(q,/年龄不明/);assert.match(q,/不代玩家/);assert.match(q,/不是主角或其他人物的目光/);
+  assert.match(q,/重点：颈肩；偏爱：手部；淡化：体态/);assert.equal(e.requests.length,0);
+});
+
+for(const toolMode of [true,false])test((toolMode?'工具':'普通')+'正文：启用前后请求次数和预算相同，附加偏好不发给检索和结算或写入对话',async t=>{
+  const {e,s}=await rig(t);s.config.toolMode=toolMode;const batches=[];
+  for(const enabled of [false,true]){
+    s.sensoryPrefs={...prefs,enabled};e.seed(gameId,s);const before=e.requests.length;
+    await e.call('generateStory',{gameId,input:'去洗澡。'});
+    const calls=e.requests.slice(before);batches.push(calls.map(r=>[r.model,r.maxTokens]));
+    assert.ok(calls.some(r=>r.tools?.some(x=>x.name==='emit_state_update')));
+    const matches=calls.filter(r=>JSON.stringify(r).includes(note));assert.equal(matches.length,enabled?1:0);
+    if(enabled){assert.ok(matches[0].system.includes(mark));assert.ok(!JSON.stringify(matches[0].messages).includes(note));}
+    const log=e.getState(gameId).transcript;assert.equal(log.at(-1).body,scene);assert.ok(!JSON.stringify(log).includes(note));
+  }
+  assert.deepEqual(batches[0],batches[1]);
+});
+
+test('仅重写只允许细化已有动作，不读取最新人物资料，不触发结算',async t=>{
+  const {e,s}=await rig(t);s.sensoryPrefs=prefs;s.protagonist.里性格='后来的人物秘密';e.seed(gameId,s);
+  await e.call('regenFrom',{gameId,seq:0,rewrite:true});assert.equal(e.requests.length,1);
+  const [r]=e.requests;assert.ok(r.system.includes(note));assert.match(r.system,/不补动作/);
+  assert.doesNotMatch(JSON.stringify(r),/后来的人物秘密|对镜查看皮肤/);
+});
+
+test('预览标出开关；附刊到期只发一次 game，偏好不进入附刊资料或单独的新闻请求',async t=>{
+  const {e,s}=await rig(t);s.sensoryPrefs=prefs;
+  s.simulation=updateSimulationSettings(createSimulation(),{settings:{worldNewsEnabled:true,worldNewsInterval:1}});
+  s.simulation.setupReady=true;e.seed(gameId,s);
+  const preview=await e.call('previewSystemPrompt',{gameId,input:'洗澡。'});
+  assert.equal(preview.steps.find(x=>x.k==='感官偏好').on,true);
+  const n=e.requests.length;await e.call('generateStory',{gameId,input:'洗澡。'});
+  const calls=e.requests.slice(n),requests=calls.filter(o=>o.tools?.some(x=>x.name==='game'));
+  assert.equal(requests.length,1);const [main]=requests;assert.ok(main.tools[0].parameters.properties.news);
+  const sections=main.system.split('【本轮附刊·世界动态】');assert.equal(sections.length,2);
+  assert.ok(sections[0].includes(note));assert.ok(!sections[1].includes(note));
+  assert.ok(!calls.some(o=>o.tools?.some(x=>x.name==='emit_simulation_background')));
+});
+
+const walk=n=>Array.isArray(n)?n.flatMap(walk):n&&typeof n==='object'?[n,...walk(n.kids||[])]:[];
+const text=n=>Array.isArray(n)?n.map(text).join(''):n&&typeof n==='object'?text(n.kids||[]):String(n??'');
+async function ui(t,intercept){
+  const {e,s}=await rig(t);const saves=[];
+  const c=loadClient(async (name,args)=>{
+    const api=name.split('/').pop().replace(/-([a-z])/g,(_,x)=>x.toUpperCase());
+    if(api==='saveSensoryPrefs')saves.push(args);
+    return intercept?.(api,args)??e.call(api,args);
+  });
+  c.setViewport(360,740);c.render().functions.initLoaded(s);c.render().functions.openSettings();
+  const panel=()=>walk(c.render().tree).find(n=>n.props?.['aria-label']==='感官偏好');
+  const find=label=>walk(panel()).find(n=>n.props?.['aria-label']===label||n.props?.onClick&&text(n)===label);
+  const click=label=>find(label).props.onClick();
+  return {e,c,saves,panel,find,click};
+}
+
+test('窄屏设置：默认收起、十八个标签、四档循环、关后保留、重置清空，无对象和场景选择',async t=>{
+  const {e,c,panel,click,find,saves}=await ui(t);const toggle='成人感官描写增强';
+  assert.equal(find(toggle).props['aria-checked'],false);assert.equal(find('描写浓度'),undefined);
+  await click(toggle);assert.equal(find('中度').props['aria-pressed'],true);
+  assert.deepEqual(walk(panel()).filter(n=>n.props?.['data-rank']).map(n=>n.kids[0]),PARTS);
+  assert.doesNotMatch(text(panel()),/适用对象|场景选择|场景偏好/);
+  for(const rank of ['普通','偏爱','重点','淡化'])await click('手部：'+rank);
+  assert.deepEqual(e.getState(gameId).sensoryPrefs.parts,{});
+  await click('浓厚');await click('锁骨：普通');await click(toggle);
+  assert.equal(find('部位偏好'),undefined);assert.equal(e.getState(gameId).sensoryPrefs.parts.锁骨,'偏爱');
+  await click(toggle);assert.ok(find('锁骨：偏爱'));assert.ok(find('浓厚').props['aria-pressed']);
+  await click('恢复默认');assert.equal(find(toggle).props['aria-checked'],false);
+  assert.deepEqual(e.getState(gameId).sensoryPrefs,sensoryPrefs());assert.equal(c.render().functions.getState()._revision,e.getState(gameId)._revision);
+  assert.ok(saves.every(x=>x.settingsReceipt===1&&!x.config));assert.equal(e.requests.length,0);
+});
+
+test('补充文本失焦与连点标签合并；保存失败保留选择，可重试且不多发请求',async t=>{
+  let fail=false;
+  const {e,find,click,saves}=await ui(t,api=>{if(api==='saveSensoryPrefs'&&fail)throw Error('测试网络失败');});
+  await click('成人感官描写增强');find('其他阅读偏好').props.onChange({target:{value:note}});
+  const writing=find('其他阅读偏好').props.onBlur();click('手部：普通');click('手部：偏爱');click('轻度');await writing;
+  assert.equal(saves.length,3);assert.deepEqual(e.getState(gameId).sensoryPrefs,{enabled:true,intensity:'轻度',parts:{手部:'重点'},note});
+  fail=true;await click('中度');assert.ok(find('重试'));assert.equal(e.getState(gameId).sensoryPrefs.intensity,'轻度');
+  fail=false;await click('重试');assert.equal(e.getState(gameId).sensoryPrefs.intensity,'中度');assert.equal(find('重试'),undefined);
+});
+
+test('旧宿主和不匹配的设置回执不显示保存成功',async t=>{
+  const stale=await ui(t,api=>api==='ping'?{protocol:16,settingsReceipt:1,registeredNames:''}:undefined);
+  await stale.click('成人感官描写增强');assert.match(text(stale.panel()),/重启服务端 DSH/);assert.equal(stale.saves.length,0);
+  const invalid=await ui(t,api=>api==='saveSensoryPrefs'?{settingsReceipt:1,gameId,kind:api,previousRevision:7,revision:8,sensoryPrefs:prefs}:undefined);
+  await invalid.click('成人感官描写增强');assert.match(text(invalid.panel()),/保存未确认/);
+  assert.equal(invalid.c.render().functions.getState()._revision,7);
+});
