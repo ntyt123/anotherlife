@@ -26,6 +26,11 @@ export function phoneContactRecord(state, n, platform) {
   const virtual = (n?.联系方式 && n.联系方式.电话来源 === '游戏') || /^000\d{8}$/.test(address.电话);
   return { 姓名: String(n?.姓名 || n?.名字 || '').trim(), ...address, ...(virtual?{电话类型:'游戏虚拟'}:{}), 平台: p, 可发送: isPhoneContact(state, n, p) };
 }
+// 只用于自动补号码和推导初始好友。年龄不详沿用原有逻辑，不按成年资格筛选。
+function belowContactAge(actor, year) {
+  const age = Number(actor?.年龄) || (year && actor?.生日 ? year - Number((String(actor.生日).match(/\d{4}/) || [])[0]) : 0);
+  return age > 0 && age < 8;
+}
 // 游戏内不可拨打的号码，不查找或冒充真人私人电话。已有号码永不覆盖。
 export function seedGamePhoneNumbers(state) {
   const world=state.world||{},year=Number((String(world.当前日期时间||world.时代与年份||'').match(/\d{4}/)||[])[0]);
@@ -34,8 +39,8 @@ export function seedGamePhoneNumbers(state) {
   const familiar=/妻|丈夫|父|母|兄|弟|姐|妹|配偶|家人|朋友|好友|恋人|伴侣|情人|经纪人|助手|助理|同事|合作伙伴|同学|同门|师父|老师/;
   let serial=1;
   for(const n of npcs){
-    const name=String(n?.姓名||n?.名字||'').trim(),address=contactAddress(n),age=Number(n?.年龄)||(n?.生日?year-Number((String(n.生日).match(/\d{4}/)||[])[0]):0);
-    if(!name||address.电话||age>0&&age<8||n.联系方式&&typeof n.联系方式!=='object')continue;
+    const name=String(n?.姓名||n?.名字||'').trim(),address=contactAddress(n);
+    if(!name||address.电话||belowContactAge(n,year)||n.联系方式&&typeof n.联系方式!=='object')continue;
     const relation=[n.与主角关系,...(state.relationships||[]).filter(r=>r.对象===name).map(r=>r.关系)].filter(Boolean).join('；');
     const note=[n.备注,n.特点,n.当前状态,relation,...[state.parseInput?.character,state.extraInfo].filter(Boolean).flatMap(t=>String(t).split(/[，,。；;\n]/).filter(x=>x.includes(name)))].filter(Boolean).join('；');
     if(/没有手机|不用手机|不使用手机|无手机|拒绝提供电话|未交换号码|未交换电话|不知道电话|没有联系方式|尚未认识|陌生人/.test(note))continue;
@@ -145,8 +150,7 @@ export function derivedInitialFriends(state, platform = 'wechat', opening = fals
   return (state.npcs || []).filter((n) => {
     const name = String(n.姓名 || n.名字 || '').trim();
     if (!name) return false;
-    const age = Number(n.年龄) || (year && n.生日 ? year - Number((String(n.生日).match(/\d{4}/) || [])[0]) : 0);
-    if (age > 0 && age < 8) return false;
+    if (belowContactAge(n, year)) return false;
     const relation = [n.与主角关系, ...(state.relationships || []).filter((r) => String(r.对象 || '') === name).map((r) => r.关系)].filter(Boolean).join('；');
     const explicitlyKnown = declared.includes(name);
     const source=[state.parseInput?.character,state.starting?.extraInfo,state.extraInfo,declared].filter(Boolean).join('；');

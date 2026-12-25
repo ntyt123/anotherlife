@@ -16444,8 +16444,8 @@ function thinkDrifted(t) {
               h('button',{type:'button',className:'sim-btn'+(lens[key]?' primary':''),role:'switch','aria-label':label,'aria-checked':!!lens[key],
                 disabled:busy,onClick:()=>saveLens({...lens,[key]:!lens[key]})},lens[key]?'已开启':'已关闭'));
             return h('div',{'aria-label':'感官偏好'},
-              h('div',{className:'sim-card'},toggle('enabled','成人感官描写增强'),
-              h('p',{className:'sim-hint'},'仅本局 · 只增强明确成年女性的描写，不代表角色的视线或意愿。'),
+              h('div',{className:'sim-card'},toggle('enabled','感官描写增强'),
+              h('p',{className:'sim-hint'},'仅本局 · 各年龄都可细写光线、声音、温度、触感与环境气味。'),
               lens.enabled && h('div',null,
                 h('strong',null,'描写浓度'),
                 h('div',{className:'sim-hint'},'浓度决定写多深，不决定出现多少次。'),
@@ -16453,6 +16453,7 @@ function thinkDrifted(t) {
                   h('button',{type:'button',key:intensity,disabled:busy,'aria-pressed':lens.intensity===intensity,className:'sim-btn'+(lens.intensity===intensity?' primary':''),
                     onClick:()=>saveLens({...lens,intensity})},intensity))),
                 h('strong',null,'部位偏好'),
+                h('div',{className:'sim-hint'},'部位偏好与下方备注仅用于场景中明确年满'+ADULT_AGE+'岁的女性，不代表角色的视线或意愿。'),
                 h('div',{className:'sim-hint'},'点击切换：普通 → 偏爱 → 重点 → 淡化。偏爱优先选，重点适合时写深，不必全部出现。'),
                 h('div',{className:'sim-lens-grid parts',role:'group','aria-label':'部位偏好'},parts.map(name=>{
                   const rank = lens.parts[name] || '普通';

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {createHarness,clone} from './harness.mjs';
 import {loadClient} from './client-harness.mjs';
 import {createSimulation,updateSimulationSettings} from '../lib/generic-simulation.mjs';
+import {ADULT_AGE} from '../lib/adulthood.mjs';
 import {sensoryPrefs,sensoryPrompt,readingPrompt,PARTS} from '../lib/sensory-prefs.mjs';
 
 const gameId='test', note='保留雨后空气的湿意', scene='她站在浴室门口，用手试了试水温。';
@@ -53,7 +54,7 @@ test('开局注入一次；旧档与关闭后提示逐字相同，成年、独�
   const {e,s}=await rig(t);const prompt=()=>e.api.storySystemPrompt(s,'洗澡。',{all:true});
   const original=await prompt();s.sensoryPrefs={...prefs,enabled:false};assert.equal(await prompt(),original);
   s.sensoryPrefs=prefs;const q=await prompt();assert.equal(q.split(mark).length,2);assert.equal(q.split(note).length,2);
-  assert.match(q,/明确已满18岁/);assert.match(q,/年龄不明/);assert.match(q,/不代玩家/);assert.match(q,/不是主角或其他人物的目光/);
+  assert.ok(q.includes('明确已满'+ADULT_AGE+'岁'));assert.match(q,/年龄不明/);assert.match(q,/不代玩家/);assert.match(q,/不是主角或其他人物的目光/);
   assert.match(q,/重点：肩颈；偏爱：足部；淡化：身姿/);assert.equal(e.requests.length,0);
 });
 
@@ -125,11 +126,12 @@ async function ui(t,intercept){
 }
 
 test('窄屏设置：默认收起、九宫格、四档循环、关后保留、重置清空，无对象和场景选择',async t=>{
-  const {e,c,panel,click,find,saves}=await ui(t);const toggle='成人感官描写增强';
+  const {e,c,panel,click,find,saves}=await ui(t);const toggle='感官描写增强';
   assert.equal(find(toggle).props['aria-checked'],false);assert.equal(find('描写浓度'),undefined);
   await click(toggle);assert.equal(find('中度').props['aria-pressed'],true);
   assert.deepEqual(walk(panel()).filter(n=>n.props?.['data-rank']).map(n=>n.kids[0]),PARTS);
   assert.doesNotMatch(text(panel()),/适用对象|场景选择|场景偏好/);
+  assert.match(text(panel()),/各年龄都可细写/);assert.ok(text(panel()).includes('部位偏好与下方备注仅用于场景中明确年满'+ADULT_AGE+'岁'));
   for(const rank of ['普通','偏爱','重点','淡化'])await click('身姿：'+rank);
   assert.deepEqual(e.getState(gameId).sensoryPrefs.parts,{});
   await click('浓厚');await click('肩颈：普通');await click(toggle);
@@ -143,7 +145,7 @@ test('窄屏设置：默认收起、九宫格、四档循环、关后保留、�
 test('补充文本失焦与连点标签合并；保存失败保留选择，可重试且不多发请求',async t=>{
   let fail=false;
   const {e,find,click,saves}=await ui(t,api=>{if(api==='saveSensoryPrefs'&&fail)throw Error('测试网络失败');});
-  await click('成人感官描写增强');find('其他阅读偏好').props.onChange({target:{value:note}});
+  await click('感官描写增强');find('其他阅读偏好').props.onChange({target:{value:note}});
   const writing=find('其他阅读偏好').props.onBlur();click('足部：普通');click('足部：偏爱');click('轻度');await writing;
   assert.equal(saves.length,3);assert.deepEqual(e.getState(gameId).sensoryPrefs,{enabled:true,emotion:false,intensity:'轻度',parts:{足部:'重点'},note});
   fail=true;await click('中度');assert.ok(find('重试'));assert.equal(e.getState(gameId).sensoryPrefs.intensity,'轻度');
@@ -152,9 +154,9 @@ test('补充文本失焦与连点标签合并；保存失败保留选择，可�
 
 test('旧宿主和不匹配的设置回执不显示保存成功',async t=>{
   const stale=await ui(t,api=>api==='ping'?{protocol:16,settingsReceipt:1,registeredNames:'simulator/save-sensory-prefs'}:undefined);
-  await stale.click('成人感官描写增强');assert.match(text(stale.panel()),/重启服务端 DSH/);assert.equal(stale.saves.length,0);
+  await stale.click('感官描写增强');assert.match(text(stale.panel()),/重启服务端 DSH/);assert.equal(stale.saves.length,0);
   const invalid=await ui(t,api=>api==='saveSensoryPrefs'?{settingsReceipt:1,gameId,kind:api,previousRevision:7,revision:8,sensoryPrefs:prefs}:undefined);
-  await invalid.click('成人感官描写增强');assert.match(text(invalid.panel()),/保存未确认/);
+  await invalid.click('感官描写增强');assert.match(text(invalid.panel()),/保存未确认/);
   assert.equal(invalid.c.render().functions.getState()._revision,7);
 });
 
@@ -174,7 +176,7 @@ test('旧档如截图无损读取：合并按重点、偏爱、淡化优先级�
 });
 
 test('感官与情感独立保存：备注失焦和连点共用队列，重置不影响情感，两个开关都可独立关',async t=>{
-  const {e,c,find,click,panel:uiPanel}=await ui(t);const em='情感与暧昧描写增强',sense='成人感官描写增强';
+  const {e,c,find,click,panel:uiPanel}=await ui(t);const em='情感与暧昧描写增强',sense='感官描写增强';
   assert.match(text(uiPanel()),/按年龄和关系细写亲情、友情/);
   assert.equal(find(em).props['aria-checked'],false);await click(em);
   assert.equal(find(sense).props['aria-checked'],false);assert.ok(find(em).props['aria-checked']);
@@ -192,9 +194,19 @@ test('日常情感不限成年：正常正文和仅重写保留年龄、关系�
     assert.match(emotion,/各年龄都可写亲情、友情/);assert.match(emotion,/同龄人间已有的青涩好感/);
     assert.match(emotion,/成人与未成年人之间不渲染暧昧/);assert.ok(!emotion.includes(note));
     const lens=sensoryPrompt(prefs,rewrite);
-    assert.match(lens,/明确已满18岁的女性/);assert.match(lens,/未成年、年龄不明或有疑义时不用/);
+    assert.ok(lens.includes('明确已满'+ADULT_AGE+'岁的女性'));assert.match(lens,/未成年、年龄不明或有疑义时不用/);
     assert.equal(readingPrompt({...prefs,emotion:true},rewrite),lens+'\n\n'+emotion);
     assert.equal(readingPrompt(prefs,rewrite),lens);
+  }
+});
+
+test('感官增强：各年龄的日常细节与仅成人审美分段，重写不扩展动作，关闭不注入',()=>{
+  for(const rewrite of [false,true]){
+    const [daily,adult,...rest]=sensoryPrompt(prefs,rewrite).split('【成人审美范围】');
+    assert.equal(rest.length,0);assert.match(daily,/日常感官适用于所有年龄/);assert.match(daily,/环境气味/);
+    assert.match(daily,/不套用成人偏好/);assert.ok(!daily.includes(note));assert.doesNotMatch(daily,/重点：|偏爱：|补充审美/);
+    assert.ok(adult.includes('明确已满'+ADULT_AGE+'岁的女性'));assert.ok(adult.includes(note));assert.match(adult,/重点：肩颈/);
+    assert.equal(adult.includes('自我观察'),!rewrite);assert.equal(sensoryPrompt({...prefs,enabled:false},rewrite),'');
   }
 });
 

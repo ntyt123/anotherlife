@@ -1,18 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import {ADULT_AGE} from '../lib/adulthood.mjs';
 import {createHarness} from './harness.mjs';
 import {loadClient} from './client-harness.mjs';
 
 const walk = (node, out = []) => { if (Array.isArray(node)) node.forEach((n) => walk(n, out)); else if (node && typeof node === 'object') { out.push(node); walk(node.kids || [], out); } return out; };
 const words = (n) => typeof n === 'string' || typeof n === 'number' ? String(n) : Array.isArray(n) ? n.map(words).join('') : n && typeof n === 'object' ? words(n.kids || []) : '';
 
-test('结算规则把自察改成私念：由头＋念头，保留未成年留空', () => {
-  const src = fs.readFileSync(new URL('../index.mjs', import.meta.url), 'utf8');
+test('结算规则把自察改成私念：由头＋念头，保留未成年留空', async t => {
+  const e=await createHarness();t.after(()=>e.cleanup());
+  const src=await e.api.settleSystemPrompt(e.api.defaultState(),'test','看完书。');
   assert.match(src, /自察：她一个人的时候，脑子里的念头和身体上的反应/);
   assert.match(src, /由头：具体的那件事/);
   assert.match(src, /念头：她想了什么、身体怎么反应/);
-  assert.match(src, /未满 18 岁或成年信息不明确的角色这一条留空/);
+  assert.ok(src.includes('未满 '+ADULT_AGE+' 岁或成年信息不明确的角色这一条留空'));
   assert.doesNotMatch(src, /她私下确认自己的身体（洗澡时摸到/);
 });
 
