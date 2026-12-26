@@ -1,4 +1,4 @@
-import {NEWS_TARGET,NEWS_FIELDS,STORY_PUBLIC_FIELDS,newsWorldKey,newsVisibility,prepareEdition,publishEdition} from './news-text.mjs';
+import {NEWS_RANGE,NEWS_FIELDS,STORY_PUBLIC_FIELDS,newsWorldKey,newsVisibility,prepareEdition,publishEdition} from './news-text.mjs';
 import {MANAGEMENT_PROFILE_RULES,businessProfileSchema} from './management-profile.mjs';
 import {createHash} from 'node:crypto';
 import { assertSafeValue } from './runtime-core.mjs';
@@ -214,7 +214,7 @@ export function applyBackgroundResult(state, raw, tasks, result, turnCount) {
      if(fresh.length>=minimum||fresh.some(x=>x.origin==='story')){items.push(...fresh);accepted.push(label);issue.stats.adopted+=fresh.length;}
      else {items.push(...sim.news.items.filter(x=>x?.kind===kind));failed.push(label);}
    }
-   const note='目标传闻'+NEWS_TARGET.rumor+'～20条、大事'+NEWS_TARGET.event+'～10条，实际有效'+counts.join('、')+'。'+failed.join('和')+'不足'+minimum+'条且无可刊剧情，保留原记录。';
+   const note='目标传闻'+NEWS_RANGE.rumor+'、大事'+NEWS_RANGE.event+'，实际有效'+counts.join('、')+'。'+failed.join('和')+'不足'+minimum+'条且无可刊剧情，保留原记录。';
    if(!accepted.length)throw new Error(note+' 生成'+issue.stats.submitted+'条，过滤'+issue.stats.filtered+'条（重复'+issue.stats.duplicates+'），采用0条。');
    publishEdition(sim.news,issue,items,state.world?.当前日期时间);
    sim.news.lastSuccessTurn=turnCount;sim.news.lastSuccessSeq=最新?.seq??0;

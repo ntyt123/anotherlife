@@ -8,7 +8,7 @@ import {news} from './simulation-fixtures.mjs';
 const story='你打开门，发现门外停着一辆自行车。';
 const quote='市文化馆通过官方网站公开宣布本市所有展览向社会免费开放。';
 const stamp='仅限本期报纸的测试字样';
-const report=()=>({news:news().map((x,i)=>({...x,content:(x.kind==='rumor'?stamp:'公开大事')+x.content,title:'测试标题'+i}))});
+const report=()=>({news:news().map((x,i)=>({...x,content:(x.kind==='rumor'?stamp:'公开大事')+x.content,title:'测试标题'+i,topic:i===0?'行业内幕':'旧标签'}))});
 const tagged=x=>'<world_news>'+JSON.stringify(x)+'</world_news>';
 const has=(o,name)=>o.tools?.some(t=>t.name===name);
 async function* answer(text,tool=false,kind='stop'){
@@ -49,8 +49,10 @@ test('只在到期轮扩展同一 game 请求；无重复前情，不污染下�
     assert.ok(!state.transcript.at(-2).body.includes('附刊'));
     assert.ok(!req.system.includes(stamp+'第0区：本地有人提议'));
     assert.equal(req.system.includes('测试标题0'),i===4);
+    assert.equal(req.system.includes('四类等权'),due);
+    assert.equal(req.system.includes('"行业内幕":1'),i===4);
     assert.ok(calls.some(o=>has(o,'emit_state_update')));
-    for(const o of calls.filter(o=>!has(o,'game')))assert.doesNotMatch(JSON.stringify(o),/本轮附刊|仅限本期报纸的测试字样|测试标题0/);
+    for(const o of calls.filter(o=>!has(o,'game')))assert.doesNotMatch(JSON.stringify(o),/本轮附刊|仅限本期报纸的测试字样|测试标题0|recentMix/);
     if(i===2){assert.equal(req.system.split(story).length,2);assert.match(req.system,/"storySources":\[0,1,2\]/);}
   }
 });
@@ -69,6 +71,7 @@ for(const mode of ['普通文本','误入正文参数','可见JSON'])test(mode+'
   const body=story+'\n[行动选项]\n[稳健路线] 去车站';
   const {step}=await rig(t,()=>mode==='普通文本'?answer(body+'\n'+tagged(report())):mode==='可见JSON'?answer(JSON.stringify({game_content:story,options:['[稳健路线] 去车站'],think:'保留笔记',...report()})):answer(JSON.stringify({game_content:body+'\n'+tagged(report())}),true),{tool:mode!=='普通文本'});
   const {paper,entry,calls}=await step();assert.equal(paper.items.length,10);assert.equal(entry.body,story);assert.match(JSON.stringify(entry.options),/去车站/);
+  assert.match(calls.find(o=>o.system?.includes('【本轮附刊·世界动态】')).system,/传闻8～12条[\s\S]+四类等权/);
   if(mode==='可见JSON')assert.equal(entry.think,'保留笔记');
   assert.doesNotMatch(JSON.stringify(calls.find(o=>has(o,'emit_state_update'))),/world_news|仅限本期报纸/);
 });

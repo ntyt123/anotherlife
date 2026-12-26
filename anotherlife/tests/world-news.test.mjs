@@ -21,7 +21,7 @@ const key=JSON.stringify(['现代','','modern','']);
 const oldItems=[{id:'n1',kind:'rumor',title:'行业传闻',time:'2026-01-01 09:03:00',region:'上海 影视广告行业',source:'模拟行业传闻，未经独立核实',content:'模拟影视行业交流圈出现未经核实的说法：有品牌可能在元旦后接洽演员。目前没有证据表明罗伊收到邀约；此消息不构成合同、排期或收入。',worldKey:key},{id:'n2',origin:'real',kind:'event',title:'国庆',time:'2024年10月1日',content:'国庆假期正式开始。',worldKey:key}];
 test('只删机制免责，不把未核实或无证据的消息洗成实锤',()=>{assert.equal(cleanNewsContent(oldItems[0].content).includes('未经核实'),true);assert.equal(cleanNewsContent('有品牌接洽演员的消息未经独立核实。'),'有品牌接洽演员的消息未经独立核实。');assert.ok(cleanNewsContent(oldItems[0].content).includes('没有证据'));assert.ok(!cleanNewsContent(oldItems[0].content).includes('不构成'));assert.equal(cleanNewsContent('有品牌可能在元旦后接洽演员拍摄新春主题短片。'),'有品牌可能在元旦后接洽演员拍摄新春主题短片。');assert.equal(cleanNewsContent('国庆假期正式开始，多地景区迎来客流高峰。'),'国庆假期正式开始，多地景区迎来客流高峰。');});
 test('新版出刊要求分层热榜和世界大事，声明追更与来源字段',()=>{
- assert.deepEqual(NEWS_TARGET,{rumor:15,event:8});assert.match(NEWS_RULES,/传闻15～20条，大事8～10条/);
+ assert.deepEqual(NEWS_TARGET,{rumor:8,event:8});assert.match(NEWS_RULES,/传闻8～12条，大事8～10条/);
  assert.match(NEWS_RULES,/不写来源、地区、确认状态/);assert.match(NEWS_RULES,/传闻就是传闻/);
  const schema=SIMULATION_BACKGROUND_TOOL.parameters.properties.news;assert.equal(schema.minItems,0);assert.deepEqual(schema.items.properties.origin.enum,['real']);
  const fields=['content','heat','kind','origin','previousId','time','title','topic'];

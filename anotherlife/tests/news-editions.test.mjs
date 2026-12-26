@@ -21,7 +21,24 @@ function reader(s){
 }
 
 test('新闻模板仍支持自定义风格，要求娱乐热榜、现实与剧情两类来源、连续选题和事实边界',()=>{
- const rules=newsGenerationRules('自定义句子');for(const term of ['自定义句子','头条','后续','只允许real','未回应','previousId','15～20','8～10','180～300','最多3条'])assert.ok(rules.includes(term),term);
+ const rules=newsGenerationRules('自定义句子');for(const term of ['自定义句子','头条','后续','只允许real','未回应','previousId','8～12','8～10','300～600','150～300','50～150','最多3条'])assert.ok(rules.includes(term),term);
+});
+
+test('旧模板更新出刊目标和篇幅，保留玩家补充及来源约束',()=>{
+ const rules=newsGenerationRules('【世界动态·当期出刊】news目标：传闻15～20条，大事8～10条。头条有来龙去脉可写180～300字。自定义：短标题。');
+ assert.doesNotMatch(rules,/15～20|180～300/);assert.match(rules,/短标题。/);assert.match(rules,/四类等权/);assert.match(rules,/禁止杜撰信源/);
+});
+
+test('四类标签混排可读，近期计数只取可见现实传闻，不用旧标签、重复条目或剧情补数',()=>{
+ const s=base(),result=edition(1,8,8),topics=['娱乐圈吃瓜','行业内幕','明星趣闻','考古扒皮'];
+ result.news.forEach((x,i)=>{x.topic=topics[i%4]});
+ const paper=publish(s,result),before=clone(s);
+ assert.deepEqual(newsRequestContext(s,1).recentMix,{'娱乐圈吃瓜':2,'行业内幕':2,'明星趣闻':2,'考古扒皮':2});
+ for(const label of topics)assert.ok(text(reader(s).paper()).includes(label));
+ assert.deepEqual(s,before);
+ const first=paper.items[0];paper.items.push({...first},{...first,id:'story',origin:'story',evidenceSeq:1},{...first,id:'older',topic:'旧标签'}, {...first,id:'invalid',sourceTextVersion:'v2'});
+ paper.items[3].topic='名利场';assert.deepEqual(newsRequestContext(s,1).recentMix,{'娱乐圈吃瓜':2,'行业内幕':2,'明星趣闻':2,'考古扒皮':1});
+ s.transcript[0].excludeFromContext=true;assert.deepEqual(Object.values(newsRequestContext(s,1).recentMix),[0,0,0,0]);
 });
 
 test('25条出刊；重复、虚构大事、标题或题材绕过和虚假剧情证据不入栏',()=>{
@@ -68,7 +85,7 @@ test('十期轮换只写单个槽位；撤销恢复旧报纸、关联与原统�
 });
 
 test('真实宿主模型桩：新闻请求按期一次，使用摘要、正确回读并拒绝自动重发',async t=>{
- let result=edition(1);
+ let result=edition(1);result.news[0].topic='考古扒皮';
  const e=await createHarness({stream:()=> (async function*(){yield{type:'tool-call-delta',index:0,id:'test',name:'emit_simulation_background',argumentsDelta:JSON.stringify(result)};yield{type:'finish',reason:{kind:'tool-calls'}};})()});t.after(e.cleanup);
  const s=Object.assign(e.api.defaultState(),base());s.config.toolMode=true;s.config.settle={provider:'test',model:'test-model'};s.story.current_message_index=2;e.seed('test',s);
  const run=()=>e.call('simulationRefresh',{gameId:'test',kind:'news'});const first=await run();assert.equal(first.simulation.news.items.length,25);
@@ -76,7 +93,7 @@ test('真实宿主模型桩：新闻请求按期一次，使用摘要、正确�
  assert.deepEqual(clone(schema.items.properties.origin.enum),['real']);assert.equal(schema.minItems,0);
  assert.doesNotMatch(e.requests[0].system,/origin=fiction|纯虚构圈|real\/fiction/);
  result=edition(2);result.news[0].previousId=first.simulation.news.items[0].id;const second=await run();assert.equal(second.simulation.news.number,2);
- const payload=JSON.parse(e.requests[1].messages[0].content[0].text);assert.equal(payload.recentTopics.length,25);assert.equal(e.requests[1].maxTokens,20000);
+ const payload=JSON.parse(e.requests[1].messages[0].content[0].text);assert.equal(payload.recentTopics.length,25);assert.equal(payload.recentMix['考古扒皮'],1);assert.equal(e.requests[1].maxTokens,20000);
  const saved=clone(second.simulation.news.history);result={news:[]};const failed=await run();assert.equal(failed.simulation.news.number,2);assert.deepEqual(clone(e.getState('test').simulation.news.history),saved);assert.equal(e.requests.length,3);
 });
 
