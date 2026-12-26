@@ -45,7 +45,14 @@ for (const simulation of [false, true]) {
     const { e, set } = await rig({ simulation }); try {
       await generate(e); const before = clone(history(e));
       for (const [payload, finish] of [[{}, 'stop'], [{ intimacyEvents: {} }, 'stop'], [{ intimacyEvents: [] }, 'length']]) {
-        set(payload, finish); await e.call('regenerateLatestVars', { gameId: 'test' }); assert.deepEqual(history(e), before);
+        set(payload, finish);
+        const saved = clone(e.getState('test'));
+        const run = e.call('regenerateLatestVars', { gameId: 'test' });
+        if (finish === 'length') {
+          await assert.rejects(run, /重算未完成/);
+          assert.deepEqual(e.getState('test'), saved);
+        } else await run;
+        assert.deepEqual(history(e), before);
       }
       const s = e.getState('test'); await e.api.truncateFrom(s, 1); assert.equal(s.protagonist.intimacyHistory, undefined);
     } finally { e.cleanup(); }

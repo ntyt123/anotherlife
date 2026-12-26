@@ -12366,7 +12366,7 @@ const applyBirth = (text) => setProtagMany({ 生日: text });
   ? h(
       'div',
       { style: { marginTop: 4, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
-      h(Btn, { disabled: busy, onClick: () => run(call('regenerateLatestVars', {}, gameId)) }, state.simulation?.enabled ? '重核最新一段资料' : '重算最新一段变量'),
+      h(Btn, { disabled: busy, onClick: () => run(call('regenerateLatestVars', {}, gameId)) }, state.simulation?.enabled ? '重算最新一段叙事变量' : '重算最新一段变量'),
       h(Btn, { disabled: busy, onClick: () => { loadSnaps(); snapSave(); } }, snapNote || '📌 存快照'),
       h(Btn, { disabled: busy, onClick: () => { loadSnaps(); setSnapOpen(true); } }, '📂 读快照')
     )

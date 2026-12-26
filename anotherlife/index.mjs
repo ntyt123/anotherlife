@@ -7712,6 +7712,32 @@ function seasonText(s) {
     return result;
   }
 
+  function captureSettlementTimers(s) {
+    const enginePaths = [['_收支结算月'], ['_lastDh'], ['_状态追踪'], ['_当前状态追踪'], ['_自察追踪'], ['story', 'sockTick'], ['story','underSeedV2']];
+    return enginePaths.map((path) => ({ path, value: getByPath(s, path) === undefined ? undefined : JSON.parse(JSON.stringify(getByPath(s, path))) }));
+  }
+  function recordSettlementTimers(s, engineBefore, diffs) {
+    engineBefore.forEach(({ path, value }) => {
+      const after = getByPath(s, path);
+      if (JSON.stringify(value) !== JSON.stringify(after)) diffs.push(engineDiff(path, value, after, 'runtime'));
+    });
+  }
+
+  // 首算和重算共用同一套本地计时。只消费一次时间差，不发补充请求。
+  async function tickSettlementTime(s, body, seq, present, diffs, before) {
+    const beforeEngine = captureScentTextState(s);
+    diffs.push(...tickSockScent(s, body, present));
+    const hours = Number(s._lastDh) || 0;
+    diffs.push(...tickUnderScent(s, hours, body, present));
+    const synced = await synchronizeScentText(s, { before, beforeEngine, seq, body, present }, { engineDiff });
+    diffs.push(...synced.diffs);
+    for (const tick of [tickBodyTraces, tickSensitivity, tickFluid, tickUnderDirt, tickBodyState]) {
+      diffs.push(...tick(s, hours));
+    }
+    diffs.push(...tickCurrentState(s, hours, body, present));
+    diffs.push(...tickSelfCheck(s, hours));
+  }
+
   async function runTurn(s, sendText, displayText, opts) {
     opts = opts || {};
     const gid = String(opts.gameId || '');
@@ -7723,8 +7749,7 @@ function seasonText(s) {
     opts=Object.assign({},opts,{phoneBridge});
     const genericPlan = await genericHost.prepareTurn(s, opts.simulationActions || [], sendText);
     sendText = String(sendText).replace(/\n*【本轮经营待办】[\s\S]*?【经营待办结束】/g, '');
-    const enginePaths = [['_收支结算月'], ['_lastDh'], ['_状态追踪'], ['_当前状态追踪'], ['_自察追踪'], ['story', 'sockTick'], ['story','underSeedV2']];
-    const engineBefore = enginePaths.map((path) => ({ path, value: getByPath(s, path) === undefined ? undefined : JSON.parse(JSON.stringify(getByPath(s, path))) }));
+    const engineBefore = captureSettlementTimers(s);
     const userEntry = {
       seq,
       role: 'user',
@@ -8080,50 +8105,7 @@ if (微博新条.length) {
             diffs.push(engineDiff(['protagonist', '金钱'], before, monthly.next, 'monthly'));
           }
           
-          // 袜子气味强度：纯算术推进，不叫模型。
-          // 返回的条目自带 from（applyDiffs 已跑过），重算/删轮才能一起退回去。
-          const scentTextBeforeEngine = captureScentTextState(s);
-          const sockDiffs = tickSockScent(s, sp.body, present);
-          sockDiffs.forEach((d) => diffs.push(d));
-
-          // 内衣内裤的气味（跟袜子分开算：材质表、满值小时都不一样）
-          // 需要 dh 和正文：dh 判断推进多久，正文判断她这一轮在不在场
-          const underDiffs = tickUnderScent(s, Number(s._lastDh) || 0, sp.body, present);
-          underDiffs.forEach((d) => diffs.push(d));
-
-          // 回合内不提供请求能力，只采纳与最终数据一致的主结算文案。
-          const scentTextResult = await synchronizeScentText(s, {
-            before: scentTextBefore, beforeEngine: scentTextBeforeEngine, seq, body: sp.body, present,
-          }, { engineDiff });
-          diffs.push(...scentTextResult.diffs);
-
-          // 身体痕迹消退：复用 tickSockScent 刚算好的小时差
-          const traceDiffs = tickBodyTraces(s, Number(s._lastDh) || 0);
-          traceDiffs.forEach((d) => diffs.push(d));
-
-          // 敏感度随时间退（十天不做掉一档多）
-          const sensDiffs = tickSensitivity(s, Number(s._lastDh) || 0);
-          sensDiffs.forEach((d) => diffs.push(d));
-
-          // 体液残留（只在面板显示，不参与任何判定）
-          const fluidDiffs = tickFluid(s, Number(s._lastDh) || 0);
-          fluidDiffs.forEach((d) => diffs.push(d));
-
-          // 内衣内裤上的沾染（汗／经血／精液／动情／药／乳／尿／口水），按来源各自衰减
-          const dirtDiffs = tickUnderDirt(s, Number(s._lastDh) || 0);
-          dirtDiffs.forEach((d) => diffs.push(d));
-
-          // 身体状态自动过期：「腿还软着」「嗓子哑了」这种，不该挂过夜
-          const bstateDiffs = tickBodyState(s, Number(s._lastDh) || 0);
-          bstateDiffs.forEach((d) => diffs.push(d));
-
-          // 当前状态过期：不在场的人，那句「深夜还在练琴」过一天就该消失了
-          const cstateDiffs = tickCurrentState(s, Number(s._lastDh) || 0, sp.body, present);
-          cstateDiffs.forEach((d) => diffs.push(d));
-
-          // 自察：她自己私下留意到的身体变化，24 小时没人提就清掉（最多留 4 条）
-          const selfcheckDiffs = tickSelfCheck(s, Number(s._lastDh) || 0);
-          selfcheckDiffs.forEach((d) => diffs.push(d));
+          await tickSettlementTime(s, sp.body, seq, present, diffs, scentTextBefore);
 
           // 粉丝：模型给「谁涨跌多少」，这里加总（只对开了「追踪粉丝」标记的角色）
           const fanDiffs = applyFanDeltas(s, sj && sj.粉丝动态, Number(s.story && s.story.sockTick));
@@ -8285,10 +8267,7 @@ if (微博新条.length) {
       await genericHost.afterTurn(s, entry, newsPlan, turnNews);
     }
     markAppearances(s, sp.body, seq, diffs, present);
-    engineBefore.forEach(({ path, value }) => {
-      const after = getByPath(s, path);
-      if (JSON.stringify(value) !== JSON.stringify(after)) diffs.push(engineDiff(path, value, after, 'runtime'));
-    });
+    recordSettlementTimers(s, engineBefore, diffs);
     const consumedActions = new Set(微博待发.map((action) => action.id));
     s.weiboPending = (s.weiboPending || []).filter((action) => !consumedActions.has(action.id));
     WB_PENDING[String(gid)] = s.weiboPending;
@@ -12745,6 +12724,47 @@ reg('rebuildSummaries', async ({ gameId }) => {
     return Object.assign({ ok: true }, r, { state: await loadState(gameId) });
   });
 
+  // 模拟局的经营/任务等已独立提交，不能靠重读正文重放。保留原逆向记录，
+  // 以便以后删轮；角色身份表保留作匹配依据，避免同名重建时换掉 actorId。
+  function keepCommittedDiff(d, rewards) {
+    const [root, field, key] = d.path || [];
+    if (root === 'simulation') return !['actorRecords','careers','profile'].includes(field);
+    if (root === 'protagonist') return ['金钱','技能','粉丝'].includes(field) || (rewards && field === '物品');
+    if (root === 'npcs' && key === '粉丝') return true;
+    return d.byFan || root === '_收支结算月' || (root === 'skills_items' && field === '技能') ||
+      (root === '实体资产' && Array.isArray(d.to) && d.to.some(item => item?.managementUnitId));
+  }
+
+  function restoreRecalculationBase(state, changes) {
+    rollbackDiffs(state, changes);
+    // 与删轮的老档兼容策略一致：没有逆向游标时不能从上次结算终点开始计时。
+    if (changes.some(d => d.path?.join('.') === 'world.当前日期时间') &&
+        !changes.some(d => d.path?.join('.') === 'story.sockTick')) {
+      const start = parseStoryTime(state.world?.当前日期时间);
+      if (start == null) delete state.story.sockTick;
+      else state.story.sockTick = start;
+    }
+  }
+
+  function guardRecalculationEdits(state, changes) {
+    // 单字段手改不一定写入轮次差分。只对能独立比较的叙事字段做冲突检查，
+    // 以同一路径的末次写入为准；程序计时和整卡合并不能据此推断为手改。
+    const last = new Map();
+    for (const d of changes) {
+      const [root, , key] = d.path || [];
+      const scalar = ['world','protagonist'].includes(root) ? d.path.length === 2 :
+        ['npcs','relationships'].includes(root) && d.path.length === 3 && key !== '最近出场';
+      if (scalar) last.set(JSON.stringify(d.path), d);
+    }
+    for (const d of last.values()) {
+      if (d.by || d.byFan || d.to == null || typeof d.to === 'object' && !Array.isArray(d.to)) continue;
+      if (Array.isArray(d.to) && d.to.some(item => item && typeof item === 'object')) continue;
+      if (JSON.stringify(getByPath(state, d.path)) !== JSON.stringify(d.to)) {
+        throw Error('本轮结算后「' + d.path.join('.') + '」已有其他修改，未覆盖，未发起重算');
+      }
+    }
+  }
+
   reg('regenerateLatestVars', async ({ gameId }) => {
     const s = await loadState(gameId);
     const latest = s.transcript.slice().reverse().find((t) => t.role === 'assistant');
@@ -12755,33 +12775,50 @@ reg('rebuildSummaries', async ({ gameId }) => {
     // 看着像没点上（踩过）。
     resetProg(gameId);
     setProg(gameId, 'settle', '重算变量中 · 变量变化 + 小总结');
-    const cpPreview = JSON.parse(JSON.stringify(s));
-    if (!s.simulation?.enabled) rollbackDiffs(cpPreview, latest.diffs || []);
-    cpPreview.protagonist.是否艺人 = s.protagonist.是否艺人;
-    cpPreview.protagonist.cpEpoch = s.protagonist.cpEpoch || 0;
+    const modern = !!s.simulation?.enabled;
+    const old = latest.diffs || [];
+    if (old.some(d => !isSafePath(d?.path))) throw Error('旧差分路径异常，未发起重算');
+    const oldClock = old.find(d => d.path.join('.') === 'world.当前日期时间');
+    const rewards = modern && old.some(d => d.path?.[0] === 'protagonist' && d.path[1] === '物品' &&
+      Array.isArray(d.to) && d.to.some(row => row?.来历 === '系统奖励'));
+    const fanOwners = (s.npcs || []).map(n => n?.actorId || n?.姓名);
+    const retained = [], replace = [];
+    for (const d of old) {
+      const keep = (modern && keepCommittedDiff(d, rewards)) || (d.by === 'cp' && !cpEnabled(s));
+      (keep ? retained : replace).push(d);
+    }
+    guardRecalculationEdits(s, replace);
+    // 同一份轮前基准用于提示和应用。旧版同轮可能已追加多次，必须整链逆序回退。
+    // 在副本上还原，不先写档，也不把本轮旧小结或旧差分交给模型。
+    const baseline = JSON.parse(JSON.stringify(s));
+    restoreRecalculationBase(baseline, replace);
+    if (modern && retained.some(d => d.path[0] === 'npcs' && d.path[2] === '粉丝' && !baseline.npcs[d.path[1]])) {
+      throw Error('本轮新建人物已有独立粉丝账，不能安全替换，未发起重算');
+    }
+    baseline.protagonist.是否艺人 = s.protagonist.是否艺人;
+    baseline.protagonist.cpEpoch = s.protagonist.cpEpoch || 0;
+    if (oldClock && !String(baseline.world?.当前日期时间 || '').trim() &&
+        oldClock._had !== false && Number(latest.seq) > 0) {
+      throw Error('缺少本轮开始时间，未重算，旧结果保留');
+    }
     const originalUser = s.transcript.find(t=>t.role==='user'&&t.seq===latest.seq);
-    const cpPending = originalUser?.weiboActions || [];
-    const cpRecalcFrame = await prepareCPFrame(cpPreview, gameId, latest.seq, latest.body, cpPending);
-    const cpRecalcContext = cpRecalcFrame.enabled ? '\n' + CP_RULES + cpContext(cpPreview, cpRecalcFrame.facts) + '\n本次CP局势给的是待重算基准；同一正文/微博事件不能再次叠加。' : '';
-    const intimacyPreview = JSON.parse(JSON.stringify(s));
-    rollbackDiffs(intimacyPreview, (latest.diffs || []).filter(d=>d.by==='intimacy'));
-    const intimacyPromptState = {...s, protagonist:{...s.protagonist}};
-    if (intimacyPreview.protagonist.intimacyHistory === undefined) delete intimacyPromptState.protagonist.intimacyHistory;
-    else intimacyPromptState.protagonist.intimacyHistory = intimacyPreview.protagonist.intimacyHistory;
-    const intimacyRecalcFrame = intimacyFrame(s);
+    const prompt = { ...baseline, transcript: baseline.transcript.filter(t => t.seq < latest.seq),
+      story: { ...baseline.story, current_message_index: latest.seq } };
+    const bridge = buildPhoneStoryBridge(prompt, { seq: latest.seq });
+    const cpRecalcFrame = await prepareCPFrame(prompt, gameId, latest.seq, latest.body, originalUser?.weiboActions || []);
+    const cpRecalcContext = cpRecalcFrame.enabled ? '\n' + CP_RULES + cpContext(prompt, cpRecalcFrame.facts) + '\n本次CP局势给的是待重算基准；同一正文/微博事件不能再次叠加。' : '';
+    const intimacyRecalcFrame = intimacyFrame(prompt);
     const intimacyRecalcEnabled = intimacyRecalcFrame.enabled;
     const msgs = [
-      { role: 'system', content: await settleSystemPrompt(intimacyPromptState, gameId, latest.body) + cpRecalcContext + (s.simulation?.enabled ? '\n' + promptText('simulation',SIMULATION_RULES) + genericHost.context(s) + '\n本次仅重核叙事资料，已确认经营、资金、经验和奖励记录保持不变；不得重报数值事件。' : '') },
-      { role: 'user', content: '本轮玩家输入（区分设定更正与角色言行）：\n' + playerSource(originalUser) + '\n\n本轮正文：\n' + latest.body + '\n\n' +
-        '【这是重新结算】上一轮的变量结算没成功，所以「当前状态变量」还停在**这一轮之前**的样子 —— ' +
-        '那里面写的 舆论／粉丝动态／当前状态／当前想法／穿着 都是旧值。' +
-        '请**完全按上面这段正文重新判断**，不要把「当前状态变量」里的旧值当成这一轮的结果：' +
-        '正文里发生了什么（谁塌房了、谁被牵连、谁的处境变了），就写成什么，哪怕和旧值一样也要重写一遍。' }
+      { role: 'system', content: await settleSystemPrompt(prompt, gameId, latest.body, bridge) + cpRecalcContext + (modern ? '\n' + promptText('simulation',SIMULATION_RULES) + genericHost.context(prompt) + '\n已确认的经营、资金、经验、奖励和粉丝账保持不变，不得重报数值事件。' : '') },
+      { role: 'user', content: '本轮玩家输入（区分设定更正与角色言行）：\n' + playerSource(originalUser) + '\n\n本轮正文：\n' + latest.body + (bridge.settlement ? '\n\n' + bridge.settlement : '') + '\n\n' +
+        '【这是重新结算】当前叙事变量已回到本轮开始时，请按原输入和正文重新提交本轮完整变化及小结。' +
+        '本轮起点：' + String(prompt.world?.当前日期时间 || '') + '。只计算正文实际经过的时间一次，返回本轮结束时的当前日期时间，不续写。' }
     ];
     const res2 = await callSlot(s, 'settle', msgs, {
       maxTokens: tokOf(s, 'settle'),
       tag: '重算结算',
-      tools: [intimacySettlementTool(cpSettlementTool(SETTLE_TOOL, cpRecalcFrame.enabled), intimacyPromptState)],
+      tools: [intimacySettlementTool(cpSettlementTool(SETTLE_TOOL, cpRecalcFrame.enabled), prompt)],
       wantTools: true,
         reasoningEffort: await reasoningOf(s, 'settle'),
     });
@@ -12790,7 +12827,7 @@ reg('rebuildSummaries', async ({ gameId }) => {
     const stripThink = value => String(value || '').replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/<think>[\s\S]*$/i, '');
     const body = stripThink(settleText), thinkBody = stripThink(settleThink);
     const sj = pickToolCall(res2) || parseJsonLoose(body) || parseJsonLoose(thinkBody);
-    if (!sj) {
+    if (!sj || typeof sj !== 'object' || Array.isArray(sj) || !Object.keys(sj).length) {
       // 把模型实际返回的开头带进错误里 —— 只看「未返回有效 JSON」永远不知道是
       // 模型回了句无关的话、还是被中转改写了、还是真被截断。
       const head = String(raw || '').trim().slice(0, 300);
@@ -12809,10 +12846,12 @@ reg('rebuildSummaries', async ({ gameId }) => {
         (head ? '它回的是：\n' + head : '（正文是空的）')
       );
     }
-    if (cpRecalcFrame.enabled && /length|max.?tokens|truncat/i.test(JSON.stringify(res2?.finish || ''))) throw new Error('CP重算未完成，旧结果保留');
+    const finish = res2?.finish;
+    if (res2?.stopped || res2?.truncated || isTruncated(finish) || /length|max.?tokens|truncat|incomplete|cancel|error|abort/i.test(String(finish?.kind || finish?.reason || finish?.type || finish || ''))) {
+      throw new Error('重算未完成，旧结果保留');
+    }
     const deletedPhone = deletedStoryPhoneIds(s, latest);
     const repairPhone = targetDiffs => {
-      if (res2?.stopped || isTruncated(res2?.finish)) return;
       const value = planStoryPhone(s, { body: latest.body, events: latest.phoneEventsConfirmed ? latest.phoneEvents || [] : [...(latest.phoneEvents || []),...(Array.isArray(sj.phoneEvents)?sj.phoneEvents:[])], seq: latest.seq, time: String(s.world?.当前日期时间 || ''), skipIds: deletedPhone });
       applyDiffs(s, value.diffs); targetDiffs.push(...value.diffs);
       latest.phoneEvents=value.events; latest.phoneEventsBodyHash=storyPhoneBodyHash(latest.body);
@@ -12820,17 +12859,15 @@ reg('rebuildSummaries', async ({ gameId }) => {
     };
     const oldIntimacy = s.protagonist.intimacyHistory === undefined ? undefined : JSON.parse(JSON.stringify(s.protagonist.intimacyHistory));
     const oldIntimacyDiffs = (latest.diffs || []).filter(d=>d.by==='intimacy').map(d=>JSON.parse(JSON.stringify(d)));
-    const recalculateIntimacy = rolledBack => {
+    const recalculateIntimacy = () => {
       if (!intimacyRecalcEnabled && oldIntimacy === undefined) return {diffs:[],issues:[]};
       if(Array.isArray(latest.issues)) latest.issues=latest.issues.filter(i=>i.step!=='性经验');
       const submission = intimacyPayload(cpResponseSources(res2, sj));
-      const keep = (why, quiet) => { if(oldIntimacy===undefined)delete s.protagonist.intimacyHistory;else s.protagonist.intimacyHistory=JSON.parse(JSON.stringify(oldIntimacy)); return {diffs:rolledBack?oldIntimacyDiffs:[],issues:quiet?[]:oldIntimacy!==undefined||submission.provided?[{step:'性经验',why}]:[]}; };
+      const keep = (why, quiet) => { if(oldIntimacy===undefined)delete s.protagonist.intimacyHistory;else s.protagonist.intimacyHistory=JSON.parse(JSON.stringify(oldIntimacy)); return {diffs:oldIntimacyDiffs,issues:quiet?[]:oldIntimacy!==undefined||submission.provided?[{step:'性经验',why}]:[]}; };
       if(!submission.provided) return keep('', true);
-      if(res2?.stopped || isTruncated(res2?.finish) || submission.issues.length) return keep('重算事件结果不完整或冲突，原账及回滚记录保留');
-      if(!rolledBack)rollbackDiffs(s,oldIntimacyDiffs);
+      if(submission.issues.length) return keep('重算事件结果不完整或冲突，原账及回滚记录保留');
       const result=applyIntimacyEvents(s,submission.payload,{seq:latest.seq,textVersion:latest.textVersion||'',enabledAtStart:intimacyRecalcEnabled,frame:intimacyRecalcFrame});
       if(!result.accepted)return keep(result.issues.map(i=>i.why).join('；')||'成年资料不明确，原账保留');
-      if(!rolledBack)latest.diffs=(latest.diffs||[]).filter(d=>d.by!=='intimacy');
       return result;
     };
     const oldCPState = s.protagonist.cpState ? JSON.parse(JSON.stringify(s.protagonist.cpState)) : undefined;
@@ -12847,51 +12884,74 @@ reg('rebuildSummaries', async ({ gameId }) => {
       result.issues.unshift(...submission.issues);
       if (oldCPState && cpRecalcFrame.enabled && failed) {
         s.protagonist.cpState = oldCPState;
-        return {diffs:s.simulation?.enabled?[]:oldCPDiffs,issues:result.issues.concat([{step:'CP',why:'重算CP结果不完整或存在冲突，原CP数据及回滚记录保留'}])};
+        return {diffs:oldCPDiffs,issues:result.issues.concat([{step:'CP',why:'重算CP结果不完整或存在冲突，原CP数据及回滚记录保留'}])};
       }
       return result;
     };
-    if (s.simulation?.enabled) {
-      const diagnostics = [];
-      const compatibility=normalizeSettlementUpdate(s,sj,diagnostics);
-      const safe = JSON.parse(JSON.stringify(compatibility.update));
-      if(safe.protagonist)delete safe.protagonist.金钱;
-      for(const key of ['other','diffs','updates'])if(Array.isArray(safe[key]))safe[key]=safe[key].filter(d=>!(Array.isArray(d?.path)&&d.path[0]==='protagonist'&&(d.path.length===1||d.path[1]==='金钱')));
-      if (safe.simulationUpdates) for (const key of ['managementOperations','systemEvents','skillEvents']) delete safe.simulationUpdates[key];
-
-      const repaired = settleToDiffs(s, safe, diagnostics, compatibility.submittedFor);
-      applyDiffs(s, repaired);
-      const present = sceneNames(s, latest.body, res2.stopped || isTruncated(res2.finish) ? undefined : sj.sceneNpcs);
-      tickSockScent(s, latest.body, present).forEach(d => repaired.push(d));
-      const cpResult = recalculateCP(); repaired.push(...cpResult.diffs); diagnostics.push(...cpResult.issues);
-      const intimacyResult = recalculateIntimacy(false); repaired.push(...intimacyResult.diffs); diagnostics.push(...intimacyResult.issues);
-      repairPhone(repaired);
-      latest.diffs = (latest.diffs || []).concat(repaired);
-      if (!res2.stopped && !isTruncated(res2.finish)) recordFeelings(s,latest,originalUser,sj.feelingEvidence);
-      latest.summary = String(safe.summary || latest.summary || '');
-      latest.options = pickOptions(safe.options, latest.options);
-      refreshRecalculatedIssues(s,latest,{diagnostics});
-      await turnLog('[重算结算] gameId='+gameId+' seq='+latest.seq+' mode=资料重核 accepted='+repaired.length+' rejected='+diagnostics.length + ' cp=' + JSON.stringify(cpRecalcAudit));
-      for (const issue of diagnostics) await turnLog('[通用资料重核] ' + String(issue.why || ''));
-      setProg(gameId, 'save', '写回存档');
-      await saveState(s);
-      return withKeyStatus(s);
-    }
-    // 先把这个旧轮已经应用过的变量改动退回去，再按新结果重新算 —— 否则是叠加两次
-    const oldFanDiffs = (latest.diffs || []).filter(d=>d.byFan===true).map(d=>JSON.parse(JSON.stringify(d)));
+    const oldFanDiffs = modern ? [] : old.filter(d=>d.byFan===true);
     const oldFanValues = oldFanDiffs.map(d=>{const value=getByPath(s,d.path);return {path:d.path,value:value===undefined?undefined:JSON.parse(JSON.stringify(value))};});
-    rollbackDiffs(s, latest.diffs || []);
-    const beforeRecalculation=JSON.parse(JSON.stringify(s)),diagnostics=[];
-    const compatibility = normalizeSettlementUpdate(s, sj, diagnostics);
-    const diffs = settleToDiffs(s, compatibility.update, diagnostics, compatibility.submittedFor);
+    restoreRecalculationBase(s, replace);
+    const diagnostics = [];
+    const compatibility = normalizeSettlementUpdate(prompt, sj, diagnostics);
+    const update = compatibility.update;
+    if (!Object.keys(update).length || (!String(update.summary || '').trim() &&
+        !Object.values(update).some(value => value && typeof value === 'object' && Object.keys(value).length))) {
+      throw Error('重算未提供有效内容，旧结果保留');
+    }
+    if (modern) {
+      if (update.protagonist) {
+        delete update.protagonist.金钱;
+        delete update.protagonist.粉丝;
+        if (rewards) delete update.protagonist.物品;
+      }
+      if (Array.isArray(update.chars)) for (const row of update.chars) {
+        if (row && typeof row === 'object') delete row.粉丝;
+      }
+      for (const key of ['other','diffs','updates']) if (Array.isArray(update[key])) {
+        update[key] = update[key].filter(d => !Array.isArray(d?.path) ||
+          !(d.path[0] === 'protagonist' && d.path.length === 1) &&
+          !(d.path[0] === 'npcs' && d.path.length <= 2) && !keepCommittedDiff(d, rewards));
+      }
+      if (update.simulationUpdates) for (const key of ['managementOperations','systemEvents','skillEvents']) delete update.simulationUpdates[key];
+    }
+    const timers = captureSettlementTimers(s);
+    const beforeScent = captureScentTextState(s);
+    const changes = settleToDiffs(prompt, update, diagnostics, compatibility.submittedFor);
+    const clock = changes.find(d => d.path?.join('.') === 'world.当前日期时间');
+    if (changes.some(d => d.path[0] === 'world' && (d.path.length === 1 || d.path[1] === '当前日期时间' && d !== clock))) {
+      throw Error('重算时间路径无效，旧结果保留');
+    }
+    const endTime = clock ? clock.to : update.world?.当前日期时间;
+    if ((oldClock || clock || endTime !== undefined) && (typeof endTime !== 'string' || !endTime.trim() ||
+        (parseStoryTime(s.world?.当前日期时间) != null && parseStoryTime(endTime) == null) ||
+        diagnostics.some(d => d.path?.join('.') === 'world.当前日期时间'))) {
+      throw Error('重算缺少有效的本轮结束时间，旧结果保留');
+    }
+    // 只有校验通过后才替换本轮的叙事差分；已确认的引擎记录不再 apply。
+    const diffs = [...retained, ...changes];
     latest.diffs = diffs;
-    latest.summary = String(sj.summary || '');
+    latest.summary = String(sj.summary || latest.summary || '');
     latest.options = pickOptions(sj.options, latest.options);
-    applyDiffs(s, diffs);
-    if (!res2.stopped && !isTruncated(res2.finish)) recordFeelings(s,latest,originalUser,sj.feelingEvidence);
+    applyDiffs(s, changes);
+    // 新增角色重排或消失时，不能把已确认粉丝账或逆向记录留在另一人的索引上。
+    if (modern && retained.some(d => d.path[0] === 'npcs' && d.path[2] === '粉丝' &&
+        (s.npcs[d.path[1]]?.actorId || s.npcs[d.path[1]]?.姓名) !== fanOwners[d.path[1]])) {
+      throw Error('重算后粉丝记录所属角色发生变化，旧结果保留');
+    }
+    recordFeelings(s,latest,originalUser,sj.feelingEvidence);
     repairPhone(diffs);
+    if (!modern) {
+      const monthly = settleMonthly(s);
+      if (monthly) {
+        diffs.push(engineDiff(['protagonist','金钱'], s.protagonist.金钱, monthly.next, 'monthly'));
+        s.protagonist.金钱 = monthly.next;
+        s._收支结算月 = monthly.curMonth;
+      }
+    }
+    const present = sceneNames(s, latest.body, sj.sceneNpcs);
+    await tickSettlementTime(s, latest.body, latest.seq, present, diffs, beforeScent);
     const fanRejected = diagnostics.some(d=>d.path?.[0]==='粉丝动态');
-    if (Object.hasOwn(compatibility.update,'粉丝动态') && !fanRejected) {
+    if (!modern && Object.hasOwn(update,'粉丝动态') && !fanRejected) {
       diffs.push(...applyFanDeltas(s, compatibility.update.粉丝动态, Number(s.story?.sockTick)));
       ensureFanFields(s);
       diffs.push(...tickFans(s, Number(s.story?.sockTick)));
@@ -12900,20 +12960,12 @@ reg('rebuildSummaries', async ({ gameId }) => {
       diffs.push(...oldFanDiffs);
       if(fanRejected)diagnostics.push({path:['粉丝动态'],why:'粉丝事件未完整返回，原有粉丝结果及回滚记录保留'});
     }
-    // 普通重算已撤掉旧轮；从轮前游标重新走一次，保留下一次删除/重算所需的旧值。
-    const present = sceneNames(s,latest.body,res2.stopped || isTruncated(res2.finish) ? undefined : sj.sceneNpcs);
-    diffs.push(...tickSockScent(s, latest.body, present));
-    diffs.push(...tickUnderScent(s, Number(s._lastDh) || 0, latest.body, present));
-    diffs.push(...tickCurrentState(s, Number(s._lastDh) || 0, latest.body, present));
-    for (const path of [['_lastDh'],['_当前状态追踪'],['story','sockTick'],['story','underSeedV2']]) {
-      const old = getByPath(beforeRecalculation,path), next = getByPath(s,path);
-      if (JSON.stringify(old) !== JSON.stringify(next)) diffs.push(engineDiff(path,old,next,'runtime'));
-    }
+    recordSettlementTimers(s, timers, diffs);
     markAppearances(s, latest.body, latest.seq, diffs, present);
     const cpResult = recalculateCP(); diffs.push(...cpResult.diffs); diagnostics.push(...cpResult.issues);
-    const intimacyResult = recalculateIntimacy(true); diffs.push(...intimacyResult.diffs); diagnostics.push(...intimacyResult.issues);
-    refreshRecalculatedIssues(s,latest,{before:beforeRecalculation,diagnostics});
-    await turnLog('[重算结算] gameId='+gameId+' seq='+latest.seq+' mode=变量重算 accepted='+diffs.length+' rejected='+diagnostics.length + ' cp=' + JSON.stringify(cpRecalcAudit));
+    const intimacyResult = recalculateIntimacy(); diffs.push(...intimacyResult.diffs); diagnostics.push(...intimacyResult.issues);
+    refreshRecalculatedIssues(s,latest,{before:baseline,diagnostics});
+    await turnLog('[重算结算] gameId='+gameId+' seq='+latest.seq+' mode='+(modern?'叙事重算':'变量重算')+' accepted='+(diffs.length-retained.length)+' rejected='+diagnostics.length + ' cp=' + JSON.stringify(cpRecalcAudit));
     setProg(gameId, 'save', '写回存档');
     await saveState(s);
     return withKeyStatus(s);
