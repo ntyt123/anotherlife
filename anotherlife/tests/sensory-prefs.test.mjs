@@ -210,6 +210,34 @@ test('感官增强：各年龄的日常细节与仅成人审美分段，重写�
   }
 });
 
+test('偏爱无需重点：日常过渡中的局部深度独立于环境和情感，重写仍只细化原文',()=>{
+  const raw={...prefs,parts:{腿部:'偏爱',身姿:'偏爱',肩颈:'淡化'},note:''};
+  for(const [intensity,depth] of [['轻度','点到即止'],['中度','连写几处相关细节'],['浓厚','一小段的主体']]){
+    for(const rewrite of [false,true]){
+      const [daily,adult]=sensoryPrompt({...raw,intensity},rewrite).split('【成人审美范围】');
+      assert.ok(daily.includes('日常感官·'+intensity+'：'));assert.doesNotMatch(daily,/局部审美|偏爱：腿部/);
+      assert.equal(adult.split('局部审美·').length,2);assert.ok(adult.includes('局部审美·'+intensity+'：'));
+      assert.ok(adult.includes(depth));assert.equal(adult.includes('一小段的主体'),intensity==='浓厚');
+      assert.match(adult,/偏爱：腿部、身姿/);assert.match(adult,/不能替代这个人物片刻/);
+      if(rewrite){assert.match(adult,/仅在原文已有的动作/);assert.doesNotMatch(adult,/等候、闲聊/);}
+      else {assert.match(adult,/日常过渡/);assert.match(adult,/不要求每轮出现/);assert.match(daily,/同一部位或同一套穿着有新的变化仍可写/);}
+    }
+  }
+  for(const parts of [{},{肩颈:'淡化'}])assert.doesNotMatch(sensoryPrompt({...raw,parts}),/局部审美·/);
+  assert.match(sensoryPrompt({...raw,parts:{身姿:'重点'}}),/局部审美·浓厚/);
+});
+
+test('普通与联网正文组装：情感开启时也只在成年范围内注入一次局部镜头',async t=>{
+  const {e,s}=await rig(t);s.config.toolMode=false;s.sensoryPrefs={...prefs,emotion:true,parts:{皮肤:'偏爱',身姿:'偏爱'}};
+  for(const ggStory of [true,false]){
+    const q=await e.api.storySystemPrompt(s,'两人坐下来等菜。',{all:true,ggStory});
+    const pos=q.indexOf('局部审美·浓厚');assert.equal(q.split('局部审美·浓厚').length,2);
+    assert.ok(q.indexOf('【成人审美范围】')>0&&q.indexOf('【成人审美范围】')<pos&&pos<q.indexOf(emotionMark));
+    assert.match(q,/加深而不加频/);assert.match(q,/不为此安排偷看、迎合或反应/);
+  }
+  assert.equal(e.requests.length,0);
+});
+
 test('四种组合的完整预览与请求保持分离，关闭感官时不带备注，情感不分配剧情动作',async t=>{
   const {e,s}=await rig(t);
   for(const enabled of [false,true])for(const emotion of [false,true]){
