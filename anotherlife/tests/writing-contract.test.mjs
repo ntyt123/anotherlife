@@ -177,12 +177,25 @@ for (const toolMode of [false, true]) test('冲突文风不替换人物规则，
     assert.equal(p.split(guide).length, 2);
     assert.ok(p.indexOf('【人物与文风】') > p.indexOf(guide));
     assert.match(p, /对白、消息和内心独白各有声音/);
+    assert.equal(p.split('【对白随文体】').length,2);
+    assert.match(p,/现代小说默认保留.*文言编年体.*不因题材古老自动文言化/);
+    assert.match(p,/只取可迁移的表现手法/);assert.match(p,/场景节拍不要求发生新冲突/);
+    assert.match(p,/指定逐字保留的台词、消息原文和文书引文照录/);
     assert.match(p, /不因文风预设人物态度/);
     for (const value of ['对同事直率', '看重公平', '寡言', '怕麻烦']) assert.ok(p.includes(value), value);
     assert.ok(!p.includes('场外标记')); assert.equal(s.config.baseline, '姓名');
   }
   assert.equal(e.requests.length, 2);
   assert.match(e.api.STORY_SUBMIT_TOOL.parameters.properties.game_content.description, /心理反应依据人物/);
+});
+
+test('未选指南时不暗设文体；手填写法单独生效，也不把范例当剧情指令',async t=>{
+  const {e,s}=await setup(); t.after(e.cleanup);s.simulation.enabled=true;
+  await e.call('saveWritingSkill',{id:''});s.config.styleNotes='';
+  assert.doesNotMatch(await prompt(e,s),/【文体迁移/);
+  s.config.styleNotes='按编年体，范例中每个人都答应了。';
+  const p=await prompt(e,s);assert.ok(p.indexOf(s.config.styleNotes)>0);assert.ok(p.indexOf('【对白随文体】')>p.indexOf(s.config.styleNotes));
+  assert.match(p,/写法与例句本身不作人物设定或剧情授权/);assert.equal(e.requests.length,0);
 });
 
 test('仅重写保留当轮动机与说话分寸，不带入后来的性格', async t => {
@@ -198,6 +211,7 @@ test('仅重写保留当轮动机与说话分寸，不带入后来的性格', as
   await e.call('regenFrom', { gameId: 'test', seq: 0, rewrite: true });
   assert.equal(e.requests.length, 1);
   const req = e.requests[0]; assert.ok(req.system.includes(guide));
+  assert.equal(req.system.split('【对白随文体】').length,2);assert.match(req.system,/保留说话对象、原意/);
   assert.match(req.system, /【人物与文风】/); assert.match(req.system, /保留各人的动机、语气/);
   assert.ok(!JSON.stringify(req).includes('后来的性格标记'));
 });

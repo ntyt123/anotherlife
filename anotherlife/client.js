@@ -16717,7 +16717,7 @@ function thinkDrifted(t) {
                       run(call('saveConfig', { config: c }, gameId));
                     },
                   }, (dcfg && dcfg.styleBoost !== false) ? '✅ 开着' : '⬜ 关着'),
-                  h('div', { className: 'sim-hint', style: { marginTop: 4 } }, '结尾留悬、情绪有滞后、不写全知、不替他做决定。关掉就是纯叙事。')
+                  h('div', { className: 'sim-hint', style: { marginTop: 4 } }, '控制反模式清单，默认核对事实与授权。关闭不会停用写作指导。')
                 ),
                 h('div', { className: 'sim-field', style: { marginTop: 10 } },
                   h('label', null, '正文走工具'),
@@ -16748,7 +16748,7 @@ function thinkDrifted(t) {
                       run(call('saveConfig', { config: c }, gameId));
                     },
                   }),
-                  h('div', { className: 'sim-hint', style: { marginTop: 4 } }, '写什么注什么，优先级高于上面所有规则。点别处即保存。')
+                  h('div', { className: 'sim-hint', style: { marginTop: 4 } }, '具体写法优先于一般文风，不靠示例改变人物和剧情。点别处即保存。')
                 ),
                 // 气味文本归谁写：默认引擎（整句库），可切给结算模型
                 h('div', { style: { marginTop: 10, paddingTop: 10, borderTop: '1px solid var(--sim-bd)' } },
@@ -16967,7 +16967,7 @@ function thinkDrifted(t) {
                 h(
                   'div',
                   { className: 'sim-hint', style: { marginBottom: 8 } },
-                  '选择已保存的文风或已有写作指导；下方可从小说提炼、预览和编辑。'
+                  '全局共用。文风改变叙述方式，不替人物做决定。现代小说保留各人的说话习惯；文言等文体可连对白一起转写，保留原意和语气。'
                 ),
                 h(
                   'div',
@@ -17007,7 +17007,7 @@ function thinkDrifted(t) {
                 h(
                   'div',
                   { className: 'sim-hint', style: { marginTop: 8 } },
-                  '保存文风不会自动启用，请在上方选择加载。'
+                  '从小说提炼叙述、句式、对白组织等笔法，区分作者技巧和角色习惯。保存不会自动启用，请在上方选择加载。'
                 ),
                 h(WritingStylePanel, { call, gameId, activeId: wskill.id, activeBody: wskill.body, onChange: reloadSkill }),
               ),

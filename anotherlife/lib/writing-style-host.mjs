@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { STYLE_PREFIX, STYLE_LIMITS, sourceDocument, styleHash, planStyleAnalysis, analysisMessages, mergeMessages, parseStyleResult, verifyStyleEvidence, groupStyleResults, inputBudget } from './writing-style-core.mjs';
+import { STYLE_PREFIX, STYLE_LIMITS, sourceDocument, styleHash, planStyleAnalysis, analysisMessages, mergeMessages, parseStyleResult, verifyStyleEvidence, groupStyleResults, inputBudget, mergedInputCount, messageTokens } from './writing-style-core.mjs';
 import { waitForStreamStep, closeStreamIterator } from './runtime-core.mjs';
 
 export const WRITING_STYLE_HANDLES = ['writingStyleCatalog', 'writingStyleGet', 'writingStyleSave', 'writingStyleDelete', 'writingStyleUploadBegin', 'writingStyleUploadChunk', 'writingStyleUploadFinish', 'writingStyleUploadCancel', 'writingStylePreflight', 'writingStyleStart', 'writingStyleTaskStatus', 'writingStyleTaskGet', 'writingStyleTaskCancel', 'writingStyleTaskResume'];
@@ -110,13 +110,15 @@ export function createWritingStyleHost({ reg, readonlyHandles, readJson, writeJs
       if (!j.merge) j.merge = { round: 0, inputs: j.results, cursor: 0, outputs: [] };
       while (j.merge.inputs.length > 1) {
         if (j.merge.round >= STYLE_LIMITS.maxRounds) throw new Error('多轮综合尚未收敛，阶段结果已保留');
-        const groups = groupStyleResults(j.merge.inputs, j.plan.available);
-        while (j.merge.cursor < groups.length) {
+        const consumed = j.merge.consumed || 0;
+        const groups = groupStyleResults(j.merge.inputs.slice(consumed), j.plan.available);
+        const total = j.merge.cursor + groups.length;
+        for (const group of groups) {
           if (control.stop || disposed) throw new Error('已停止');
           if (j.calls >= STYLE_LIMITS.maxCalls) throw new Error('已达到200次请求上限，阶段结果已保留');
-          const group = groups[j.merge.cursor]; j.stage = `综合第${j.merge.round + 1}层 ${j.merge.cursor + 1}/${groups.length}`;
+          j.stage = `综合第${j.merge.round + 1}层 ${j.merge.cursor + 1}/${total}`;
           const result = group.length === 1 ? group[0] : parseStyleResult(await request(mergeMessages(group), j, control), doc.text);
-          j.merge.outputs.push(result); j.merge.cursor++; await persist(j);
+          j.merge.outputs.push(result); j.merge.cursor++; j.merge.consumed = (j.merge.consumed || 0) + group.length; await persist(j);
         }
         j.merge = { round: j.merge.round + 1, inputs: j.merge.outputs, cursor: 0, outputs: [] }; await persist(j);
       }
@@ -216,15 +218,21 @@ export function createWritingStyleHost({ reg, readonlyHandles, readJson, writeJs
   register('writingStyleTaskResume', async ({ id, options }) => serial('writing-style-start', async () => {
     const j = await job(id); if (running.has(id) || j.status === 'completed') return taskSummary(j);
     if (running.size >= 2) throw new Error('已有两个提炼任务运行');
+    if (j.merge?.cursor) j.merge.consumed = mergedInputCount(j.merge, j.plan.available);
+    if (j.nextBatch < j.plan.batches.length) {
+      const doc = await source(j.sourceId);
+      if (doc.hash !== j.sourceHash) throw new Error('原文版本已变化，请重新预检');
+      for (const b of j.plan.batches.slice(j.nextBatch)) b.inputTokens = messageTokens(analysisMessages(doc.text.slice(b.start, b.end), b.startLine));
+    }
     if (options && typeof options === 'object') {
       const provider = String(options.provider || j.options.provider), model = String(options.model || j.options.model);
       const info = await metadata(provider, model);
       const budget = inputBudget(Number(options.contextWindow) || Number(info.contextWindow || info.context?.contextWindow), Number(options.maxTokens) || j.options.maxTokens);
       const allowEstimateOverflow = options.allowEstimateOverflow === true;
-      if (j.plan.batches.slice(j.nextBatch).some(b => b.inputTokens > budget.available) && !(j.options.mode === 'full' && allowEstimateOverflow)) throw new Error('剩余原文超过新容量，请提高容量，或新建分章任务；旧任务未改动');
       j.options = { ...j.options, ...(Object.hasOwn(options, 'reasoningEffort') ? { reasoningEffort: String(options.reasoningEffort || '').trim() } : {}), provider, model, contextWindow: budget.capacity, maxTokens: budget.output, allowEstimateOverflow };
       Object.assign(j.plan, budget);
     }
+    if (j.plan.batches.slice(j.nextBatch).some(b => b.inputTokens > j.plan.available) && !(j.options.mode === 'full' && j.options.allowEstimateOverflow)) throw new Error('剩余原文超过新容量，请提高容量，或新建分章任务；旧任务未改动');
     j.status = 'queued'; j.error = ''; await persist(j); launch(j); return taskSummary(j);
   }));
   return {

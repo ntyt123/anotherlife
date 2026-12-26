@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { sourceDocument, estimateStyleTokens, inputBudget, planStyleAnalysis, analysisMessages, verifyStyleEvidence, parseStyleResult, groupStyleResults } from '../lib/writing-style-core.mjs';
+import { sourceDocument, estimateStyleTokens, inputBudget, planStyleAnalysis, analysisMessages, verifyStyleEvidence, parseStyleResult, groupStyleResults, mergedInputCount } from '../lib/writing-style-core.mjs';
 import { createWritingStyleHost } from '../lib/writing-style-host.mjs';
 import { createHarness } from './harness.mjs';
 
@@ -29,6 +29,16 @@ async function finished(r, id) {
   for (let i = 0; i < 1000; i++) { const j = await r.call('writingStyleTaskStatus', { id }); if (!['running', 'queued'].includes(j.status)) return r.call('writingStyleTaskGet', { id }); await new Promise(ok => setTimeout(ok, 3)); }
   throw new Error('测试任务未结束');
 }
+
+function assertTransfer(req){
+  for(const word of ['叙述者、视角人物与说话人','跨题材检验','换成相反的','如何写→阅读效果→适用边界','对白随文体','现代小说保留个人语言','两段原创短例','同一笔法'])assert.ok(req.system.includes(word),word);
+}
+test('旧任务的合并游标按旧容量解释；新任务按已消费输入数续跑',()=>{
+  const inputs=Array.from({length:6},()=>({guide:'甲'.repeat(350)}));
+  assert.equal(mergedInputCount({inputs,cursor:1},2300),3);
+  assert.equal(groupStyleResults(inputs,2300)[0].length,2);
+  assert.equal(mergedInputCount({inputs,cursor:1,consumed:2},5000),2);
+});
 
 test('原文只归一BOM与换行，完整保留首尾与代理对', () => {
   const doc = sourceDocument('\uFEFF甲\r\n乙😀\r末尾'); assert.equal(doc.text, '甲\n乙😀\n末尾'); assert.equal(doc.chars, 7); assert.equal(doc.lines, 3); assert.match(doc.hash, /^[a-f0-9]{64}$/);
@@ -88,6 +98,7 @@ test('上传大于单次RPC的原文后，一次模型请求保留前中后全�
     const text = '开始锚点\n' + '原文内容。\n'.repeat(20000) + '结尾锚点'; const doc = await upload(r, text); const sourceBefore = [...r.files].find(([k]) => k.includes('style-source-'))[1];
     const { job, plan } = await begin(r, doc); const done = await finished(r, job.id);
     assert.equal(done.status, 'completed'); assert.equal(r.requests.length, 1); assert.equal(plan.batches.length, 1);
+    assertTransfer(r.requests[0]);assert.match(r.requests[0].system,/全书行号/);
     const sent = r.requests[0].messages[0].content[0].text; assert.match(sent, /开始锚点/); assert.match(sent, /结尾锚点/); assert.equal((sent.match(/原文内容。/g) || []).length, 20000);
     assert.equal([...r.files].find(([k]) => k.includes('style-source-'))[1], sourceBefore); assert.equal((await r.call('writingStyleCatalog')).guides.length, 0);
     await r.call('writingStyleStart', { preflightId: plan.id }); assert.equal(r.requests.length, 1);
@@ -142,9 +153,30 @@ test('分批失败后继续不重跑已完成原文章节，最终综合保留�
     const failed = await finished(r, job.id); assert.equal(failed.status, 'failed'); assert.equal(failed.nextBatch, 1); assert.equal(failed.results.length, 1);
     const firstSent = r.requests[0].messages[0].content[0].text;
     await r.call('writingStyleTaskResume', { id: job.id }); const done = await finished(r, job.id); assert.equal(done.status, 'completed'); assert.equal(done.nextBatch, plan.batches.length);
+    for (const req of r.requests) assertTransfer(req);
+    assert.ok(r.requests.some(req=>req.system.includes('不算跨人物证据')));
     assert.equal(r.requests.filter(o => o.messages[0].content[0].text === firstSent).length, 1); assert.ok(done.result.evidence.some(e => e.verified));
   } finally { r.api.dispose(); }
 });
+test('合并中断后增大预算不跳过材料，也不重跑已合并阶段',async()=>{
+  let merged=0;
+  const r=rig(options=>{
+    const text=options.messages[0].content[0].text;
+    if(text.includes('<novel_material>'))return reply({name:'分批',guide:text.match(/\[L\d+\]/)[0]+'字'.repeat(300),evidence:[]});
+    if(++merged===2)return reply('中断');
+    return reply({guide:JSON.parse(text.slice(text.indexOf('\n')+1)).map(x=>x.guide.match(/\[L\d+\]/g).join('')).join(''),evidence:[]});
+  });
+  try{
+    const doc=await upload(r,'章节记录。\n'.repeat(1600));const {job}=await begin(r,doc,{contextWindow:4096,maxTokens:512,mode:'chapters'});
+    const failed=await finished(r,job.id);assert.equal(failed.merge.cursor,1);assert.ok(failed.merge.consumed>1);
+    const first=failed.merge.outputs[0].guide;const before=r.requests.length;
+    await r.call('writingStyleTaskResume',{id:job.id,options:{contextWindow:100000}});
+    const done=await finished(r,job.id);assert.equal(done.status,'completed');
+    assert.equal(done.result.guide,failed.results.map(x=>x.guide.match(/\[L\d+\]/)[0]).join(''));
+    assert.ok(!r.requests[before].messages[0].content[0].text.includes(first.match(/\[L\d+\]/)[0]));
+  }finally{r.api.dispose();}
+});
+
 test('宿主真实入口注册新服务，保存不启用，加载后正文请求只有指导没有原文依据', async () => {
   const e = await createHarness({ stream: options => reply((options.tools || []).some(t => t.name === 'game') ? '她合上笔记本，把杯子放回桌子边。' : '{}') });
   try {
