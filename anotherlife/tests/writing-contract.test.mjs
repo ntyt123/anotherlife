@@ -242,6 +242,7 @@ test('内置文风仅重写完整发送一次，不追加提炼请求', async t 
   await e.call('regenFrom', { gameId: 'test', seq: 0, rewrite: true });
   assert.equal(e.requests.length, 1);
   assert.equal(e.requests[0].system.split(BUILTIN_STYLE_BODY).length, 2);
+  assert.doesNotMatch(e.requests[0].system,/【职业生活】/);
 });
 
 test('仅重写保留当轮动机与说话分寸，不带入后来的性格', async t => {
@@ -267,6 +268,7 @@ test('人物记忆边界覆盖结算、资料、分段总结、长期合并和�
   t.after(() => e.cleanup());
   for (const p of [await e.api.settleSystemPrompt(s, 'test', '他一时沉默。'), NPC_PROFILE_RULES, NPC_PROFILE_GENERATION_RULES, e.api.summaryRules({})]) {
     assert.equal(p.split('【人物记忆】').length, 2); assert.match(p, /不把一时反应概括为一贯性格/);
+    assert.match(p,/不把职业困境反复抄成当前想法/); assert.doesNotMatch(p,/【职业生活】/);
   }
   s.config.summary = { provider: 'test', model: 'test' };
   s.config.summaryOpts = { mergeAt: 2, keepTail: 1 };
@@ -276,5 +278,9 @@ test('人物记忆边界覆盖结算、资料、分段总结、长期合并和�
   await e.call('mergeSummaries', { gameId: 'test' });
   await e.call('rebuildSummaries', { gameId: 'test' });
   assert.equal(e.requests.length, 2);
-  for (const req of e.requests) assert.match(req.system, /摘要与转述重复同一件事不算新证据/);
+  for (const req of e.requests) {
+    assert.match(req.system, /摘要与转述重复同一件事不算新证据/);
+    assert.match(req.system, /不因一次玩得开心就判定困境已解决/);
+    assert.doesNotMatch(req.system, /【职业生活】/);
+  }
 });
