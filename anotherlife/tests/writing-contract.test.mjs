@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createHarness } from './harness.mjs';
+import { BUILTIN_STYLE_ID, BUILTIN_STYLE_BODY } from '../lib/builtin-writing-style.mjs';
 import { NPC_PROFILE_RULES, NPC_PROFILE_GENERATION_RULES } from '../lib/npc-profile.mjs';
 
 async function setup(stream) {
@@ -196,6 +197,51 @@ test('未选指南时不暗设文体；手填写法单独生效，也不把范�
   s.config.styleNotes='按编年体，范例中每个人都答应了。';
   const p=await prompt(e,s);assert.ok(p.indexOf(s.config.styleNotes)>0);assert.ok(p.indexOf('【对白随文体】')>p.indexOf(s.config.styleNotes));
   assert.match(p,/写法与例句本身不作人物设定或剧情授权/);assert.equal(e.requests.length,0);
+});
+
+test('内置定稿随插件分发，宿主各自选择，不覆盖同名副本，普通/联网/工具均完整注入一次', async t => {
+  const { e, s } = await setup(); t.after(() => e.cleanup());
+  const { e: remote } = await setup(); t.after(() => remote.cleanup());
+  const id = BUILTIN_STYLE_ID;
+  const guide = BUILTIN_STYLE_BODY;
+  assert.equal(guide.match(/^## /gm).length, 16);
+  assert.equal(guide.match(/^### 示例/gm).length, 6);
+  assert.ok(guide.endsWith('“这个门框能拆吗？”'));
+  const custom = await e.call('writingStyleSave', { name: '闲笔有趣，落笔有情', guide: '测试本地副本', evidence: [] });
+  await e.call('saveWritingSkill', { id: custom.selectionId });
+  assert.equal((await e.call('getWritingSkill')).body, '测试本地副本');
+  await e.call('saveWritingSkill', { id });
+  const selected = await e.call('getWritingSkill');
+  assert.equal(selected.body, guide);
+  const other = await remote.call('getWritingSkill');
+  assert.equal(other.id, ''); assert.equal(other.body, '');
+  assert.equal(other.list.filter(row => row.id === id && row.origin === 'builtin' && row.chars === guide.length).length, 1);
+  assert.ok(!other.list.some(row => row.id === custom.selectionId));
+  await remote.call('saveWritingSkill', { id });
+  assert.equal((await remote.call('getWritingSkill')).body, guide);
+  for (const [toolMode, ggStory] of [[false,false], [false,true], [true,false]]) {
+    s.config.toolMode = toolMode;
+    const p = await e.api.storySystemPrompt(s, '等车。', { all: true, ggStory });
+    assert.equal(p.split(guide).length, 2);
+    assert.ok(p.indexOf('【人物与文风】') > p.indexOf(guide));
+    const meta = e.api.CONTEXT_BY_GAME.get('test').writing.guide;
+    assert.equal(meta.source, 'builtin'); assert.equal(meta.sha256, createHash('sha256').update(guide).digest('hex'));
+  }
+  await e.call('saveWritingSkill', { id: '' });
+  assert.ok(!(await prompt(e,s)).includes(guide));
+  assert.equal((await remote.call('getWritingSkill')).body, guide);
+  assert.equal(e.requests.length + remote.requests.length, 0);
+});
+
+test('内置文风仅重写完整发送一次，不追加提炼请求', async t => {
+  const { e, s } = await setup(() => answer('他坐在窗前。')); t.after(() => e.cleanup());
+  s.config.toolMode = false;
+  s.transcript = [{ role: 'user', seq: 0, body: '坐下。' }, { role: 'assistant', seq: 0, body: '他在窗前坐下。', diffs: [] }];
+  e.seed('test', s);
+  await e.call('saveWritingSkill', { id: BUILTIN_STYLE_ID });
+  await e.call('regenFrom', { gameId: 'test', seq: 0, rewrite: true });
+  assert.equal(e.requests.length, 1);
+  assert.equal(e.requests[0].system.split(BUILTIN_STYLE_BODY).length, 2);
 });
 
 test('仅重写保留当轮动机与说话分寸，不带入后来的性格', async t => {

@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { BUILTIN_STYLE_ID } from './builtin-writing-style.mjs';
 
 // 内置层只负责事实与授权；文学表达来自实际选中的指导及作者明确要求。
 export const DEFAULT_WRITER_RULES = [
@@ -36,7 +37,7 @@ export function writingGuideMeta(skill, prefix = 'style:') {
   const body = String(skill?.body || '');
   return {
     id,
-    source: id && body ? (id.startsWith(prefix) ? 'style-library' : 'writing-skill') : 'none',
+    source: !id || !body ? 'none' : id === BUILTIN_STYLE_ID ? 'builtin' : id.startsWith(prefix) ? 'style-library' : 'writing-skill',
     chars: body.length,
     sha256: body ? createHash('sha256').update(body, 'utf8').digest('hex') : '',
   };

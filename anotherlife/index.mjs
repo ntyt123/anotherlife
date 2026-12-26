@@ -3,6 +3,7 @@ import {captureTurnBase, turnReply} from './lib/state-transfer.mjs';
 import { storyLengthInstruction, storyLengthUserLine, storyLengthSubmitTool, neutralizeLegacyWordPlaceholder } from './lib/story-length.mjs';
 import { resolveSmsPeer, smsThreadId, smsThreadName, smsDisplayMessages } from './lib/phone-identity.mjs';
 import { PHONE_EVENTS_SCHEMA, STORY_PHONE_RULES, planStoryPhone, applyStoryPhoneDiff, rollbackStoryPhoneDiff, deletedStoryPhoneIds, previewStoryPhone, storyPhoneBodyHash } from './lib/story-phone.mjs';
+import { BUILTIN_STYLE_ID, BUILTIN_STYLE_NAME, BUILTIN_STYLE_BODY } from './lib/builtin-writing-style.mjs';
 import { CHARACTER_STYLE_RULES, STYLE_TRANSFER_RULES, WRITING_GUIDE_PRIORITY, writingGuideMeta } from './lib/writing-contract.mjs';
 import { sensoryPrefs, readingPrompt } from './lib/sensory-prefs.mjs';
 import { CHARACTER_MEMORY_RULE, NARRATIVE_RULES } from './lib/narrative-rules.mjs';
@@ -963,7 +964,7 @@ async function listWritingSkills() {
       .filter((d) => d.isDirectory())
       .map((d) => d.name);
   } catch (e) {
-    return writingStyles.list();
+    // 没有外部技能目录时，仍显示内置文风和本地库。
   }
   const out = [];
   for (const id of dirs) {
@@ -983,17 +984,19 @@ async function listWritingSkills() {
   }
   out.push(...await writingStyles.list());
   // purpose=writing 的排前，其余按 id
-  return out.sort((x, y) => {
+  out.sort((x, y) => {
     const wx = x.purpose === 'writing' ? 0 : 1;
     const wy = y.purpose === 'writing' ? 0 : 1;
     return wx - wy || x.id.localeCompare(y.id);
   });
+  return [{ id: BUILTIN_STYLE_ID, name: BUILTIN_STYLE_NAME + '（内置）', purpose: 'writing', chars: BUILTIN_STYLE_BODY.length, origin: 'builtin' }, ...out];
 }
 
 /** 读某一份 skill 的正文（frontmatter 已去掉） */
 async function readWritingSkillBody(id) {
   const key = String(id || '').trim();
   if (!key) return '';
+  if (key === BUILTIN_STYLE_ID) return BUILTIN_STYLE_BODY;
   if (key.startsWith(STYLE_PREFIX)) return writingStyles.body(key);
   try {
     const token = await fs.resolve(SKILLS_DIR + key + '/SKILL.md');
