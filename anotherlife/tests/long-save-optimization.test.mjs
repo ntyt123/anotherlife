@@ -111,7 +111,7 @@ test('读档仅补读逾时片，旧请求迟到也只合并一次，格式和�
   }
 });
 
-test('客户端实际首屏：双路读取，超过原20秒不丢整档，45秒只补一片，不重发业务请求',async()=>{
+test('客户端实际首屏：双路读取，单片等满2分钟只补一片，不重发业务请求',async()=>{
   const text=JSON.stringify(state(8)),calls=[],timers=new Map();let peak=0;
   const client=loadClient(async(name,p)=>{
     const api=name.split('/').at(-1);calls.push([api,p.index]);
@@ -123,7 +123,7 @@ test('客户端实际首屏：双路读取，超过原20秒不丢整档，45秒�
     return {index:p.index,parts:4,data:p.index===3?text.slice(3):text[p.index]};
   },{timers:{setTimeout(fn,ms){timers.set(fn,ms);peak=Math.max(peak,timers.size);return fn;},clearTimeout(fn){timers.delete(fn);}}});
   const status=[];const pending=client.api.call('getState',{},'test',(...args)=>status.push(args));
-  await new Promise(resolve=>setImmediate(resolve));assert.deepEqual([...timers.values()],[45000]);assert.equal(peak,2);
+  await new Promise(resolve=>setImmediate(resolve));assert.deepEqual([...timers.values()],[120000]);assert.equal(peak,2);
   assert.deepEqual(status.at(-1),[3,4]);[...timers.keys()][0]();
   assert.deepEqual(clone(await pending),state(8));assert.deepEqual(status.slice(-2),[[3,4,0],[4,4]]);
   assert.deepEqual(calls.map(x=>x[0]),['ping','get-state',...Array(5).fill('reply-chunk'),'release-reply']);
@@ -143,7 +143,7 @@ test('React首屏：永久丢片停止、释放，原地重读只请求一次新
   },{onEffect(fn){if(fn.name==='loadGameState')run=fn;},timers:{setTimeout(fn,ms){timers.set(fn,ms);return fn;},clearTimeout(fn){timers.delete(fn);}}});
   c.setViewport(360,640);c.render();cleanup=run();await flush();
   const view=()=>c.render().tree.kids[0].kids[0];assert.match(view().kids[0],/0\/1 片/);
-  for(let i=0;i<2;i++){assert.deepEqual([...timers.values()],[45000]);[...timers.keys()][0]();await flush();if(!i)assert.match(view().kids[0],/正在补读/);}
+  for(let i=0;i<2;i++){assert.deepEqual([...timers.values()],[120000]);[...timers.keys()][0]();await flush();if(!i)assert.match(view().kids[0],/正在补读/);}
   const alert=view();assert.match(alert.kids[0],/存档读取超时/);assert.equal(release,1);assert.equal(reads,1);
   const button=alert.kids[1].kids[0];assert.equal(button.kids[0],'重新读取存档');assert.equal(button.props.disabled,false);button.props.onClick();cleanup();c.render();cleanup=run();await flush();
   assert.equal(reads,2);assert.deepEqual(clone(c.render().functions.getState().transcript),full.transcript);cleanup();

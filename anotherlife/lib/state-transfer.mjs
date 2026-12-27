@@ -50,7 +50,7 @@ export async function decodeStateReplyText(text) {
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
   return await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
 }
-export async function receiveStateReply(response, {read, release, loading = false, onProgress, timeoutMs = loading ? 45000 : 20000, saved = false}) {
+export async function receiveStateReply(response, {read, release, loading = false, onProgress, timeoutMs = loading ? 120000 : 20000, saved = false}) {
   const receipt = response && response.__simulatorReply;
   if (!receipt) return response;
   const message = saved ? '本轮已保存，界面同步超时；请刷新读取存档，不要重复生成。' : '存档读取超时，请重新读取。';
