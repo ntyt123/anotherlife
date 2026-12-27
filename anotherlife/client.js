@@ -2866,7 +2866,7 @@ function mergeTurnReply(previous, value) {
 async function withTransferDeadline(promise, timeoutMs, message) {
   let timer;
   try {
-    return await Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(message)), timeoutMs); })]);
+    return await Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(message instanceof Error ? message : new Error(message)), timeoutMs); })]);
   } finally { clearTimeout(timer); }
 }
 async function decodeStateReplyText(text) {
@@ -2875,22 +2875,40 @@ async function decodeStateReplyText(text) {
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
   return await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
 }
-async function receiveStateReply(response, {read, release, timeoutMs = 20000, saved = false}) {
+async function receiveStateReply(response, {read, release, loading = false, onProgress, timeoutMs = loading ? 45000 : 20000, saved = false}) {
   const receipt = response && response.__simulatorReply;
   if (!receipt) return response;
   const message = saved ? '本轮已保存，界面同步超时；请刷新读取存档，不要重复生成。' : '存档读取超时，请重新读取。';
   if (!receipt.id || !Number.isSafeInteger(receipt.parts) || receipt.parts < 1 || !Number.isSafeInteger(receipt.length) || receipt.length < 0) throw new Error('存档传输格式错误');
   if (receipt.encoding && receipt.encoding !== 'gzip-base64') throw new Error('存档压缩格式不受支持');
   const pieces = new Array(receipt.parts);
-  let cursor = 0, stopped = false;
+  let cursor = 0, completed = 0, stopped = false;
+  // 首屏整档共用远端带宽，降低并发；只补读同一回执的只读分片，绝不重新调用业务接口。
+  async function readPart(index) {
+    const fetchPart = () => Promise.resolve().then(() => read(receipt.id, index));
+    const first = fetchPart();
+    const deadline = new Error(message);
+    try {
+      return await withTransferDeadline(first, timeoutMs, deadline);
+    } catch (error) {
+      if (!loading || saved || stopped || error !== deadline) throw error;
+      onProgress?.(completed, receipt.parts, index);
+      // callHost 没有取消句柄，原请求迟到仍可用，两个结果只接收一次。
+      return withTransferDeadline(Promise.race([first, fetchPart()]), timeoutMs, message);
+    }
+  }
   try {
-    await Promise.all(Array.from({length: Math.min(4, receipt.parts)}, async () => {
+    onProgress?.(0, receipt.parts);
+    await Promise.all(Array.from({length: Math.min(loading ? 2 : 4, receipt.parts)}, async () => {
       while (!stopped) {
         const index = cursor++;
         if (index >= receipt.parts) return;
-        const part = await withTransferDeadline(Promise.resolve().then(() => read(receipt.id, index)), timeoutMs, message);
+        const part = await readPart(index);
+        if (stopped) return;
         if (!part || part.index !== index || part.parts !== receipt.parts || typeof part.data !== 'string') throw new Error(saved ? '本轮已保存，但存档分片不完整；请刷新读取，不要重复生成。' : '存档分片不完整，请重试。');
         pieces[index] = part.data;
+        completed++;
+        onProgress?.(completed, receipt.parts);
       }
     }));
     const encoded = pieces.join('');
@@ -2906,7 +2924,7 @@ async function receiveStateReply(response, {read, release, timeoutMs = 20000, sa
         // STATE_TRANSFER_END
         let hostCompatibility = null;
         const synchronizedStates = new Map();
-        const call = async (name, args, gameId) => {
+        const call = async (name, args, gameId, onProgress) => {
           const payload = Object.assign({ gameId: gameId || currentGameId }, args || {});
           payload.replyEncoding = typeof DecompressionStream === 'function' ? 'gzip-base64' : 'json';
           if (name !== 'ping') {
@@ -2926,6 +2944,7 @@ async function receiveStateReply(response, {read, release, timeoutMs = 20000, sa
           let value = await receiveStateReply(response, {
             read: (id, index) => ui.callHost(NS + 'reply-chunk', {gameId: payload.gameId, id, index}),
             release: id => ui.callHost(NS + 'release-reply', {gameId: payload.gameId, id}),
+            loading: name === 'getState', onProgress,
             saved: name === 'generateStory',
           });
           const legacySettings = payload.settingsReceipt === 1 && value?.settingsReceipt === undefined && value?.gameId === payload.gameId &&
@@ -7612,15 +7631,24 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
             if (!nlw && state.parseInput.world) setNlw(String(state.parseInput.world));
           }, [state]);
 
-          React.useEffect(() => {
+          const [loadAttempt, setLoadAttempt] = React.useState(0);
+          const [loadStatus, setLoadStatus] = React.useState('');
+          React.useEffect(function loadGameState() {
             let alive = true;
+            const progress = (done, total, retryIndex) => {
+              if (!alive) return;
+              setLoadStatus(done === total ? '正在解压并整理存档…' : '正在读取存档：' + done + '/' + total + ' 片' +
+                (retryIndex == null ? '…' : '，正在补读第 ' + (retryIndex + 1) + ' 片…'));
+            };
+            setErr('');
+            setLoadStatus('');
             setBusy(true);
             call('mainModel', {}, gameId)
               .then((mm) => {
                 if (alive) setMainModel(mm || null);
               })
               .catch(() => {});
-            Promise.all([call('getState', {}, gameId), call('listPresets', {}, gameId)])
+            Promise.all([call('getState', {}, gameId, progress), call('listPresets', {}, gameId)])
               .then(([s, ps]) => {
                 if (!alive) return;
                 setState(s);
@@ -7641,11 +7669,9 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
                 call('ping', {}, gameId)
                   .then((p) => { try { console.log('[simulator] ping 通，' + (p && p.registered) + ' 个 handle'); } catch (x) {} })
                   .catch((pe) => { try { console.error('[simulator] ping 也失败：' + (pe && pe.message ? pe.message : String(pe))); } catch (x) {} });
-                  });
-                  return () => {
-                    alive = false;
-                  };
-                  }, [gameId]);
+              });
+            return () => { alive = false; };
+          }, [gameId, loadAttempt]);
 
           const msg = (e) => (e && e.message ? e.message : String(e));
           // ── 长期偏好：直接跟随 Tavern 的设置（user-preference-profile.json），这里只管一个总开关 ──
@@ -8616,7 +8642,11 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
             return h(
               'div',
               { className: 'sim-root skin-paper' },
-              h('div', { className: 'sim-body' }, err ? h('div', { className: 'sim-err' }, err) : '加载中…')
+              h('div', { className: 'sim-body' }, err
+                ? h('div', { className: 'sim-err', role: 'alert', style: { overflowWrap: 'anywhere' } }, err,
+                    h('div', { style: { marginTop: 10 } }, h('button', { type: 'button', className: 'sim-btn', disabled: busy,
+                      onClick: () => { setErr(''); setLoadStatus(''); setLoadAttempt(loadAttempt + 1); } }, '重新读取存档')))
+                : h('div', { role: 'status' }, loadStatus || '加载中…'))
             );
           }
 

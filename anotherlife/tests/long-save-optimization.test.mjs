@@ -94,6 +94,60 @@ test('无同步基线或版本不符时保留完整回包兼容旧客户端', ()
   assert.equal(turnReply(value, null), value);
   assert.equal(captureTurnBase(value, {...stateBasis(value), revision: 999}), null);
 });
+test('读档仅补读逾时片，旧请求迟到也只合并一次，格式和过期错误不重试',async()=>{
+  const receipt={__simulatorReply:{id:'read',parts:3,length:3}};
+  const calls=[],progress=[];let release=0,late;
+  const result=await receiveStateReply(receipt,{loading:true,timeoutMs:15,read:(id,index)=>{
+    calls.push([id,index]);
+    const part={index,parts:3,data:'[7]'[index]};
+    if(index!==1)return part;
+    if(!late)return new Promise(resolve=>{late=()=>resolve(part);});
+    late();return new Promise(()=>{});
+  },release:()=>release++,onProgress:(n,total,retry)=>progress.push([n,total,retry])});
+  assert.deepEqual(result,[7]);assert.deepEqual(calls,[0,1,2,1].map(i=>['read',i]));assert.equal(release,1);
+  assert.deepEqual(progress.map(x=>x[0]),[0,1,2,2,3]);assert.equal(progress[3][2],1);
+  for(const fail of [()=>({index:5,parts:3,data:'x'}),()=>{throw Error('传输已过期')}]){
+    let n=0;await assert.rejects(receiveStateReply(receipt,{loading:true,read:()=>{n++;return fail()},release:()=>{}}),/分片不完整|已过期/);assert.equal(n,2);
+  }
+});
+
+test('客户端实际首屏：双路读取，超过原20秒不丢整档，45秒只补一片，不重发业务请求',async()=>{
+  const text=JSON.stringify(state(8)),calls=[],timers=new Map();let peak=0;
+  const client=loadClient(async(name,p)=>{
+    const api=name.split('/').at(-1);calls.push([api,p.index]);
+    if(api==='ping')return {protocol:16};
+    if(api==='get-state')return {__simulatorReply:{id:'r',parts:4,length:text.length}};
+    if(api==='release-reply')return {};
+    assert.equal(api,'reply-chunk');assert.equal(p.id,'r');assert.equal(p.gameId,'test');
+    if(p.index===0&&calls.filter(x=>x[1]===0).length===1)return new Promise(()=>{});
+    return {index:p.index,parts:4,data:p.index===3?text.slice(3):text[p.index]};
+  },{timers:{setTimeout(fn,ms){timers.set(fn,ms);peak=Math.max(peak,timers.size);return fn;},clearTimeout(fn){timers.delete(fn);}}});
+  const status=[];const pending=client.api.call('getState',{},'test',(...args)=>status.push(args));
+  await new Promise(resolve=>setImmediate(resolve));assert.deepEqual([...timers.values()],[45000]);assert.equal(peak,2);
+  assert.deepEqual(status.at(-1),[3,4]);[...timers.keys()][0]();
+  assert.deepEqual(clone(await pending),state(8));assert.deepEqual(status.slice(-2),[[3,4,0],[4,4]]);
+  assert.deepEqual(calls.map(x=>x[0]),['ping','get-state',...Array(5).fill('reply-chunk'),'release-reply']);
+  assert.deepEqual(calls.filter(x=>x[0]==='reply-chunk').map(x=>x[1]),[0,1,2,3,0]);
+});
+
+test('React首屏：永久丢片停止、释放，原地重读只请求一次新档并完整恢复',async t=>{
+  const e=await hostRig();t.after(e.cleanup);const full=e.getState('test');let reads=0,cleanup,run,release=0;
+  const timers=new Map(),flush=()=>new Promise(resolve=>setImmediate(resolve));
+  const c=loadClient(async name=>{
+    switch(name.split('/').at(-1)){
+      case 'ping':return {protocol:16};case 'list-presets':return [];case 'main-model':return null;
+      case 'get-state':return ++reads===1?{__simulatorReply:{id:'x',parts:1,length:4}}:full;
+      case 'reply-chunk':return new Promise(()=>{});case 'release-reply':release++;return {};
+      default:throw Error(name);
+    }
+  },{onEffect(fn){if(fn.name==='loadGameState')run=fn;},timers:{setTimeout(fn,ms){timers.set(fn,ms);return fn;},clearTimeout(fn){timers.delete(fn);}}});
+  c.setViewport(360,640);c.render();cleanup=run();await flush();
+  const view=()=>c.render().tree.kids[0].kids[0];assert.match(view().kids[0],/0\/1 片/);
+  for(let i=0;i<2;i++){assert.deepEqual([...timers.values()],[45000]);[...timers.keys()][0]();await flush();if(!i)assert.match(view().kids[0],/正在补读/);}
+  const alert=view();assert.match(alert.kids[0],/存档读取超时/);assert.equal(release,1);assert.equal(reads,1);
+  const button=alert.kids[1].kids[0];assert.equal(button.kids[0],'重新读取存档');assert.equal(button.props.disabled,false);button.props.onClick();cleanup();c.render();cleanup=run();await flush();
+  assert.equal(reads,2);assert.deepEqual(clone(c.render().functions.getState().transcript),full.transcript);cleanup();
+});
 test('单个分片超时后立即失败，并异步释放缓存，不永久等待', async () => {
   let released = 0, started = Date.now();
   const response = {__simulatorReply: {id: 'r', parts: 1, length: 3}};
