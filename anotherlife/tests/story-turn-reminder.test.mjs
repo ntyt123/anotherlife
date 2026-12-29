@@ -5,6 +5,7 @@ import { createHarness } from './harness.mjs';
 const marker = '【落笔前，回到人物本身】';
 const stance = '【创作立场】';
 const historyGuide = '【前文怎么用】';
+const sceneGuide = '【现场与对白】';
 const headings = ['① 叙事切入','② 时空与信息','③ 本轮任务','④ 人物与因果','⑤ 选材与新鲜度','⑥ 文风与镜头','⑦ 推进与落点'];
 
 function plan(text) {
@@ -13,6 +14,9 @@ function plan(text) {
   assert.equal(text.split(headings[0]).length,2,'只给一份导演模板');
   const rows = text.slice(start).split('\n',7).map(row => row.trim());
   assert.deepEqual(rows.map(row => row.split('：')[0]),headings);
+  assert.match(rows[3],/有对白时.*说给谁.*听进/);
+  assert.match(rows[4],/眼前.*细写.*顺势.*新意.*只记选中/);
+  assert.doesNotMatch(rows[4],/能略过的是什么/);
   return rows;
 }
 
@@ -46,6 +50,23 @@ test('结算只记真实代价，不给熟手凭空加病伤、疲惫或泄密',
 });
 const story = r => String(r.system).includes('【输出格式】');
 const user = r => r.messages.find(m => m.role === 'user').content.map(b => b.text).join('');
+
+// 提示只改变选材，不删前文。无前文也能写眼前，换输出模板也保留正文规则。
+function checkScene(sys) {
+  assert.equal(sys.split(sceneGuide).length,2);
+  const start=sys.indexOf(sceneGuide), end=sys.indexOf('【输出格式】',start);
+  assert.ok(start>sys.indexOf('【展开玩家输入】') && end>start);
+  const scene=sys.slice(start,end);
+  assert.match(scene,/有对白时.*说话人.*以为对方知道/);
+  assert.match(scene,/双方都懂.*新变化.*读者.*核对细节.*长话照说.*逐字/);
+  assert.match(scene,/随口.*听的人.*回应.*下一句/);
+  assert.match(scene,/兴致.*小事.*旧话题.*不硬凑问答/);
+  if(sys.includes(historyGuide)) {
+    const memory=sys.slice(sys.indexOf(historyGuide),start);
+    assert.match(memory,/旧事可以只影响.*旁白.*抢先/);
+    assert.match(memory,/玩家点题.*触景生情.*回忆/);
+  }
+}
 
 // 快进指定要到达的场景，不必从那里起笔；明确指定开场、略过和停点仍优先。
 function checkTransition(sys) {
@@ -91,10 +112,12 @@ for (const toolMode of [false,true]) test('开局及连续两轮：快进可过�
     assert.equal(sys.includes(historyGuide),i>0);
     assert.equal(sys.includes('【提交方式】'),toolMode);
     assert.equal(sys.includes('</导演笔记>'),!toolMode);
-    checkTransition(sys);
+    checkTransition(sys); checkScene(sys);
     const reminder=msg.slice(msg.indexOf(marker));
     assert.doesNotMatch(reminder,/快进|按玩家指定的起点开场|慢写也从那里开始/);
     assert.match(reminder,/连贯.*这次想看的事/);
+    assert.match(reminder,/旧事.*对方听.*顺着/);
+    assert.ok(!msg.includes(sceneGuide));
     assert.equal(sys.split('【职业生活】').length,2);
     assert.ok(!msg.includes('【职业生活】'));
     assert.ok(sys.indexOf(stance)<sys.indexOf('【人物记忆】'));
@@ -113,6 +136,7 @@ for (const toolMode of [false,true]) test('开局及连续两轮：快进可过�
   const last=saved.transcript.at(-1);
   assert.equal(last.body,'场内响起掌声。'); assert.match(last.think,/侧台，掌声渐起/);
   for(const data of [saved,e.requests.filter(r=>!story(r)),e.api.summaryRules({段句数:10}),await e.api.settleSystemPrompt(s,gameId,'排练结束。')]) {
+    assert.ok(!JSON.stringify(data).includes(sceneGuide));
     assert.ok(!JSON.stringify(data).includes(historyGuide) && !JSON.stringify(data).includes(headings[4]));
     assert.ok(!JSON.stringify(data).includes(marker) && !JSON.stringify(data).includes(stance) && !JSON.stringify(data).includes('【职业生活】'));
   }
@@ -135,13 +159,32 @@ test('近期原文只给一次：已完成的指令与仍有效的事实分开�
   for(const item of [...s.transcript.slice(1).filter(m=>!m.excludeFromContext).map(m=>m.body),historyGuide]) assert.equal(text.split(item).length,2,item);
   assert.ok(text.indexOf('约好了午后见。')<text.indexOf(historyGuide) && text.indexOf(historyGuide)<text.indexOf(headings[0]));
   assert.match(text,/第一人称.*作者指令不当作主角言行/);
-  checkTransition(text);
+  checkTransition(text); checkScene(text);
   assert.match(text,/临时.*视角.*不自动续用/); assert.match(text,/人物刚知道.*读者/);
   assert.match(text,/同一个笑点/); assert.match(text,/慢写.*变化/);
   const rows=plan(text);
   assert.match(rows[0],/起笔.*衔接/);
-  assert.match(rows[1],/发生.*传递.*获知/); assert.match(rows[4],/写透.*略.*细写/); assert.match(rows[5],/具体/);
+  assert.match(rows[1],/发生.*传递.*获知/); assert.match(rows[5],/具体/);
   assert.ok(!text.includes(marker)); assert.deepEqual(e.getState(s.gameId).transcript,s.transcript);
+});
+
+test('只剩前情摘要时保留事实；明确要求回忆、逐字引语和独处均不被场景提示改写',async t=>{
+  const e=await createHarness(); t.after(e.cleanup);
+  const s=e.api.defaultState(); s.gameId='test'; s.protagonist.姓名='小叶';
+  const fact='秋收前答应把缺角的红碗还给隔壁。', note='本轮独处，完整回忆借碗经过，逐字保留「等稻子黄了再来」。';
+  s.summaries=[{start:0,end:2,content:fact}]; s.story.current_message_index=4;
+  s.transcript=[{seq:3,role:'assistant',body:'不参与的往事。',excludeFromContext:true,diffs:[]}];
+  Object.assign(s.config,{styleBoost:false,styleNotes:note,toolMode:false});
+  const before=JSON.stringify([s.transcript,s.summaries]);
+  for(const ggStory of [false,true]) {
+    const sys=await e.api.storySystemPrompt(s,'独自整理旧物。',{all:true,ggStory});
+    for(const text of [fact,note,historyGuide]) assert.equal(sys.split(text).length,2,text);
+    assert.ok(sys.indexOf(fact)<sys.indexOf(historyGuide) && sys.indexOf(historyGuide)<sys.indexOf(sceneGuide));
+    assert.doesNotMatch(sys,/不参与的往事。|【最近剧情（逐轮原文）】/);
+    checkScene(sys); plan(sys);
+  }
+  assert.equal(e.requests.length,0);
+  assert.equal(JSON.stringify([s.transcript,s.summaries]),before);
 });
 
 test('手改输出和世界规则仍整块覆盖，重置后恢复七项，正文规则不挤入定制模板',async t=>{
@@ -154,7 +197,7 @@ test('手改输出和世界规则仍整块覆盖，重置后恢复七项，正�
   assert.ok(!custom.includes(headings[4]) && !custom.includes('那七节'));
   assert.ok(!e.api.STORY_SUBMIT_TOOL.parameters.properties.think.description.includes('七节'));
   assert.ok(custom.includes('【展开玩家输入】') && custom.includes('【提交方式】'));
-  checkTransition(custom);
+  checkTransition(custom); checkScene(custom);
   await e.call('promptReset',{key:'output'}); const restored=await read(); plan(restored);
   assert.ok(restored.includes(world) && !restored.includes(output)); assert.equal(e.requests.length,0);
 });
@@ -175,7 +218,7 @@ for (const toolMode of [false,true]) test('重发重建当轮选材，单段重�
     {seq:1,role:'user',body:input},{seq:1,role:'assistant',body:'待换旧版本。',diffs:[]}];
   e.seed(gameId,s); await e.call('regenFrom',{gameId,seq:1});
   const calls=e.requests.filter(story); assert.equal(calls.length,1);
-  const [r]=calls,msg=user(r); plan(r.system);
+  const [r]=calls,msg=user(r); plan(r.system); checkScene(r.system);
   assert.equal(msg.split(input).length,2); assert.equal(msg.split(marker).length,2);
   assert.ok(!r.system.includes(input) && !r.system.includes('待换旧版本。') && r.system.includes(historyGuide));
   assert.ok(r.system.includes('局部审美·浓厚') && r.system.includes('【情感表现与关系分寸·仅正文】'));
@@ -183,5 +226,5 @@ for (const toolMode of [false,true]) test('重发重建当轮选材，单段重�
   const before=e.requests.length; await e.call('regenFrom',{gameId,seq:1,rewrite:true});
   assert.equal(e.requests.length,before+1); const rewrite=e.requests.at(-1);
   assert.match(rewrite.system,/只改写原文.*不推进剧情/);
-  for(const x of [historyGuide,headings[4],marker,'前一晚他寄走一张明信片。','待换旧版本。']) assert.ok(!JSON.stringify(rewrite).includes(x));
+  for(const x of [historyGuide,sceneGuide,headings[4],marker,'前一晚他寄走一张明信片。','待换旧版本。']) assert.ok(!JSON.stringify(rewrite).includes(x));
 });
