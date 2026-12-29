@@ -4,6 +4,17 @@ import { createHarness } from './harness.mjs';
 
 const marker = '【落笔前，回到人物本身】';
 const stance = '【创作立场】';
+const historyGuide = '【前文怎么用】';
+const headings = ['① 叙事切入','② 时空与信息','③ 本轮任务','④ 人物与因果','⑤ 选材与新鲜度','⑥ 文风与镜头','⑦ 推进与落点'];
+
+function plan(text) {
+  const start = text.indexOf(headings[0]);
+  assert.notEqual(start,-1,'缺少叙事切入');
+  assert.equal(text.split(headings[0]).length,2,'只给一份导演模板');
+  const rows = text.slice(start).split('\n',7).map(row => row.trim());
+  assert.deepEqual(rows.map(row => row.split('：')[0]),headings);
+  return rows;
+}
 
 test('普通学生切到从业者视角：职业日常不依赖主角星途、文风或联网，旧困境不必占据当下', async t => {
   const e = await createHarness(); t.after(() => e.cleanup());
@@ -38,10 +49,10 @@ const user = r => r.messages.find(m => m.role === 'user').content.map(b => b.tex
 
 for (const toolMode of [false,true]) test('开局及连续两轮只提醒正文一次，保留授权和篇幅末位，工具=' + toolMode, async t => {
   const e = await createHarness({stream: async function* (r) {
-    const body = '场内响起掌声。';
+    const body = '场内响起掌声。', think = '① 叙事切入：侧台，掌声渐起。';
     if (r.tools?.some(x => x.name === 'game')) {
-      yield {type:'block-end',index:0,block:{type:'tool-call',id:'story',name:'game',arguments:{game_content:body,options:[]}}};
-    } else yield {type:'text-delta',index:0,text:story(r) ? body : '{"ids":[]}'};
+      yield {type:'block-end',index:0,block:{type:'tool-call',id:'story',name:'game',arguments:{think,game_content:body,options:[]}}};
+    } else yield {type:'text-delta',index:0,text:story(r) ? '<导演笔记>'+think+'</导演笔记>\n'+body : '{"ids":[]}'};
     yield {type:'finish',reason:{kind:'stop'}};
   }});
   t.after(() => e.cleanup());
@@ -56,10 +67,21 @@ for (const toolMode of [false,true]) test('开局及连续两轮只提醒正文�
   for (const input of inputs) await e.call('generateStory',{gameId,input});
   const requests=e.requests.filter(story);
   assert.equal(requests.length,3);
+  const {prompts} = await e.call('promptOverrides');
+  const panelOutput = prompts.find(p => p.key === 'output').default;
+  assert.match(panelOutput,/普通文本.*调用 game/);
+  const panelPlan = plan(panelOutput);
+  const world = prompts.find(p => p.key === 'world').default;
   requests.forEach((r,i) => {
     const sys=String(r.system), msg=user(r);
     assert.equal(Boolean(r.tools?.some(x=>x.name==='game')),toolMode);
     assert.equal(sys.split(stance).length,2);
+    assert.deepEqual(plan(sys),panelPlan);
+    assert.ok(sys.includes(world) && world.includes('不在场'));
+    assert.equal(sys.includes(historyGuide),i>0);
+    assert.equal(sys.includes('【提交方式】'),toolMode);
+    assert.equal(sys.includes('</导演笔记>'),!toolMode);
+    assert.match(msg,/指定的起点.*快进.*慢写/);
     assert.equal(sys.split('【职业生活】').length,2);
     assert.ok(!msg.includes('【职业生活】'));
     assert.ok(sys.indexOf(stance)<sys.indexOf('【人物记忆】'));
@@ -75,7 +97,76 @@ for (const toolMode of [false,true]) test('开局及连续两轮只提醒正文�
   });
   const saved=e.getState(gameId);
   assert.deepEqual(saved.transcript.filter(m=>m.role==='user').slice(-2).map(m=>m.body),inputs);
+  const last=saved.transcript.at(-1);
+  assert.equal(last.body,'场内响起掌声。'); assert.match(last.think,/侧台，掌声渐起/);
   for(const data of [saved,e.requests.filter(r=>!story(r)),e.api.summaryRules({段句数:10}),await e.api.settleSystemPrompt(s,gameId,'排练结束。')]) {
+    assert.ok(!JSON.stringify(data).includes(historyGuide) && !JSON.stringify(data).includes(headings[4]));
     assert.ok(!JSON.stringify(data).includes(marker) && !JSON.stringify(data).includes(stance) && !JSON.stringify(data).includes('【职业生活】'));
   }
+});
+
+test('近期原文只给一次：已完成的指令与仍有效的事实分开，先定场再写七项',async t=>{
+  const e=await createHarness(); t.after(e.cleanup);
+  const s=e.api.defaultState(); s.gameId='test'; s.phase='play'; s.simulation={enabled:false};
+  s.protagonist.姓名='小叶'; s.world.当前日期时间='2026年5月1日 09:00';
+  Object.assign(s.config,{styleBoost:false,toolMode:false,recentRounds:2,bodyMinWords:0,bodyMaxWords:0});
+  s.transcript=[{seq:0,role:'assistant',body:'窗外很远的旧事',diffs:[]},
+    {seq:1,role:'user',body:'这一段切到鼓手视角。'},{seq:1,role:'assistant',body:'排除的旧动作',excludeFromContext:true,diffs:[]},
+    {seq:2,role:'user',body:'更正：他只是觉得好玩。'},{seq:2,role:'assistant',body:'约好了午后见。',diffs:[]}];
+  s.story.current_message_index=3; e.seed(s.gameId,s);
+  await e.call('savePerson',{person:'1'});
+  const input='直接快进到两点碰头，写到试完音为止。';
+  const {ok,text,steps}=await e.call('previewSystemPrompt',{gameId:s.gameId,input});
+  assert.ok(ok && steps.find(x=>x.k==='最近正文').on);
+  assert.ok(!text.includes('窗外很远的旧事') && !text.includes('排除的旧动作'));
+  for(const item of [...s.transcript.slice(1).filter(m=>!m.excludeFromContext).map(m=>m.body),historyGuide]) assert.equal(text.split(item).length,2,item);
+  assert.ok(text.indexOf('约好了午后见。')<text.indexOf(historyGuide) && text.indexOf(historyGuide)<text.indexOf(headings[0]));
+  assert.match(text,/第一人称.*作者指令不当作主角言行/);
+  assert.match(text,/快进到.*起点.*写到.*终点/);
+  assert.match(text,/临时.*视角.*不自动续用/); assert.match(text,/人物刚知道.*读者/);
+  assert.match(text,/同一个笑点/); assert.match(text,/慢写.*变化/);
+  const rows=plan(text);
+  assert.match(rows[1],/发生.*传递.*获知/); assert.match(rows[4],/写透.*略.*细写/); assert.match(rows[5],/具体/);
+  assert.ok(!text.includes(marker)); assert.deepEqual(e.getState(s.gameId).transcript,s.transcript);
+});
+
+test('手改输出和世界规则仍整块覆盖，重置后恢复七项，正文规则不挤入定制模板',async t=>{
+  const e=await createHarness(); t.after(e.cleanup);
+  const s=e.api.defaultState(); s.gameId='test'; s.config.toolMode=true;
+  const output='【输出格式】我的两行制作提示。',world='【世界怎么运转】保留作者的场外线。';
+  for(const [key,text] of Object.entries({output,world})) await e.call('promptSave',{key,text});
+  const read=()=>e.api.storySystemPrompt(s,'这一晚直接从收工后写起。',{all:true});
+  const custom=await read(); assert.equal(custom.split(output).length,2); assert.equal(custom.split(world).length,2);
+  assert.ok(!custom.includes(headings[4]) && !custom.includes('那七节'));
+  assert.ok(!e.api.STORY_SUBMIT_TOOL.parameters.properties.think.description.includes('七节'));
+  assert.ok(custom.includes('【展开玩家输入】') && custom.includes('【提交方式】'));
+  await e.call('promptReset',{key:'output'}); const restored=await read(); plan(restored);
+  assert.ok(restored.includes(world) && !restored.includes(output)); assert.equal(e.requests.length,0);
+});
+
+for (const toolMode of [false,true]) test('重发重建当轮选材，单段重写不带新导演任务或后文，工具='+toolMode,async t=>{
+  const e=await createHarness({stream:async function*(r){
+    const body='鼓手先试了脚下的踏板。';
+    if(r.tools?.some(x=>x.name==='game')) yield {type:'block-end',index:0,block:{type:'tool-call',id:'story',name:'game',arguments:{game_content:body}}};
+    else yield {type:'text-delta',index:0,text:story(r)||r.system.includes('【重写】') ? body : '{"ids":[]}'};
+    yield {type:'finish',reason:{kind:'stop'}};
+  }}); t.after(e.cleanup);
+  const s=e.api.defaultState(),gameId='test',input='切到乐队，看看缺席这几周的变化。';
+  Object.assign(s,{gameId,phase:'play',simulation:{enabled:false}}); s.protagonist.姓名='乐手';
+  s.world.当前日期时间='2026年5月1日 09:00'; s.story.current_message_index=2;
+  s.sensoryPrefs={enabled:true,emotion:true,intensity:'浓厚',parts:{肩颈:'重点'}};
+  Object.assign(s.config,{toolMode,settle:{model:''},styleNotes:'听鼓点。'});
+  s.transcript=[{seq:0,role:'assistant',body:'前一晚他寄走一张明信片。',diffs:[]},
+    {seq:1,role:'user',body:input},{seq:1,role:'assistant',body:'待换旧版本。',diffs:[]}];
+  e.seed(gameId,s); await e.call('regenFrom',{gameId,seq:1});
+  const calls=e.requests.filter(story); assert.equal(calls.length,1);
+  const [r]=calls,msg=user(r); plan(r.system);
+  assert.equal(msg.split(input).length,2); assert.equal(msg.split(marker).length,2);
+  assert.ok(!r.system.includes(input) && !r.system.includes('待换旧版本。') && r.system.includes(historyGuide));
+  assert.ok(r.system.includes('局部审美·浓厚') && r.system.includes('【情感表现与关系分寸·仅正文】'));
+  assert.match(r.system,/换了人物.*同一个镜头/);
+  const before=e.requests.length; await e.call('regenFrom',{gameId,seq:1,rewrite:true});
+  assert.equal(e.requests.length,before+1); const rewrite=e.requests.at(-1);
+  assert.match(rewrite.system,/只改写原文.*不推进剧情/);
+  for(const x of [historyGuide,headings[4],marker,'前一晚他寄走一张明信片。','待换旧版本。']) assert.ok(!JSON.stringify(rewrite).includes(x));
 });

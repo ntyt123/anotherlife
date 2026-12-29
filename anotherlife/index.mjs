@@ -39,7 +39,7 @@ import { intimacyEnabled, intimacyFrame, INTIMACY_RULES, intimacyContext, intima
 import { STYLE_PREFIX } from './lib/writing-style-core.mjs';
 import { captureScentTextState, synchronizeScentText, isAdultTextSyncActor } from './lib/scent-text-sync.mjs';
 import {initPromptStore,registerPromptDefaults,applyBlockOverrides,promptText,promptBlock,promptOverride,loadPrompts,PROMPT_FILE_NAME} from './lib/prompt-overrides.mjs';
-import {BLOCK_DEFAULTS,SECRETS_RULES,SECRETS_REFRESH_RULES} from './lib/prompt-defaults.mjs';
+import {BLOCK_DEFAULTS,storyOutputFormat,SECRETS_RULES,SECRETS_REFRESH_RULES} from './lib/prompt-defaults.mjs';
 import { feedPeople, canReadFeed, assertFeedAccess, visibleFeed, commentRecords, replyTarget, appendFeedComment, findFeedAction, normalizeGeneratedFeed, feedFavoriteIds, toggleFeedFavorite, makeFeedRepost } from './lib/feed-core.mjs';
 import { seedInitialFriends, seedGamePhoneNumbers, phonePlatform, contactAddress, isPhoneContact, phoneContactRecord, addPhoneContact, listPhoneGroups, findPhoneGroup, createPhoneGroup, listPhoneThreads, deletePhoneThread, syncPhoneThreadVisibility } from './lib/phone-core.mjs';
 import { setPhoneThreadPinned, searchPhoneMessages, phoneReplyTarget } from './lib/phone-features.mjs';
@@ -901,7 +901,7 @@ function personLineOf(p) {
   if (p === '1') {
     return (
       '叙述用**第一人称**：主角一律写「我」，用「我」的视角和口吻叙述；其他角色用第三人称（他／她／名字）。' +
-      '玩家本轮的输入当作「我」要做的动作或想说的话，由你接着往下写，不要改成「你」。' +
+      '玩家给主角的言行用「我」来写，不改成「你」。转场、切换视角等作者指令不当作主角言行。' +
       tail
     );
   }
@@ -5096,7 +5096,7 @@ const STORY_SUBMIT_TOOL = {
   parameters: {
     type: 'object',
     properties: {
-      think: { type: 'string', description: '导演笔记：按系统提示里那七节逐项写' },
+      think: { type: 'string', description: '导演笔记：按本轮输出格式写简短制作决定，不写入正文' },
       phoneEvents: PHONE_EVENTS_SCHEMA,
       game_content: { type: 'string', description: '这一轮可读的完整叙事。篇幅参考本轮要求，不为凑数扩展未经要求的阶段；心理反应依据人物，心理描写手法、修辞与节拍按当前文风。制作备注、勘误、选项和变量不写入正文。' },
     summary: { type: 'string', description: '本轮小结，严格三段式，总共 200~300 字：\n· 时间：游戏内日期 + 时段（如「2010年9月30日 傍晚至夜间」）\n· 地点：具体到房间或街道（如「东棉花胡同39号东楼302宿舍」）\n· 发生的事：谁做了什么、说了什么关键的话、结果如何（150~220 字，带具体名词：人名、剧组名、地名、数字，不要写「发生了一些事」这种空话）' },
@@ -6568,8 +6568,8 @@ let aiPickFail = '';
   ].join('\n');
   // 只随正文请求发送，不并入玩家原话、重发记录或后台任务。
   const STORY_TURN_REMINDER = [
-    '【落笔前，回到人物本身】顺着最近几轮写下去，他们还是他们自己吗？回到此刻的年龄、经历、心情和各自在意的事。有没有把一项长处写成样样精通，把一个人写成单一标签，或让旁人只剩下对主角的反应？',
-    '尊重玩家明确的安排。该出色、成功或受人喜爱时就照实写。过去的表现不是模板，人物可以变化、反复，不急着替他们走完未来的路。合理的就保持，不为纠偏刻意制造失误、冷淡或冲突。不回答这些问题，按本轮要求和既定格式写。',
+    '【落笔前，回到人物本身】按玩家指定的起点开场。要求快进时直接落到那一刻，慢写也从那里开始；普通续写就接眼前的事。把篇幅给这次想看的事，承接旧事的影响，不必再演一遍。',
+    '按此刻的年龄、经历、心情和各自在意的事写人，别把长处写成全能、把人写成标签、把旁人写成观众。尊重玩家明确的安排，该成功、受人喜爱就照实写，不为纠偏刻意制造失误、冷淡或冲突。按既定格式交稿。',
   ].join('\n');
 
   async function storySystemPrompt(s, input, opts) {
@@ -6593,6 +6593,7 @@ let aiPickFail = '';
       CURRENT_LOCATION_RULES,
       '严格跟随世界观设定（时代、时间地点、社会规则、势力、风俗、叙事基调）。现实题材中出现的真实人物，其个人信息、性格、外貌须与现实一致。',
       '【能力与世界事实】能力表现以已确认的世界机制、经历、训练和资源为依据，不因主角身份自动全能，也不无视已明确的超凡设定或特殊能力。',
+      '不要给院校、公司或行业虚构禁令制造冲突。规矩以当时的世界设定和事实为准，不能靠人物反复转述就坐实。',
       '【本轮范围】按本轮明确的场景、时间跨度和授权发展；具体互动可以自然完成，一段时期也可以概述与片段交替，不强制缩成一个瞬间，不为凑篇幅跨入未经要求的新阶段。',
       // 真实人物的「时间坐标」是模型最容易编的一类：名字记得住、履历记不准，
       // 于是会硬把一个模糊的人塞进「本届」这个框架，还配上很确定的细节
@@ -6617,13 +6618,6 @@ let aiPickFail = '';
       '【不主动往情事上引】只有玩家明示或暗示要往那方面走，才进入相关描写；玩家没提，就不要主动引导，也不要为了「用上参考」而把情节往那儿推。切入时注意连贯，别生硬跳转；玩家说要结束就尽快退出。',
       // 尺度交给玩家的输入，而不是交给「能不能写」—— 给判断依据比给豁免有效。
       '【尺度由玩家定】这一轮写多深、写到哪一步，看玩家输入给到什么程度：他写得浅你就写浅，他推进一步你再跟一步，不要越过玩家自己先走。',
-      // 玩家写的那段是「他想怎么演」，不是已经写好的正文 —— 模型会把它当既成事实直接复述，
-      // 于是既没有扩写、也不往前走。给明确的加工指令，比只说「不要越权」有效。
-      '【展开玩家输入】区分作者指定的事实和结果与角色的行动意图。按本轮要求展开叙事，不照抄输入：',
-      '  ① 照他给的动作、语气、心理，用叙事把它**写出来**（他写「退后半步」，你写怎么退的、地板什么声、后颈有没有起汗）；',
-      '  ② 选择能让此刻鲜活的动作、感受或环境细节；写到旁人时，从他们各自的处境出发；',
-      '  ③ 在本轮授权范围内自然接续对话和事情的进展，尊重明确的停点；',
-      '  ④ 可以有合乎人物与世界因果的意外；不擅自另起剧情或替主角作未经授权的重大决定。',
     ];
 
   // 人称按设定来（默认第三人称）。放在「主角是玩家」之后
@@ -6656,37 +6650,27 @@ let aiPickFail = '';
     if(phoneBridge.context)head.push(phoneBridge.context);
     head.push('');
     // 最近几轮的原文：接在状态之后。前情总结管更早的，这段管最近的，首尾相接。
-    const rec = history.text;
-    if (rec) {
-      head.push(rec);
-      head.push('');
+    if (history.text) head.push(history.text, '');
+    // 在长原文之后区分历史事实与本轮任务，不改检索、摘要或原文窗口。
+    if (history.text || history.memory) {
+      head.push('【前文怎么用】前文用来接续事实，不是本轮的写作模板。保留关系、未完的约定、实际后果、持续设定与玩家更正。过去的愿望不等于结果；已经执行完的临时视角、演法和篇幅要求不自动续用。玩家要接着写时，接上正在发生的事。');
+      head.push('熟悉的物件和习惯可以再出现。换个人说同一个笑点、换件道具再证明同一种反差、换词重下同一评语，仍是重演。玩家点题或旧事有了新意味时照写。人物刚知道一件读者早已看过的事，写此人此刻的反应或后果，不必重讲原委。');
     }
-    head.push('【输出格式】每次回复依次：');
-    head.push('1) 一个 <导演笔记> 块。**照下面这个模板逐项填，把冒号后面的空补上** —— 不要写成一段话，不要另起格式：');
     head.push('');
-    head.push('   <导演笔记>');
-    head.push('   ① 场景锚定：时间／地点／在场角色（只列真正在场的，不在场的不写）');
-    head.push('   ② 时间校验：这一轮距上一轮过了多久；「前天／昨天／今天」都要对得上');
-    head.push('   ③ 意图与边界：玩家这一轮要什么；哪件事我不能替他做决定');
-    head.push('   ④ 因果：谁做了什么 → 谁受影响 → 下一步自然怎么走（不是「剧情需要」怎么走）');
-    head.push('   ⑤ 角色与信息：简述关键人物此刻各自在意什么、实际表现与知情来源，区分角色猜测和已确认事实');
-    // 实测：模型自己编了「中戏严禁大一大二接戏、查出来记大过」这条校规，
-    // 然后在 140 多轮里反复引用，玩家每轮都先过一遍「这算不算违规」。
-    // 学生跟组、打杂、演小角色在现实中不违规 —— 别拿假禁令制造冲突。
-    head.push('  · **虚构禁令制造冲突** —— 不要给院校／公司／行业编一条并不存在的规矩（「大一严禁接戏」「擅自外出直接开除」），然后让人物反复拿它吓唬主角。你需要冲突，就在人物关系和具体处境里找，不要凭空立法。');
-    head.push('   ⑥ 写法核对：所选文风、本轮明确要求及事实权限是否协调');
-    head.push('   ⑦ 停点：本轮场景的自然停点，不预设收尾主体或句式');
-    head.push('      可以自然收束或停在进行中，不为交互硬加发问、义务或新考验。');
-    head.push('   </导演笔记>');
+    head.push(BLOCK_DEFAULTS.world);
     head.push('');
-    head.push('   七行都要有，每行一两句，整块不超过 400 字。**用中文写。** 制作备注只给简短结论，不展开内部推理，不写进叙事正文；有独立字段时只放独立字段。');
-    head.push('2) 正文只提交本轮可读的叙事，不输出变量JSON、制作备注、勘误、考据自证或字数占位说明；不为凑篇幅越过本轮意图与授权范围；');
-    head.push('3) 最后以 [行动选项] 开头，按下面的规则给出行动选项。');
-    // 工具通道：告诉它这一轮的正文不走普通回复，走 submit_story 的参数。
-    if (toolModeOf(s)) {
+    head.push('【展开玩家输入】区分作者指定的事实和结果与角色的行动意图。按整句分清背景、要演的部分和停点，转场指令不写成角色的念头或台词。');
+    head.push('「快进到」通常指定起点，第一幕直接落在那里；「写到……为止」指定终点，按要求写到那里再停。已交代为背景或明确跳过的事，不倒回补演；若玩家要看的正是过程，就把它写足。');
+    head.push('玩家点明要做什么，就尽早写到事情本身。把给定的言行和心理写活，不照抄指令。可以自然接续回应和有因果的意外，不擅自另起剧情或替玩家做重大决定。');
+    head.push('日常衔接能带过就带过，慢写可以细看一句话如何改变了两个人的谈兴、熟手如何找乐子，或感受怎样变化。动作已让人会意，不必再逐句解释心情；不靠添事、换场或拆碎惯常动作凑篇幅。');
+    head.push('拿不准的规格、数字不必硬填。叙述者不在正文里先写错再勘误，人物自己记错、改口另当别论。');
+    head.push('');
+    const toolMode = toolModeOf(s);
+    head.push(storyOutputFormat(toolMode ? 'tool' : 'text'));
+    if (toolMode) {
       head.push('');
   head.push('【提交方式】这一轮的内容通过 game 工具交上来：');
-  head.push('  · think —— 上面那七节的导演笔记');
+  head.push('  · think —— 按上面格式写导演笔记，不把笔记和标签夹进正文');
   head.push('  · game_content —— 这一轮的正文，完整写在里面');
   head.push('  · summary —— 本轮小结，严格三段式，总共 200~300 字：');
   head.push('      · 时间：游戏内日期 + 时段（「2010年9月30日 傍晚至夜间」）');
@@ -6702,15 +6686,6 @@ let aiPickFail = '';
       head.push('');
       head.push(BLOCK_DEFAULTS.anti);
     }
-
-      // 实测：玩家抱怨「每轮大家都看着主角，等他下决定」。根因不是结尾怎么写，
-      // 是模型默认把主角当成世界的中心。这里从「世界怎么运转」的层面拧回来 ——
-      // 只改收尾措辞是治症状，改这个才是治本。
-      head.push('');
-      head.push('【世界怎么运转】');
-      head.push('  · 其他人有自己的一摊事，不会一直盯着主角。他在场，别人照旧干自己的活；他不在场，世界照样转。');
-      head.push('  · 发生的事不总和主角有关 —— 有的消息跟他没关系，有的人根本不知道他是谁。');
-      head.push('  · 不要为了让主角有戏可演，就把所有人的注意力都调到他身上。');
 
       // 默认写作规则只有一个来源；自定义writer仍由applyBlockOverrides保留。
       head.push('');
