@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readingPrompt } from '../lib/sensory-prefs.mjs';
 import { createHarness } from './harness.mjs';
 
 const marker = '【落笔前，回到人物本身】';
@@ -14,6 +15,9 @@ function plan(text) {
   assert.equal(text.split(headings[0]).length,2,'只给一份导演模板');
   const rows = text.slice(start).split('\n',7).map(row => row.trim());
   assert.deepEqual(rows.map(row => row.split('：')[0]),headings);
+  assert.match(rows[1],/共同往事.*依据/);
+  assert.match(rows[5],/独特之处/);
+  assert.match(rows[6],/商量.*选项/);
   assert.match(rows[3],/有对白时.*说给谁.*听进/);
   assert.match(rows[4],/眼前.*细写.*顺势.*新意.*只记选中/);
   assert.doesNotMatch(rows[4],/能略过的是什么/);
@@ -61,6 +65,11 @@ function checkScene(sys) {
   assert.match(scene,/双方都懂.*新变化.*读者.*核对细节.*长话照说.*逐字/);
   assert.match(scene,/随口.*听的人.*回应.*下一句/);
   assert.match(scene,/兴致.*小事.*旧话题.*不硬凑问答/);
+  assert.match(sys,/物件.*方位.*一句.*定稿.*改口/);
+  assert.match(sys,/副词.*动作.*轻重/);
+  assert.match(sys,/当地日期.*赛果.*路线.*有把握/);
+  assert.match(sys,/空档.*生活.*共同往事.*主角.*承诺/);
+  assert.match(scene,/商量.*选项/);
   if(sys.includes(historyGuide)) {
     const memory=sys.slice(sys.indexOf(historyGuide),start);
     assert.match(memory,/旧事可以只影响.*旁白.*抢先/);
@@ -117,6 +126,7 @@ for (const toolMode of [false,true]) test('开局及连续两轮：快进可过�
     assert.doesNotMatch(reminder,/快进|按玩家指定的起点开场|慢写也从那里开始/);
     assert.match(reminder,/连贯.*这次想看的事/);
     assert.match(reminder,/旧事.*对方听.*顺着/);
+    assert.match(reminder,/定稿.*勘误/);
     assert.ok(!msg.includes(sceneGuide));
     assert.equal(sys.split('【职业生活】').length,2);
     assert.ok(!msg.includes('【职业生活】'));
@@ -227,4 +237,18 @@ for (const toolMode of [false,true]) test('重发重建当轮选材，单段重�
   assert.equal(e.requests.length,before+1); const rewrite=e.requests.at(-1);
   assert.match(rewrite.system,/只改写原文.*不推进剧情/);
   for(const x of [historyGuide,sceneGuide,headings[4],marker,'前一晚他寄走一张明信片。','待换旧版本。']) assert.ok(!JSON.stringify(rewrite).includes(x));
+});
+
+test('镜头组织与档位独立：不靠编动作、凑清单或固定次序写深，单段重写不加新任务',()=>{
+  for (const intensity of ['轻度','中度','浓厚']) {
+    const prefs={enabled:true,emotion:true,parts:{容貌:'偏爱',身姿:'重点'},intensity};
+    const q=readingPrompt(prefs), [daily,adult]=q.split('【成人审美范围】');
+    assert.match(daily,/细看.*顺序/); assert.match(adult,/偏好.*取景.*次序/);
+    assert.match(adult,/为特写.*不适.*动作/);assert.ok(adult.includes('局部审美·'+intensity));
+    if(intensity==='浓厚'){
+      assert.match(adult,/一小段的主体.*静止.*写深/);
+      assert.doesNotMatch(adult,/衣料的垂落与贴合.*再接回原来的话头/);
+    }
+    for(const x of [readingPrompt(prefs,true),readingPrompt({...prefs,enabled:false}),readingPrompt({...prefs,parts:{}})])assert.doesNotMatch(x,/偏好决定取景/);
+  }
 });

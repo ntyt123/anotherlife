@@ -15891,6 +15891,8 @@ function toggleFans(npc) {
               return '';
             })();
 
+            const full = Number(dcfg?.recentRounds) || Number(o.every) || 10;
+            const total = Math.max(0, Math.min(60, Math.floor(Number(dcfg?.storyOpts?.分层回看) || 0)));
             const num = (f, label, max) =>
               h(Field, {
                 key: f,
@@ -15943,9 +15945,36 @@ function toggleFans(npc) {
                     upd({ config: cfg });
                     run(call('saveConfig', { config: cfg }, gameId));
                   },
-                })
+                }),
+                h('div', { className: 'sim-field' },
+                  h('label', null, '分层回看总轮数'),
+                  h('input', {
+                    type: 'number', min: 0, max: 60, step: 1, 'aria-label': '分层回看总轮数',
+                    key: 'lookback:' + total, defaultValue: String(total), disabled: busy,
+                    onBlur: async (ev) => {
+                      const field = ev.target;
+                      const value = Math.max(0, Math.min(60, Math.floor(Number(field.value) || 0)));
+                      field.value = String(value);
+                      if (value === total) return;
+                      const storyOpts = { ...dcfg?.storyOpts, 分层回看: value };
+                      try {
+                        const saved = await run(call('saveConfig', { config: { storyOpts } }, gameId));
+                        if (activeGameRef.current !== gameId) return;
+                        if (saved?.config?.storyOpts?.分层回看 !== value) throw Error('未收到保存确认');
+                        setDraft(d => d && ({...d, config:{...d.config, storyOpts:{...d.config?.storyOpts, 分层回看:value}}}));
+                      } catch (error) {
+                        if (activeGameRef.current !== gameId) return;
+                        field.value = String(total);
+                        setErr('分层回看保存失败：' + msg(error));
+                      }
+                    },
+                  }),
+                )
               ),
-              h('div', { className: 'sim-hint' }, '1–60：正文请求带最近指定轮数的原文。0：按总结频率取最近 N 轮。关闭前文的回复不发送。'),
+              h('div', { className: 'sim-hint' }, '原文取最近 1–60 轮，填 0 跟随总结频率。分层总数含原文，填 0 或不大于原文轮数时关闭。关闭前文的回复不发送。'),
+              h('div', { className: 'sim-hint' },
+                total > full ? '当前：最近 ' + full + ' 轮原文，再往前 ' + (total-full) + ' 轮保留玩家原话，叙事优先用已有摘要。' : '例：原文填 3、总数填 10，前 7 轮保留玩家原话，叙事优先用已有摘要。',
+                '缺少合格小结会回退原文，实际长度可能增加。离开输入框时保存，不额外调用模型。'),
 
               h(
                 'div',
@@ -17163,7 +17192,8 @@ function thinkDrifted(t) {
               'ctx',
               '上下文与记忆',
               '基线 ' + String(rules.baseline || '').split(',').filter(Boolean).length + ' 项 · 附带 ' +
-                ((Number(dcfg.recentRounds) > 0 ? dcfg.recentRounds : (dcfg.summaryOpts && dcfg.summaryOpts.every) || 10)) + ' 轮',
+                ((Number(dcfg.recentRounds) > 0 ? dcfg.recentRounds : (dcfg.summaryOpts && dcfg.summaryOpts.every) || 10)) + ' 轮' +
+                (Number(dcfg.storyOpts?.分层回看) > (Number(dcfg.recentRounds) || Number(dcfg.summaryOpts?.every) || 10) ? ' · 分层共 ' + Math.min(60, Number(dcfg.storyOpts.分层回看)) + ' 轮' : ''),
               h('div', { className: 'sim-card' },
                 h('div', { style: { fontWeight: 600, marginBottom: 8 } }, '注入规则'),
                 h('div',{className:'sim-hint'},'以下两项需点底部「保存设定」。其他记忆参数单独生效。'),

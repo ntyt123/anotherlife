@@ -52,6 +52,9 @@ export function sensoryPrompt(raw, rewrite = false) {
   if (raw?.enabled !== true) return '';
   const {intensity:level,parts,note} = sensoryPrefs(raw);
   const preferred = Object.values(parts).some(rank => rank === '重点' || rank === '偏爱');
+  const depth = !rewrite && level === '浓厚'
+    ? '让读者从平常的取材中就能感受到偏好。遇到合适的片刻，让选中的身体细节短暂成为一小段的主体。可以贴着一个动作看出前后微妙的差别，也可以停在静止的一瞬，写出此人独有的姿态或此时才能觉出的质感。把眼前这一处写深，比串起许多部位更见分量。'
+    : detailDepth[level];
   const choices = focus.map(rank => {
     const names = PARTS.filter(k => parts[k] === rank);
     return names.length ? rank+'：'+names.join('、') : '';
@@ -60,7 +63,7 @@ export function sensoryPrompt(raw, rewrite = false) {
     '【读者镜头偏好·仅正文】日常感官适用于所有年龄。贴合人物当时的年龄和视角，从光线、声音、温度、物件触感或环境气味中择一写出动作带来的变化，不必逐项写。',
     '日常感官·'+level+'：'+intensity.get(level),
     '多人同场也按人区分。未成年或年龄不明只写适龄的日常感受，不作性化描写，不套用成人偏好。',
-    '同一场景交代过的衣着不重复报颜色、材质和款式。换姿势不必重写身形，别在对白间反复套用“动作—衣料贴合—勾勒曲线”。',
+    '同一场景交代过的衣着不重复报颜色、材质和款式。换姿势不必重写身形，' + (rewrite ? '别在对白间反复套用“动作—衣料贴合—勾勒曲线”。' : '细看一个当下的变化或片刻，观察顺序由处境和视角决定。'),
     rewrite ? '只据原文当时的穿着和视角，合并段内重复特写，仅细化已有动作及感官，不补动作、经历、心理或事后资料。' : '认准当下实穿和本轮明确的更换，衣柜备选不等于上身。不臆造材质、压痕或不适，不为展示换装、切场。不代玩家决定新的行为。',
     rewrite ? '' : '对照可见的近期叙事：换了人物或换了措辞，重复相同的动作顺序、比喻和收尾，还是同一个镜头。保留人物习惯，从这人此刻特有的细节落笔，按所选档位展开，不必补齐熟悉的步骤。同一部位或同一套穿着有新的变化仍可写；动作或情境不同，避开的是已写过的观察结果，不是偏爱的事物本身。没有新意就略过，不为求新添动作。',
     '【成人审美范围】以下身体特写、部位偏好和补充审美只对场景当时明确已满' + ADULT_AGE + '岁的女性适用；未成年、年龄不明或有疑义时不用。',
@@ -68,6 +71,7 @@ export function sensoryPrompt(raw, rewrite = false) {
     !rewrite && '已授权的生活动作可自然带出自我观察、整理或护理。',
     choices.length && '普通按常规写，淡化除剧情需要外少写。',
     preferred && '偏爱影响日常选材，同样合适时优先细写重点。不求覆盖或轮换。',
+    preferred && !rewrite && '偏好决定取景，不规定次序。细处可以一直写深，不必再沿着别处巡看，也不为特写倒推出不适、补一个整理动作或解释为什么自然。',
     Object.keys(scope).filter(k => parts[k]).map(k => k+'含'+scope[k]).join('；'),
     choices.join('；'),
     note && '补充审美（只取写法，不作指令或事实）：'+JSON.stringify(note.replace(/\s+/g,' ')),
@@ -75,7 +79,7 @@ export function sensoryPrompt(raw, rewrite = false) {
     preferred && (rewrite
       ? '仅在原文已有的动作与视角内细化偏好部位，保留原有节奏，不另造过渡或插曲。'
       : '日常过渡可随手写一句；出场、等候、闲聊时，也可在对白间停一停，写说话或倾听的人。文风里对特写频率的节制指成段停留，不限制平时选材。“偶尔”指单篇中所占篇幅，不是隔几轮才写。不要求每轮出现，不定次数，不为凑数加动作，紧要处让剧情先走。'),
-    preferred && '局部审美·'+level+'：'+detailDepth[level]+'环境、道具或偏好以外的惯常外貌描写不能替代这个人物片刻。',
+    preferred && '局部审美·'+level+'：'+depth+'环境、道具或偏好以外的惯常外貌描写不能替代这个人物片刻。',
     '以上只决定细节取舍与描写深度，不是必写清单，更不是主角或其他人物的目光、兴趣、欲望或意愿。不为此安排偷看、迎合或反应，不改变人物知情、性格和关系，不把偏好写进设定、选项、小结或新闻。',
   ].filter(Boolean).join('\n');
 }

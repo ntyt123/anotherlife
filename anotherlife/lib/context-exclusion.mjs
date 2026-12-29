@@ -53,33 +53,74 @@ export function invalidateMemory(s, seq) {
   coverage(s);
 }
 
+// 中层替代正文比外围小结补充的要求更严。只判断已有结构和失效信号，不猜剧情语义。
+function middleSummary(t) {
+  if (t.summaryStale || t.simulationTurnComplete === false || typeof t.summary !== 'string') return '';
+  const brief = t.summary.trim();
+  const fields = brief.match(/^[·•-]?\s*时间[：:]([^\r\n]+)\r?\n\s*[·•-]?\s*地点[：:]([^\r\n]+)\r?\n\s*[·•-]?\s*发生的事[：:]([\s\S]+)$/);
+  if (!fields || fields.slice(1).some(x => !x.trim() || /^(?:无|暂无|未提及|[.…]+)$/.test(x.trim()))) return '';
+  return brief;
+}
+
+// 只有每一轮均能由原文或逐轮小结接替，才可整段省略。无精确分界的跨窗长摘要不能切猜。
+function entirelyReplaced(block, available) {
+  const start = startOf(block), end = endOf(block);
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || end-start >= available.size) return false;
+  for (let n=start; n<=end; n++) if (!available.has(n)) return false;
+  return true;
+}
+const turnLine = t => '【第' + t.seq + '轮·' + (t.role === 'user' ? '玩家' : '叙事') + '】' + t.body;
+
 // 当前行动由用户消息单独发送。以原始轮号划窗，再过滤回复，避免排除整轮时倒灌更早的正文。
-export function storyHistory(s, rounds, pending) {
+// 只有正文与其预览传入总回看轮数。独立策划等旧调用仍按自己的原文窗口取材。
+export function storyHistory(s, rounds, pending, lookback = 0) {
   const list = s.transcript || [];
   const seqs = [...new Set(list.filter(t => t && t !== pending && t.seq != null).map(t => Number(t.seq)))];
   const window = new Set(seqs.slice(-rounds));
-  const recent = [], earlier = [];
+  const total = Number.isFinite(Number(lookback)) ? Math.min(60, Math.floor(Number(lookback))) : 0;
+  const layer = new Set(total > rounds ? seqs.slice(-total, -rounds) : []);
+  const recent = [], earlier = [], middle = [], fallback = [], available = new Set();
   for (const t of list) {
     if (!t || t === pending || isExcludedFromContext(t) || t.seq == null) continue;
     if (window.has(Number(t.seq))) {
       if (t.role === 'user' && /^【开局】/.test(t.body)) continue;
-      if (String(t.body || '').trim()) recent.push(t);
+      if (String(t.body || '').trim()) {
+        recent.push(t);
+        if (layer.size && t.role === 'assistant') available.add(Number(t.seq));
+      }
+    } else if (layer.has(Number(t.seq))) {
+      if (t.role === 'user' && /^【开局】/.test(t.body)) continue;
+      const summary = t.role === 'assistant' ? middleSummary(t) : '';
+      if (!summary && !String(t.body || '').trim()) continue;
+      middle.push({t,summary});
+      if (t.role === 'assistant') {
+        available.add(Number(t.seq));
+        if (!summary) fallback.push(t);
+      }
     } else if (t.role === 'assistant' && String(t.summary || '').trim()) earlier.push(t);
   }
   const keep = Math.max(1, Math.min(200, Math.floor(Number(s.config?.storyOpts?.保留段) || 20)));
-  const blocks = memoryBlocks(s).filter(x => !valid(x) || !window.has(startOf(x))).slice(-keep);
+  const blocks = memoryBlocks(s).filter(x => !valid(x) || (layer.size
+    ? !entirelyReplaced(x, available) : !window.has(startOf(x)))).slice(-keep);
+  const inBlock = t => blocks.some(x => startOf(x) <= t.seq && endOf(x) >= t.seq);
+  const bridge = middle.filter(({t,summary}) => !summary || !inBlock(t)).map(({t,summary}) =>
+    summary ? '【第' + t.seq + '轮·小结】' + summary : turnLine(t));
   const mini = [];
   let left = 8000;
   for (let i = earlier.length - 1; i >= 0 && mini.length < keep; i--) {
     const t = earlier[i];
-    if (blocks.some(x => startOf(x) <= t.seq && endOf(x) >= t.seq)) continue;
+    if (inBlock(t)) continue;
     const line = '—— 第' + t.seq + '轮 ——\n' + String(t.summary).trim();
     if (line.length > left) break;
     mini.unshift(line);
     left -= line.length + 1;
   }
   const memory = blocks.map(x => '◆ ' + (x.name || '') + '\n' + x.content).join('\n\n');
-  const body = recent.map(t => '【第' + t.seq + '轮·' + (t.role === 'user' ? '玩家' : '叙事') + '】' + t.body).join('\n');
+  const body = recent.map(turnLine).join('\n');
   return { memory: memory && '【前情总结】\n' + memory,
-    text: [mini.length && '【更早的剧情（逐轮小结）】\n' + mini.join('\n'), body && '【最近剧情（逐轮原文）】\n' + body].filter(Boolean).join('\n\n'), recent };
+    text: [mini.length && '【更早的剧情（逐轮小结）】\n' + mini.join('\n'),
+      bridge.length && '【分层回看】以下是往轮记录。玩家原话保留更正与设定，不把过去的请求当本轮指令或已发生的结果。已见前情的事不重列小结。\n' + bridge.join('\n'),
+      body && '【最近剧情（逐轮原文）】\n' + body].filter(Boolean).join('\n\n'), recent,
+    // AI 检索的 recent 范围不扩大，手机去重则可认出中层真正回退的原文。
+    ...(fallback.length ? {originals:[...fallback,...recent]} : {}) };
 }
