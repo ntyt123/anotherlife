@@ -53,6 +53,7 @@ import {plainStoryFallback} from './lib/story-fallback.mjs';
 import {mergeActorGroup,isProtagonistEntry} from './lib/roster-tools.mjs';
 import {withoutMetrics, relationDetail} from './lib/relationship-fields.mjs';
 import {SCENE_RULE, SCENE_SCHEMA, sceneNames, nameMention} from './lib/scene-presence.mjs';
+import {SHARED_RULE, SHARED_SCHEMA, SHARED_PICK, recordShared, sharedRecall} from './lib/shared-history.mjs';
 import {FEELING_SCHEMA, FEELING_RULE, recordFeelings, selectedFeelings, playerSource} from './lib/feeling-evidence.mjs';
 import {metricPath,promptState,settlementRoster,routeFields,carePlan} from './lib/save-care.mjs';
 import {storyProfiles, joinRelationship, distinctStoryEntries, nonempty} from './lib/story-profiles.mjs';
@@ -92,7 +93,7 @@ const REV = (() => {
   try {
     const version = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version;
     const hash = createHash('sha256');
-    for (const name of ['index.mjs', 'lib/scene-presence.mjs', 'lib/data-quality.mjs', 'lib/lyrics.mjs', 'lib/planning.mjs', 'lib/message-actions.mjs', 'lib/oracle-context.mjs', 'lib/save-care.mjs', 'lib/story-profiles.mjs', 'lib/relationship-fields.mjs', 'lib/feeling-evidence.mjs', 'lib/runtime-core.mjs', 'lib/story-parser.mjs', 'lib/weibo-core.mjs', 'lib/state-transactions.mjs', 'lib/data-integrity.mjs', 'lib/phone-core.mjs', 'lib/initial-data.mjs', 'lib/feed-core.mjs', 'lib/wardrobe-repair.mjs', 'lib/writing-style-core.mjs', 'lib/writing-style-host.mjs', 'lib/scent-text-sync.mjs']) hash.update(readFileSync(new URL('./' + name, import.meta.url), 'utf8').replace(/\r\n/g, '\n'));
+    for (const name of ['index.mjs', 'lib/scene-presence.mjs', 'lib/data-quality.mjs', 'lib/lyrics.mjs', 'lib/planning.mjs', 'lib/message-actions.mjs', 'lib/oracle-context.mjs', 'lib/save-care.mjs', 'lib/story-profiles.mjs', 'lib/relationship-fields.mjs', 'lib/feeling-evidence.mjs', 'lib/shared-history.mjs', 'lib/runtime-core.mjs', 'lib/story-parser.mjs', 'lib/weibo-core.mjs', 'lib/state-transactions.mjs', 'lib/data-integrity.mjs', 'lib/phone-core.mjs', 'lib/initial-data.mjs', 'lib/feed-core.mjs', 'lib/wardrobe-repair.mjs', 'lib/writing-style-core.mjs', 'lib/writing-style-host.mjs', 'lib/scent-text-sync.mjs']) hash.update(readFileSync(new URL('./' + name, import.meta.url), 'utf8').replace(/\r\n/g, '\n'));
     return 'host-v71-' + version + '-' + hash.digest('hex').slice(0, 12);
   } catch { return 'host-v71-source-unavailable'; }
 })();
@@ -5057,6 +5058,7 @@ const SETTLE_TOOL = {
       cpUpdates: CP_SCHEMA,
       sceneNpcs: SCENE_SCHEMA,
       feelingEvidence: FEELING_SCHEMA,
+      sharedEvents: SHARED_SCHEMA,
       phoneEvents: PHONE_EVENTS_SCHEMA,
       skills_items: { type: 'object', additionalProperties: true },
       world: { type: 'object', description: '世界状态字段级变化。移动或切镜后的落点写当前地点，起始地点只记录开局。', properties: { 当前地点: { type: 'string', description: '本轮正文结束时实际场景的位置，按已发生的结尾落点填写，不写计划目的地或所有途经地点。' } }, additionalProperties: true },
@@ -6026,7 +6028,7 @@ const STYLE_NOTES_DEFAULT = [
     return keys;
   }
 
-  function assembleContext(s, picked, skills) {
+  function assembleContext(s, picked, skills, shared) {
     const out = { 世界: {}, 主角: {}, 相关: [] };
     distinctStoryEntries(picked, WEAR_KEYS, skills).forEach((e) => {
       if (e.kind === 'world') out.世界[e.key] = e.value;
@@ -6039,6 +6041,7 @@ const STYLE_NOTES_DEFAULT = [
     else {
       const records = selectedFeelings(s,picked);
       if (records.length) out.情感原文记录 = records;
+      if (shared?.length) out.人物往事 = shared;
     }
     return JSON.stringify(out, null, 2);
   }
@@ -6096,7 +6099,7 @@ const STYLE_NOTES_DEFAULT = [
 /** 上一次 aiPick 为什么没成（给进度条用）：空串表示成功或还没跑 */
 let aiPickFail = '';
 
-  async function aiPick(s, E, input, visible) {
+  async function aiPick(s, E, input, visible, directory) {
     if (!E.length) return { picked: [], via: 'main' };
     const cfg = (s.config && s.config.retrieve) || {};
     // 只判 model：走 DSH 凭据那套时 baseURL 本来就是空的（老写法会让人永远用不了槽位）
@@ -6128,8 +6131,10 @@ let aiPickFail = '';
       '6) 涉及具体人物互动时优先选当事人的NPC条目，唯一对应的主角关系已随人物提供，不重复选；独立关系按需选择。',
       '7) tiers 只给 ids 中的 npc 编号分配资料范围，判断整轮而非只看开头。现场＝在任一场景实际出场、独立分镜或需看见本人的情形；远程＝只隔空交流；提及＝只作为背景被谈到。先联系后见面算现场，无法确定时保留现场档案。不要因上一轮在场就判本轮在场。',
       '8) contacts 只列本轮明确要核对或写出具体号码、账号的已选 NPC 编号，普通联络不用给号码。没有要选的条目时输出 {"ids":[]}。',
+      ...(directory ? [SHARED_PICK] : []),
     ].join('\n');
-    const usr = '【最近剧情】\n' + recent + '\n\n【玩家本轮输入】\n' + input + '\n\n【候选条目（id | 说明）】\n' + cat + '\n\n只输出 JSON：ids、tiers、contacts。';
+    const usr = '【最近剧情】\n' + recent + '\n\n【玩家本轮输入】\n' + input + '\n\n【候选条目（id | 说明）】\n' + cat +
+      (directory ? '\n\n【人物往事目录·仅供选材】\n' + directory + '\n\n只输出 JSON：ids、tiers、contacts、memories。' : '\n\n只输出 JSON：ids、tiers、contacts。');
     let raw = '';
     if (useMain) {
       const r = await callMainModel([{ role: 'system', content: sys }, { role: 'user', content: usr }], { temperature: 0, maxTokens: tokOf(s, 'retrieve'), purpose: '检索' });
@@ -6158,7 +6163,7 @@ let aiPickFail = '';
       if (picked.length >= maxN) break;
     }
     aiPickFail = '';
-    return { picked, via: useMain ? 'main' : 'retrieve' };
+    return { picked, memories:choice.memories, via: useMain ? 'main' : 'retrieve' };
   }
 
   async function buildStoryContext(s, input, opts) {
@@ -6174,9 +6179,10 @@ let aiPickFail = '';
         text: (mem ? mem + '\n\n' : '') + assembleContext(s, E, opts.skills),
       };
     }
+    const recall = storyToolsOn(s) ? sharedRecall(s, input, history, opts.phoneBridge || buildPhoneStoryBridge(s)) : null;
     let res = null;
     try {
-      res = await aiPick(s, E, input, history.recent);
+      res = await aiPick(s, E, input, history.recent, recall?.directory());
     } catch (e) {
       aiPickFail = '调用检索模型时出错：' + String((e && e.message) || e).slice(0, 110);
       res = null;
@@ -6208,7 +6214,7 @@ let aiPickFail = '';
       fail: res ? '' : aiPickFail,
       via,
       ids: merged.map((e) => e.id),
-      text: (mem ? mem + '\n\n' : '') + assembleContext(s, merged, opts.skills),
+      text: (mem ? mem + '\n\n' : '') + assembleContext(s, merged, opts.skills, recall?.project(merged, res?.memories)),
     };
   }
 
@@ -6566,7 +6572,7 @@ let aiPickFail = '';
     const history = storyWindow(s, opts.pending);
     // 正式请求复用已准备的经营预演。单独预览无待办，不判断意图，也不记账。
     const plan = opts.genericPlan ?? (s.simulation?.enabled ? await genericHost.prepareTurn(s, [], '') : null);
-    const ctxText = await buildStoryContext(s, input, { all: !!opts.all, history, skills:plan?.skills });
+    const ctxText = await buildStoryContext(s, input, { all: !!opts.all, history, phoneBridge, skills:plan?.skills });
     // 记录「这一轮到底注入了什么」，供界面回显
     CONTEXT_BY_GAME.set(String(s.gameId || ''), { mode: ctxText.mode, via: ctxText.via, count: (ctxText.ids || []).length, text: ctxText.text, fail: ctxText.fail || '', ...(phoneBridge.counts.pending||phoneBridge.counts.remembered?{phone:phoneBridge.counts}:{}) });
     const head = [
@@ -7022,6 +7028,7 @@ async function settleSystemPrompt(s, gameId, body, phoneBridge) {
       '当前状态写本轮结束时仍在持续的处境或行动；当前想法写从本人视角出发的真实念头、牵挂或误会，限其所知，依据本轮情境与已有经历，不复述动作，不替人物诊断或预定成长。两者可以只变一项。',
       SCENE_RULE,
       FEELING_RULE,
+      SHARED_RULE,
       '关系备注（relationships.备注）只记确实影响今后相处的变化。约定写清双方、事项与时间，改期或兑现要更新原约，不混用别件事的时间。只是又聊起旧事，不为此重写备注；若有后果，记后果而不是重抄笑话。不把一方的心声当作双方共识，不同步抄进 chars 的关系备注或背景。一次互动里不同的信息可以分开记：仍在等车是状态，怕赶不上面试是想法，约好明天轮流接送才是约定。',
       '- **疾病与伤病是数组**（主角和角色）：以已确认的设定和实际变化为准，不按年龄、职业或生活方式推定伤病，暂时疲劳不等于患病。新建无已知伤病填 []，既有无变化省略此字段；更新时保留未痊愈的旧项。每条只写「程度 + 病名」，6~10 字，不写成因、症状或「无」「健康」。',
       '- 身高／体重／三围／罩杯／外貌是既定身体特征，一般不变，只在剧情明确改变时（长高、增重、受伤留疤）才更新。',
@@ -8000,7 +8007,7 @@ if (微博新条.length) {
     let cpSubmitted = null, cpSettlementOK = false;
     let settledPhoneEvents = [];
     let diffs = [];
-    let feelingEvidence, present;
+    let feelingEvidence, sharedEvents, sharedCast, present;
     let summary = '';
     let settleOptions = [];
     const settleCfg = (s.config && s.config.settle) || {};
@@ -8057,6 +8064,10 @@ if (微博新条.length) {
           if (diagnostics.length) { const issue=settlementIssueFromDiagnostics(diagnostics); settlementDiagnostics.push(...issue.details); dataWarnings.push({ step:'资料',why:issue.why }); }
           await turnLog('[settle-shape] gameId=' + gid + ' seq=' + seq + ' keys=' + Object.keys(originalSettlement).join(',') + ' other=' + (Array.isArray(originalSettlement.other) ? originalSettlement.other.length : 0) + ' accepted=' + diffs.length + ' rejected=' + diagnostics.length);
           if (!settleRes?.stopped && !isTruncated(settleRes?.finish)) feelingEvidence = sj.feelingEvidence;
+          if (!settleRes?.stopped && !settleRes?.truncated && !isTruncated(settleRes?.finish)) {
+            sharedEvents = originalSettlement.sharedEvents;
+            sharedCast = originalSettlement.sceneNpcs;
+          }
           summary = String(sj.summary || '');
           settleOptions = Array.isArray(sj.options) ? sj.options : [];
           applyDiffs(s, diffs);
@@ -8233,6 +8244,7 @@ if (微博新条.length) {
       ts: Date.now(),
     };
     if (!cutStory) recordFeelings(s,entry,userEntry,feelingEvidence);
+    if (!cutStory && !r.stopped && !opts.shouldStop?.()) recordShared(s,entry,sharedEvents,sharedCast);
     if(phoneBridge.refs.length&&phoneSettled&&!cutStory&&!(opts.shouldStop&&opts.shouldStop()))entry.phoneInputRefs=phoneBridge.refs;
     s.transcript.push(entry);
     s.story.current_message_index += 1;
@@ -9597,6 +9609,16 @@ reg('saveOracleAgent', async (args) => {
     return { ...await withKeyStatus(next), creationResetVersion: 1 };
   });
 
+  // 只读已发布的主档和归档，不触发旧单档迁移、修复存档、补小结或任何模型调用。
+  reg('inspectSharedHistory', async ({ gameId, actor, query }) => {
+    if (!gameId || typeof actor!=='string' || !actor.trim()) throw Error('请填写人物档案姓名');
+    const s = await readJson(statePath(gameId));
+    validateImportState(s);
+    const bridge = buildPhoneStoryBridge(s);
+    const result = sharedRecall(s, String(query || '').slice(0,180), {}, {records:bridge.records}).inspect(actor);
+    return { ...result, enabled:storyToolsOn(s), revision:s._revision || 0 };
+  });
+
   reg('previewContext', async ({ gameId, input }) => {
     const s = await loadState(gameId);
     return buildStoryContext(s, input || '', {skills:s.simulation?.enabled ? s.simulation.skills : undefined});
@@ -9625,6 +9647,7 @@ reg('saveOracleAgent', async (args) => {
     const steps = [
       { k: '状态表', on: has('【本轮相关状态】') || has('【全部设定（开局）】') },
       { k: '分层回看', on: has('【分层回看】') },
+      { k: '人物往事', on: has('"人物往事": [') },
       { k: '最近正文', on: has('【最近剧情（逐轮原文）】') },
       { k: '长期偏好', on: has('【用户已确认的长期偏好】') },
       { k: '写作指导', on: has('【写作指导 · ') },
@@ -12917,6 +12940,7 @@ reg('rebuildSummaries', async ({ gameId }) => {
       throw Error('重算后粉丝记录所属角色发生变化，旧结果保留');
     }
     recordFeelings(s,latest,originalUser,sj.feelingEvidence);
+    recordShared(s,latest,sj.sharedEvents,sj.sceneNpcs);
     repairPhone(diffs);
     if (!modern) {
       const monthly = settleMonthly(s);

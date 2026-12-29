@@ -6671,7 +6671,7 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
             setSettingPage('常规'); setWritingVisited(false); setPendingRules({}); setRulesSaved(false);
             setTokenNote(null); tokenQueue.current = null;
             setSensoryEdit(null); sensoryQueue.current = null;
-            setMaintenanceNote(''); setStInfo(null); setSnaps([]); setSlotPick({});
+            setMaintenanceNote(''); setStInfo(null); setSnaps([]); setSlotPick({}); setHistoryCheck({});
           }, [gameId]);
           React.useEffect(() => {
             if (!rulesSaved) return;
@@ -6695,6 +6695,7 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
           if(creationRequestRef.current.gameId!==gameId)creationRequestRef.current={gameId,id:creationRequestRef.current.id+1};
           const [psName, setPsName] = React.useState('');
           const [presets, setPresets] = React.useState([]);
+          const [historyCheck, setHistoryCheck] = React.useState({});
           const [ctxIn, setCtxIn] = React.useState('');
           const [ctxOut, setCtxOut] = React.useState('');
           const [ctxMeta, setCtxMeta] = React.useState('');
@@ -15910,14 +15911,13 @@ function toggleFans(npc) {
                 h(Btn, { primary: 当前档 === '均衡', onClick: () => applyPreset('均衡') }, '均衡'),
                 h(Btn, { primary: 当前档 === '全量', onClick: () => applyPreset('全量') }, '全量'),
               ),
-              // 下面四项只在「合并」时用到；开了检索之后段数到不了阈值，它们基本不会触发。
+              // 合并和人物往事独立；场景句数属于普通分段总结。
               h('details', { className: 'sim-fold', style: { marginTop: 4 } },
                 h('summary', null, '合并与段长'),
                 h('div', { className: 'sim-fold-body' },
-                  h('div', { className: 'sim-grid' }, num('mergeAt', '小结超过几段就合并', 2000), num('keepTail', '合并时保留最近几段', 60), num('段句数', '每段小结最多几句', 30), num('合并比例', '合并时保留原文百分比', 90)),
+                  h('div', { className: 'sim-grid' }, num('mergeAt', '小结超过几段就合并', 2000), num('keepTail', '合并时保留最近几段', 60), num('段句数', '每个场景最多几句', 30), num('合并比例', '合并时保留原文百分比', 90)),
                   h('div', { className: 'sim-hint', style: { marginTop: 4 } },
-                    '开了「正文生成可查过往原文」之后，合并基本不会发生 —— 段数到不了阈值。' +
-                    '这几项只在关掉检索、想靠合并压缩前情时才用得上。'
+                    '合并看段数阈值，与人物往事开关无关。场景句数用于分段总结，不是整段的总句数。'
                   ),
                 ),
               ),
@@ -15983,19 +15983,24 @@ function toggleFans(npc) {
                   h('input', {
                     type: 'checkbox',
                     style: { flex: '0 0 auto', width: '15px', minWidth: '0', height: '15px', margin: 0, padding: 0, accentColor: 'var(--sim-ac)' },
-                    checked: !!(dcfg && dcfg.storyTools),
-                    onChange: (e) => {
-                      const cfg = Object.assign({}, dcfg);
-                      cfg.storyTools = !!e.target.checked;
-                      upd({ config: cfg });
-                      run(call('saveConfig', { config: cfg }, gameId));
+                    checked: !!dcfg?.storyTools, disabled: busy, 'aria-label':'正文生成可查过往原文',
+                    onChange: async (e) => {
+                      const storyTools = !!e.target.checked;
+                      try {
+                        const saved = await run(call('saveConfig', { config: {storyTools} }, gameId));
+                        if (activeGameRef.current !== gameId) return;
+                        if (saved?.config?.storyTools !== storyTools) throw Error('未收到保存确认');
+                        setDraft(d => d && ({...d,config:{...d.config,storyTools}}));
+                      } catch (err) {
+                        if (activeGameRef.current === gameId) setErr('往事检索保存失败：' + msg(err));
+                      }
                     },
                   }),
                   h('span', { style: { flex: '1 1 auto', minWidth: 0 } }, '正文生成可查过往原文'),
                 ),
                 h('div', { className: 'sim-hint', style: { marginTop: 4 } },
-                  '打开后前情只给最近 N 段，更早的由模型按需检索（每轮最多查 2 次）。' +
-                  '前情大小恒定，几万轮也不会撑爆上下文；代价是每轮可能多一两次模型调用。'
+                  '打开后，从本局旧正文找出人物往事，给本轮检索模型一份短目录，随选人一起挑原句。普通生成和整轮重发可用，增加少量输入，不另发模型请求。' +
+                  '前情段数、最近原文和手机记忆仍按原设置。旧档无需重跑，可在「存档 → 人物往事」免费核对。'
                 )
               ),
               h(
@@ -16584,6 +16589,20 @@ function thinkDrifted(t) {
             h(Btn,{primary:rulesDirty,disabled:busy||!rulesDirty,onClick:saveRules},'保存设定'));
           const maintenance = qualityReport?.maintenance;
           const locked = busy || qualityBusy || dataRepairBusy || legacyBusy;
+          const check = historyCheck.gameId===gameId ? historyCheck : {};
+          const changeCheck = patch => setHistoryCheck({gameId,actor:check.actor,query:check.query,...patch});
+          async function inspectHistory() {
+            if (locked || check.loading || !check.actor?.trim()) return;
+            changeCheck({loading:true});
+            try {
+              const r=await call('inspectSharedHistory',{actor:check.actor.trim(),query:check.query || ''},gameId);
+              if (activeGameRef.current!==gameId) return;
+              const result='找到 '+r.count+' 条线索，显示 '+r.lines.length+' 条。'+(r.lines.length?'':'请检查姓名、原文和「作为前文」开关。');
+              changeCheck({result,lines:r.lines,revision:r.revision});
+            } catch (error) {
+              if (activeGameRef.current===gameId) changeCheck({result:'核对未完成：'+msg(error)});
+            }
+          }
           async function legacyAction(name,question) {
             if (locked || !await ask(question) || activeGameRef.current!==gameId) return;
             setLegacyBusy(true); setBusy(true); setMaintenanceNote('处理中…');
@@ -17345,6 +17364,18 @@ function thinkDrifted(t) {
                 h(Btn, { disabled: busy, onClick: exportStory }, '📄 导出正文'),
               )
             ),
+              ),
+              group('sharedHistory','人物往事','只读 · 不调用模型',
+                h('p',{className:'sim-hint'},'新旧存档都从可用原文按需重建，不改存档，无需重算。这里包括近期原文，不等于本轮实际注入。旧文线索不证明两人共同知情；跨日以片段为准。'),
+                h('p',{className:'sim-hint'},state.config?.storyTools?'正文检索已开启。':'正文检索未开启。到「记忆 → 上下文与记忆 → 剧情总结」打开「正文生成可查过往原文」。'),
+                h('div',{className:'sim-grid'},
+                  ...[['actor','人物档案姓名'],['query','关键词或日期（可选）']].map(([k,label])=>
+                    h('label',{className:'sim-field',key:k,style:{minWidth:0}},label,
+                      h('input',{className:'sim-in','aria-label':label,style:{width:'100%',minWidth:0,boxSizing:'border-box'},disabled:check.loading,maxLength:180,
+                        value:check[k]||'',onChange:e=>changeCheck({[k]:e.target.value})})))),
+                h(Btn,{disabled:locked||!!check.loading||!check.actor?.trim()||!!state.recoveryInfo,onClick:inspectHistory},check.loading?'核对中…':'重建并核对往事'),
+                check.result && h('div',{role:'status',className:'sim-hint'},check.revision!=null && Number(state._revision||0)!==Number(check.revision)?'存档已变化，请重新核对。':check.result),
+                check.lines?.length>0 && Number(state._revision||0)===Number(check.revision) && h('div',{className:'sim-pre',style:{maxHeight:'45vh',overflow:'auto',minWidth:0,whiteSpace:'pre-wrap',overflowWrap:'anywhere'}},check.lines.join('\n\n')),
               ),
               qualityView,
               maintenanceNote ? h('p',{className:'sim-hint',role:'status'},maintenanceNote) : null,
