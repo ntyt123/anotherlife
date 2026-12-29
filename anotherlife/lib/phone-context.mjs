@@ -14,7 +14,7 @@ function personality(npc){
   const p=npc?.性格;
   const fixed=readNpcProfile(npc);return{outer:fixed.表性格,inner:fixed.里性格,general:text(p)};
 }
-export function phoneCharacterContext(state,npc,name){
+export function phoneCharacterContext(state,npc,name,{story=false}={}){
   npc=withoutMetrics(npc);
   const nm=text(name)||text(npc?.姓名)||text(npc?.名字),r=phoneRelation(state,npc,nm),p=personality(npc),out=[];
   if(nm)out.push('【角色】'+nm);
@@ -29,7 +29,7 @@ export function phoneCharacterContext(state,npc,name){
   if(text(r.record?.备注))out.push('已记录的具体经历：'+text(r.record.备注));
   if(text(r.record?.当前状况))out.push('关系当前状况：'+text(r.record.当前状况));
   if(text(npc?.当前状态))out.push('当前状态：'+text(npc.当前状态));
-  if(text(npc?.当前想法))out.push('私下想法，仅供扮演参考：'+text(npc.当前想法));
+  if(!story && text(npc?.当前想法))out.push('私下想法，仅供扮演参考：'+text(npc.当前想法));
   const health=[text(npc?.健康状况),Array.isArray(npc?.疾病与伤病)?npc.疾病与伤病.map(text).filter(Boolean).join('、'):text(npc?.疾病与伤病)].filter(Boolean).join('；');
   if(health)out.push('已记录身体状况，仅供扮演参考：'+health);
   return out.join('\n');

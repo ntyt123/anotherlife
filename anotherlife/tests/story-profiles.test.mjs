@@ -17,12 +17,12 @@ test('递归移除空白、空结构，保留原文、否定、零值和 false�
   assert.equal(v.空.length,4);
 });
 
-test('穿着合并平铺与标准部位，保留外貌、心态、状态和非重复标签；不改原档',()=>{
+test('穿着合并平铺与标准部位，保留外貌，面板想法和标签不入正文；不改原档',()=>{
   const raw={npcs:[actor()],relationships:[relation()]}, before=structuredClone(raw);
   const [n]=storyProfiles(raw,keys).npcs;
   assert.deepEqual(n.穿着,{上衣:{物品:'蓝外套',状态:'袖口沾水'},鞋子:{物品:'布鞋'},袜子:{物品:'白袜'}});
-  assert.deepEqual(n.标签,['夜班']);
-  assert.equal(n.外貌,'眉梢浅痣'); assert.equal(n.当前想法,'想换夜班');
+  assert.equal(n.标签,undefined);
+  assert.equal(n.外貌,'眉梢浅痣'); assert.equal(n.当前想法,undefined);
   for (const k of ['当前状态','空字段','上衣','好感','气味','重要','最近出场','actorId','追踪粉丝']) assert.ok(!(k in n),k);
   assert.equal(n.好感度,undefined);assert.equal(n.信任度,undefined);assert.equal(n.是否艺人,false);
   assert.deepEqual(raw,before);
@@ -118,19 +118,19 @@ test('开局与自动开局重发仅系统消息给角色档案，保留玩家�
 });
 
 
-test('旧档只合并同文，状态与想法分别保留，不覆盖玩家自定义栏或修改原对象',async t=>{
+test('旧档只合并同文，去想法不误删同文状态，不覆盖玩家自定义栏或修改原对象',async t=>{
   const {e,s}=await env(t,['npc.0','rel.0']);
   const n=s.npcs[0];
   Object.assign(n,{表性格:'乐于助人',里性格:' 乐于助人 ',特点:['爱修钟','喜欢帮忙'],标签:['爱修钟','乐于助人','夜班'],背景:'曾在钟表铺长大',当前状态:'在等车',当前想法:'在等车'});
   const before=JSON.stringify(n);
   const result=(await picked(e,s)).相关[0].内容;
-  assert.deepEqual(result.平常倾向与特点,{表里性格:'乐于助人',特点:['爱修钟','喜欢帮忙'],标签:['夜班']});
+  assert.deepEqual(result.平常倾向与特点,{表里性格:'乐于助人',特点:['爱修钟','喜欢帮忙']});
   assert.deepEqual(result.经历与往来,{背景:'曾在钟表铺长大',关系备注:'曾来接站'});
-  assert.deepEqual(result.各自最近记录,{当前状态:'在等车',当前想法:'在等车'});
+  assert.deepEqual(result.各自最近记录,{当前状态:'在等车'});
   assert.equal(JSON.stringify(n),before);
   n.平常倾向与特点={表性格:'旧值',里性格:'旧值'};n.各自最近记录='玩家原文';
   const custom=(await picked(e,s)).相关[0].内容;
-  assert.equal(custom.各自最近记录,'玩家原文');assert.equal(custom.当前想法,'在等车');
+  assert.equal(custom.各自最近记录,'玩家原文');assert.equal(custom.当前想法,undefined);assert.equal(custom.当前状态,'在等车');
   assert.equal(custom.平常倾向与特点.里性格,'旧值');assert.equal(custom.表性格,'乐于助人');
 });
 
@@ -141,7 +141,7 @@ test('关系备注只在配对可靠时并入经历；不同记录同时保留�
   let [n,rel]=(await picked(e,s)).相关;
   assert.equal(rel,undefined);assert.equal(n.内容.经历与往来.关系备注,'曾来接站');
   assert.equal(n.内容.平常倾向与特点.里性格,'担心别人白等');
-  assert.deepEqual(n.内容.各自最近记录,{当前想法:'他大概不来了'});
+  assert.equal(n.内容.各自最近记录,undefined);assert.doesNotMatch(JSON.stringify(n),/他大概不来了/);
   s.npcs[0].关系备注='第一次并未见面';
   [n,rel]=(await picked(e,s)).相关;
   assert.equal(rel,undefined);assert.equal(n.内容.关系档案.备注,'曾来接站');assert.equal(n.内容.经历与往来.关系备注,'第一次并未见面');
@@ -157,14 +157,14 @@ test('旧档数组和嵌套性格不被断句或同义猜测，主角原文与�
   const result=await picked(e,s),n=result.相关[0].内容;
   assert.deepEqual(n.平常倾向与特点.性格,s.npcs[0].性格);
   assert.equal(n.平常倾向与特点.特点,'慢热、喜欢画画');assert.equal(n.人物背景,'独自学画');
-  assert.equal(result.主角.当前想法,'玩家自己写的想法');assert.equal(result.主角.表性格,result.主角.里性格);
+  assert.equal(result.主角.当前想法,undefined);assert.equal(s.protagonist.当前想法,'玩家自己写的想法');assert.equal(result.主角.表性格,result.主角.里性格);
 });
 
 test('正文仅解释如何读档；建档与结算各自负责写入，不要求每轮填满或覆盖旧固定资料',async t=>{
   const {e,s}=await env(t,['npc.0']);
   const story=await e.api.storySystemPrompt(s,'继续',{});
   const settle=await e.api.settleSystemPrompt(s,'test','林青在站牌边看表。');
-  assert.equal(story.split('【读人物档案】').length,2);assert.match(story,/不因反复出现.*本人当时真实的心声.*未必属实.*未必知情/);
+  assert.equal(story.split('【读人物档案】').length,2);assert.match(story,/不因反复出现.*状态和穿着.*上次记录.*未必知情/);
   assert.doesNotMatch(story,/【NPC分栏记录】/);assert.doesNotMatch(settle,/【读人物档案】|娇憨灵动、软糯甜美|全归「当前状态」|chars 里必须同时有一条完整条目/);
   assert.match(settle,/【NPC分栏记录】.*动态字段各自有变化才更新/);assert.match(settle,/两者可以只变一项/);
   assert.match(settle,/不把一方的心声当作双方共识/);assert.match(settle,/固定资料变更依据/);

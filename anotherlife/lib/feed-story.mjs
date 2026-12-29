@@ -36,9 +36,10 @@ export function buildFeedStoryBridge(s,{seq=Number(s?.story?.current_message_ind
   const records=events.map(e=>{const data={事件ID:e.id,平台:e.平台,操作:e.类型,操作者:e.操作者,时间:e.时间,轮次:e.轮次,帖子ID:e.帖子ID,原帖作者:e.原帖作者,目标正文:e.目标正文,目标图片:e.目标图片,评论:copy(e.评论)};return{key:hash(['feed-event',e.id]),hash:hash(data),data,kind:'event'}});
   for(const[k,p]of view){const concern=touched.has(k)||(p&&(p.作者===me||arr(p.赞).includes(me)||arr(p.评论).some(c=>c.谁===me)));if(!concern)continue;let platform,id;try{[platform,id]=JSON.parse(k)}catch{continue}const data=p?{平台:platform,帖子ID:id,当前存在:true,当前快照:p}:{平台:platform,帖子ID:id,当前存在:false};records.push({key:hash(['feed-state',platform,id]),hash:hash(data),data,kind:'state'})}
   const pending=records.filter(r=>covered.get(r.key)!==r.hash),old=records.filter(r=>covered.get(r.key)===r.hash),remembered=[];let used=0;for(let i=old.length-1;i>=0&&remembered.length<oldLimit;i--){const n=JSON.stringify(old[i].data).length;if(used+n>oldChars)break;used+=n;remembered.unshift(old[i].data)}
-  const names=new Set();for(const r of pending){for(const n of[r.data.操作者,r.data.原帖作者,r.data.评论?.谁,r.data.评论?.回复谁,r.data.当前快照?.作者])if(n&&n!==me)names.add(n)}const people=arr(s?.npcs).filter(n=>names.has(txt(n?.姓名))).map(n=>phoneCharacterContext(s,n,n.姓名));
+  const names=new Set();for(const r of pending){for(const n of[r.data.操作者,r.data.原帖作者,r.data.评论?.谁,r.data.评论?.回复谁,r.data.当前快照?.作者])if(n&&n!==me)names.add(n)}const people=arr(s?.npcs).filter(n=>names.has(txt(n?.姓名)));
   const input=pending.length?'【本轮之前已成功发生的朋友圈操作与目标状态】\n'+JSON.stringify(pending.map(r=>r.data))+'\n操作是历史事实，不要重做；当前状态中的删除/取消结果必须保留，不让未参与者无故知情。':'';
-  const context=records.length?[RULES,people.length?'【朋友圈相关人物·作者参考，不等于彼此知情】\n'+people.join('\n\n'):'',remembered.length?'【已输入过的朋友圈记忆·只作参考不重演】\n'+JSON.stringify(remembered):''].filter(Boolean).join('\n\n'):'';
+  const render=story=>records.length?[RULES,people.length?'【朋友圈相关人物·作者参考，不等于彼此知情】\n'+people.map(n=>phoneCharacterContext(s,n,n.姓名,{story})).join('\n\n'):'',remembered.length?'【已输入过的朋友圈记忆·只作参考不重演】\n'+JSON.stringify(remembered):''].filter(Boolean).join('\n\n'):'';
   const settlement=input?input+'\n【朋友圈操作结算】即使人物没有线下到场，也要核对有明确依据的信息、态度、约定和关系变化。点赞不自动等于好感增长，删帖不自动等于关系破裂，帖文与评论里的金额不等于已经收付。当前变量中已反映的变化不重复结算；不能根据已经删除的原文恢复帖子或评论，也不要把远程互动当作线下身体、位置或物品变化。':'';
-  return{context,input,settlement,refs:pending.map(({key,hash})=>({key,hash})),counts:{pending:pending.length,remembered:old.length,events:events.length},records,view};
+  const context=render(false),storyContext=people.length?render(true):context;
+  return{context,storyContext,input,settlement,refs:pending.map(({key,hash})=>({key,hash})),counts:{pending:pending.length,remembered:old.length,events:events.length},records,view};
 }

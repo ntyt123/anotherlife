@@ -311,12 +311,7 @@ const WEAR_KEYS = ['头部', '上衣', '内衣', '内裤', '下衣', '袜子', '
     交通: [],
   });
 
-  /**
-   * 纯面板字段：永不进上下文。
-   * 只排「标签」—— 它是玩家自己维护的速记印象，明确不发给正文模型。
-   * 表性格／里性格／当前想法以前也在这里，那是分错了：它们是核心人设，
-   * 正文模型不知道主角什么性格，写出来的人就不像。现在照常注入。
-   */
+  // 与结算共用的旧排除表。正文专用的想法、标签与分层处理见 story-profiles。
   const PANEL_ONLY = ['标签', 'cpState', 'cpEpoch', 'intimacyHistory'];
   /** 实体资产里代表楼层列表的字段名（会被拆成逐层条目） */
   const FLOOR_KEYS = ['每一层的设施', '楼层', '各层设施', '各层'];
@@ -5963,7 +5958,9 @@ const STYLE_NOTES_DEFAULT = [
       const nm = nameOf(n, ['姓名', '名字']) || 'NPC' + (i + 1);
       const rel = profiles.relationships[linked.get(i)];
       const labels = [...new Set([n.与主角关系,rel?.关系].filter(v=>typeof v==='string'))];
-      const hint = 'NPC「' + nm + '」' + (labels.length ? '（'+labels.join('、').slice(0,54)+'）' : '') + '：' + brief(n,40);
+      // 不让存储顺序把第一件衣物、号码或私人资料带入全员检索目录。
+      const clues = [n.身份,n.昵称,n.别名,n.曾用名,n.当前状态].flat().filter(v=>typeof v==='string' && v.trim());
+      const hint = 'NPC「' + nm + '」' + (labels.length ? '（'+labels.join('、').slice(0,54)+'）' : '') + '：' + brief(clues.join('、'),40);
       E.push({ id:'npc.'+i, kind:'rel', label:'NPC·'+nm, hint, value:n, name:nm });
     });
     profiles.relationships.forEach((r, i) => {
@@ -6029,12 +6026,12 @@ const STYLE_NOTES_DEFAULT = [
     return keys;
   }
 
-  function assembleContext(s, picked) {
+  function assembleContext(s, picked, skills) {
     const out = { 世界: {}, 主角: {}, 相关: [] };
-    distinctStoryEntries(picked).forEach((e) => {
+    distinctStoryEntries(picked, WEAR_KEYS, skills).forEach((e) => {
       if (e.kind === 'world') out.世界[e.key] = e.value;
       else if (e.kind === 'protag') out.主角[e.key] = e.value;
-      else out.相关.push({ 条目: e.label, 内容: e.value });
+      else out.相关.push({ 条目: e.label, ...(e.tier ? {资料范围:e.tier} : {}), 内容: e.value });
     });
     if (!Object.keys(out.世界).length) delete out.世界;
     if (!Object.keys(out.主角).length) delete out.主角;
@@ -6043,7 +6040,6 @@ const STYLE_NOTES_DEFAULT = [
       const records = selectedFeelings(s,picked);
       if (records.length) out.情感原文记录 = records;
     }
-    out.进度 = s.story;
     return JSON.stringify(out, null, 2);
   }
 
@@ -6067,37 +6063,21 @@ const STYLE_NOTES_DEFAULT = [
     return E.filter((e) => want[e.id]);
   }
 
-  /**
-   * 从模型返回里抠出条目 id 数组。
-   *
-   * 注意：推理模型经常把内容只放在思考通道（reasoning）里，callSlot 会拿它兜底。
-   * 而思考过程里往往出现**不止一个** {"ids":[...]} —— 前面是试排、后面才是结论。
-   * 所以有多个时取**最后一个**，不是第一个。取第一个会把过程中的草稿当成答案。
-   */
-  function parseIds(raw) {
-    const t = String(raw || '');
-    const obj = parseJsonLoose(t);
-    if (obj && Array.isArray(obj.ids)) return obj.ids;
-    
-    // 把所有 {"ids":[...]} 都找出来，取最后一个
-    const hits = [];
-    const re = /\{"ids"\s*:\s*\[[^\]]*\]\}/g;
-    let m;
-    while ((m = re.exec(t)) !== null) hits.push(m[0]);
-    for (let i = hits.length - 1; i >= 0; i--) {
-      try {
-        const v = JSON.parse(hits[i]);
-        if (v && Array.isArray(v.ids)) return v.ids;
-      } catch (e) {
-        /* 换上一个 */
-      }
+  // 选中 ID、分层和联系方式必须来自同一份答复。多份 JSON 只用最后一份有效结果。
+  function parseSelection(raw) {
+    const t = String(raw || '').replace(/<(think|thinking|analysis|reasoning)>[\s\S]*?<\/\1>/gi, ' ');
+    for (const body of jsonObjectCandidates(t).reverse()) {
+      const obj = parseJsonLoose(body);
+      if (Array.isArray(obj?.ids)) return obj;
     }
-    
-    // 下面是老路子：裸数组形式
+    const obj = parseJsonLoose(t);
+    if (Array.isArray(obj?.ids)) return obj;
+    // 裸数组只兼容独立返回。不能把缺少 ids 的 contacts 或其他数组误当成人物选择。
+    if (t.includes('{')) return null;
     const body = extractJson(t);
     try {
       const v = JSON.parse(body);
-      if (Array.isArray(v)) return v;
+      if (Array.isArray(v)) return {ids:v};
     } catch (e) {
       /* 继续 */
     }
@@ -6105,7 +6085,7 @@ const STYLE_NOTES_DEFAULT = [
     if (arr) {
       try {
         const v = JSON.parse(arr[0]);
-        if (Array.isArray(v)) return v;
+        if (Array.isArray(v)) return {ids:v};
       } catch (e) {
         /* 放弃 */
       }
@@ -6138,7 +6118,7 @@ let aiPickFail = '';
     const sys = [
       jbLine,
       '你是人生模拟器的上下文筛选器。你的工作：根据玩家本轮的输入，从候选条目中挑出写作这一轮真正需要的条目。',
-      '只输出 JSON，形如：{"ids":["p.姓名","as.0"]}。**第一行就先写这一行 JSON**，之后再想别的（或者干脆不想）—— 你的思考一旦写长了就会把这一行挤掉，整轮上下文就废了。不要逐条分析候选，扫一遍凭直觉挑。',
+      '只回一行 JSON，不解释。例如 {"ids":["npc.2","npc.3","npc.8","p.姓名"],"tiers":{"npc.2":"现场","npc.3":"远程","npc.8":"提及"},"contacts":[]}。',
       '规则：',
       '1) 宁缺毋滥：只选与本轮输入或最近剧情直接相关的条目，最多 ' + maxN + ' 条。',
       '2) 时间与地点必选：若候选里有 w.当前日期时间、w.当前地点、w.起始地点，除非明显无关，都要选上。',
@@ -6146,9 +6126,10 @@ let aiPickFail = '';
       '4) 粒度要细：地址类条目会拆成「基础信息」与「某层」两个 id，只选玩家真正去/提到的那些层，不要把所有层都选上。',
       '5) 不要因为名字碰巧相同就选；不确定就不选。',
       '6) 涉及具体人物互动时优先选当事人的NPC条目，唯一对应的主角关系已随人物提供，不重复选；独立关系按需选择。',
-      '7) 确实没有额外需要时，输出 {"ids":[]}。',
+      '7) tiers 只给 ids 中的 npc 编号分配资料范围，判断整轮而非只看开头。现场＝在任一场景实际出场、独立分镜或需看见本人的情形；远程＝只隔空交流；提及＝只作为背景被谈到。先联系后见面算现场，无法确定时保留现场档案。不要因上一轮在场就判本轮在场。',
+      '8) contacts 只列本轮明确要核对或写出具体号码、账号的已选 NPC 编号，普通联络不用给号码。没有要选的条目时输出 {"ids":[]}。',
     ].join('\n');
-    const usr = '【最近剧情】\n' + recent + '\n\n【玩家本轮输入】\n' + input + '\n\n【候选条目（id | 说明）】\n' + cat + '\n\n只输出 {"ids":[...]}';
+    const usr = '【最近剧情】\n' + recent + '\n\n【玩家本轮输入】\n' + input + '\n\n【候选条目（id | 说明）】\n' + cat + '\n\n只输出 JSON：ids、tiers、contacts。';
     let raw = '';
     if (useMain) {
       const r = await callMainModel([{ role: 'system', content: sys }, { role: 'user', content: usr }], { temperature: 0, maxTokens: tokOf(s, 'retrieve'), purpose: '检索' });
@@ -6156,20 +6137,24 @@ let aiPickFail = '';
     } else {
       raw = await callSlot(s, 'retrieve', [{ role: 'system', content: sys }, { role: 'user', content: usr }], { json: true, reasoningEffort: await reasoningOf(s, 'retrieve'), maxTokens: tokOf(s, 'retrieve'), temperature: 0, tag: '检索' });
     }
-    const ids = parseIds(raw);
-    if (!ids) {
+    const choice = parseSelection(raw);
+    if (!choice) {
       aiPickFail = '检索模型返回的内容不是预期的 JSON（拿不到条目 id）';
       return null;
     }
     const remaining = new Map(E.map(e => [e.id, e]));
     const picked = [];
-    for (const rawId of ids) {
+    const contacts = new Set(Array.isArray(choice.contacts) ? choice.contacts : []);
+    for (const rawId of choice.ids) {
       if (typeof rawId !== 'string') continue;
       const id = rawId.trim();
       const entry = remaining.get(id);
       if (!entry) continue;
       remaining.delete(id);
-      picked.push(entry);
+      if (id.startsWith('npc.')) {
+        const tier = choice.tiers?.[id];
+        picked.push({...entry, tier:['现场','远程','提及'].includes(tier) ? tier : '', contacts:contacts.has(id)});
+      } else picked.push(entry);
       if (picked.length >= maxN) break;
     }
     aiPickFail = '';
@@ -6186,7 +6171,7 @@ let aiPickFail = '';
         mode: 'all',
         via: 'all',
         ids: E.map((e) => e.id),
-        text: (mem ? mem + '\n\n' : '') + assembleContext(s, E),
+        text: (mem ? mem + '\n\n' : '') + assembleContext(s, E, opts.skills),
       };
     }
     let res = null;
@@ -6223,7 +6208,7 @@ let aiPickFail = '';
       fail: res ? '' : aiPickFail,
       via,
       ids: merged.map((e) => e.id),
-      text: (mem ? mem + '\n\n' : '') + assembleContext(s, merged),
+      text: (mem ? mem + '\n\n' : '') + assembleContext(s, merged, opts.skills),
     };
   }
 
@@ -6571,7 +6556,7 @@ let aiPickFail = '';
   // 只随正文请求发送，不并入玩家原话、重发记录或后台任务。
   const STORY_TURN_REMINDER = [
     '【落笔前，回到人物本身】让场景自然连贯，写好玩家这次想看的事。承接旧事的影响，不必再演一遍。话说给对方听，顺着眼前的事和各人的兴致往下写。',
-    '按此刻的年龄、经历、心情和各自在意的事写人，别把长处写成全能、把人写成标签、把旁人写成观众。尊重玩家明确的安排，该成功、受人喜爱就照实写，不为纠偏刻意制造失误、冷淡或冲突。按既定格式交定稿，旁白不留勘误痕迹。',
+    '让各人有自己的判断。尊重玩家明确的安排，不为纠偏刻意制造失误、冷淡或冲突。按既定格式交定稿，旁白不留勘误痕迹。',
   ].join('\n');
 
   async function storySystemPrompt(s, input, opts) {
@@ -6579,7 +6564,9 @@ let aiPickFail = '';
     const lengthInstruction = storyLengthInstruction(s.config, input);
     const phoneBridge=opts.phoneBridge||buildPhoneStoryBridge(s);
     const history = storyWindow(s, opts.pending);
-    const ctxText = await buildStoryContext(s, input, { all: !!opts.all, history });
+    // 正式请求复用已准备的经营预演。单独预览无待办，不判断意图，也不记账。
+    const plan = opts.genericPlan ?? (s.simulation?.enabled ? await genericHost.prepareTurn(s, [], '') : null);
+    const ctxText = await buildStoryContext(s, input, { all: !!opts.all, history, skills:plan?.skills });
     // 记录「这一轮到底注入了什么」，供界面回显
     CONTEXT_BY_GAME.set(String(s.gameId || ''), { mode: ctxText.mode, via: ctxText.via, count: (ctxText.ids || []).length, text: ctxText.text, fail: ctxText.fail || '', ...(phoneBridge.counts.pending||phoneBridge.counts.remembered?{phone:phoneBridge.counts}:{}) });
     const head = [
@@ -6607,7 +6594,7 @@ let aiPickFail = '';
       '  · 最容易出错的是「只记得名字、记不清履历」的那种人 —— 恰恰是这一类要含糊处理。名字本身可以提，**别给她配时间线**。',
       '  · 反过来，你确实很确定的那几个（同届考进同一所学校的、当年有明确报道的），照实写即可。',
       '时间、地点、金钱、关系、穿着、物品、健康、实体资产、虚拟资产等状态以变量为准，正文不得与变量冲突。外貌描写与身高体重等身体数据必须与变量一致。',
-      '【关于状态表】下面只会给出与本轮相关的状态（开局那一轮给全量，未列出的不代表不存在）。将已确认事实、角色观点和临时状态分别理解，不按标签逐条复诵；资料对叙述者可见不等于所有角色知情，表述方式由本轮要求与文风决定。',
+      '【关于状态表】下面只会给出与本轮相关的状态（开局那一轮给全量，未列出的不代表不存在）。资料范围是检索估计，不是出场安排。区分已确认事实、角色观点和临时状态；资料对叙述者可见不等于所有角色知情，表述方式由本轮要求与文风决定。',
       '生理与身体状态（如妊娠、月经、伤病）只有在剧情自然涉及时才可体现，不得主动制造相关情节、不得无端提及。性癖与特点是背景倾向，不是行为脚本。',
       '【身体事实】不得仅凭职业、才艺或刻板印象捏造伤病和身体特征；已有资料与本轮实际发生的变化为准。',
       '角色的「性癖／敏感点／底线／经验」若是「未知」，正文里**不许**写成设定式断言（不要写「她一向喜欢…」这类旁白交代）：只能靠剧情一点点显露出来，显露之后才由后台记录。',
@@ -6646,7 +6633,7 @@ let aiPickFail = '';
     head.push(guideSlot);
     head.push('');
   }
-  head.push('【读人物档案】性格、特点、背景和关系备注可能从不同角度说了同一件事，只理解一次，不因反复出现就放大某个特质。性格是倾向，旧特点或备注里对人的评价要放回当时，看后来实际发生了什么和玩家的明确更正。状态和想法各自记录于当时，不一定同时。想法是本人当时真实的心声，想的内容未必属实，旁人也未必知情。此刻还在不在意、如何表现，结合后来经历和眼前处境判断，无须逐栏演出来。情感原文记录只说明当时及原句限定的事实，尊重玩家明确设定、时间和更正，不把单方心声当成对方已知、回应或永久结论；未定的感情留给剧情。');
+  head.push('【读人物档案】性格、特点、背景和关系备注可能从不同角度说了同一件事，只理解一次，不因反复出现就放大某个特质。性格是倾向，旧特点或备注里对人的评价要放回当时，看后来实际发生了什么和玩家的明确更正。状态和穿着是上次记录，不保证同一时刻。续场接上眼前的细节，换日换地则看其间发生了什么。旧字段待核实，不当成另一套现穿；拥有不等于随身带着。旁人未必知情，心情和行动从各人经历与此刻的处境里来。情感原文记录只说明当时及原句限定的事实，尊重玩家明确设定、时间和更正，不把单方心声当成对方已知、回应或永久结论；未定的感情留给剧情。');
   head.push(opts.all ? '【全部设定（开局）】' : '【本轮相关状态】');
     head.push(ctxText.text);
     const phoneContext = phoneBridge.storyContext?.(history.originals || history.recent) ?? phoneBridge.context;
@@ -6657,7 +6644,7 @@ let aiPickFail = '';
     // 在历史之后区分事实与本轮任务。
     if (history.text || history.memory) {
       head.push('【前文怎么用】前文用来接续事实，不是本轮的写作模板。保留关系、未完的约定、实际后果、持续设定与玩家更正。过去的愿望不等于结果；已经执行完的临时视角、演法和篇幅要求不自动续用。玩家要接着写时，接上正在发生的事。');
-      head.push('同一件事在手机、人物资料和前情中出现多次，仍是一件事，出现次数不代表重要性。接住尚待兑现的事，已经讲过的笑点不欠一次回顾。');
+      head.push('同一件事在手机、人物资料和前情中出现多次，仍是一件事，出现次数不代表重要性。接住尚待兑现的事。见过一次不等于从那天起就有约；分别核对哪件事、谁和谁、约在何时，有无改期。');
       head.push('旧事可以只影响眼下的选择。记得对方的习惯，做事时自然会有分别，不必交代是怎么记住的。笑话留给人物讲时，旁白不必抢先抖包袱。玩家点题、人物触景生情或旧事有了新意味时，回忆也可以写足。');
       head.push('熟悉的物件和习惯可以再出现。换个人说同一个笑点、换件道具再证明同一种反差、换词重下同一评语，仍是重演。人物刚知道一件读者早已看过的事，写此人此刻的反应或后果，不必重讲原委。');
     }
@@ -6672,7 +6659,7 @@ let aiPickFail = '';
     head.push('现实背景按当地日期和当时能得到的消息写，尊重设定中的分歧。赛果、路线、规章和确切数字有把握才落笔；拿不准就写人物亲历的见闻，不靠精确的背景消息撑年代感。');
     head.push('先看清物件、方位和动作能否接上，一句话只留定稿，人物自己记错、改口另当别论。副词用在真有分别处，动作本身已有轻重、快慢，就让读者自己看出来，不必再担保它自然、真实。');
     head.push('【现场与对白】有对白时，看说话人想说什么、以为对方知道多少。双方都懂的来历可以省，直接聊新变化，不专为读者把人名、日子和经过报齐。要解释、核对细节或一吐为快时，长话照说。玩家指定逐字保留的原话照录。');
-    head.push('有时说的人随口带过，听的人凭自己的经历偏偏听出了门道。顺着他的回应，看对方下一句怎么接、手上又会怎么做。兴致正浓，小事也值得聊下去，不必急着翻出旧话题；没人想接也不硬凑问答。人物真要商量就商量，结尾不替行动选项报路，也可以停在事中。');
+    head.push('有人随口一提，听的人凭自己的经历偏偏听出了门道。顺着这份回应，看对方下一句想接什么。兴致正浓，小事也值得聊下去，不必急着翻出旧话题；没人想接也不硬凑问答。认真话说到一半，留给人物自己听、想、岔开或说下去，不用旁白忙着打圆场。人物真要商量就商量，结尾不替行动选项报路，也可以停在事中。');
     head.push('');
     const toolMode = toolModeOf(s);
     head.push(storyOutputFormat(toolMode ? 'tool' : 'text'));
@@ -6730,7 +6717,8 @@ let aiPickFail = '';
     const prepared = applyBlockOverrides(head.join('\n'));
     const assembled = guideSlot ? prepared.replace(guideSlot, () => skill.body) : prepared;
     const lens = readingPrompt(s.sensoryPrefs);
-    return fillPersona(assembled, { ...s, config: { ...s.config, person } }) + (lens ? '\n\n' + lens : '') + (opts.ggStory ? '\n\n' + searchRules : '') + (lengthInstruction ? '\n\n' + lengthInstruction : '');
+    return fillPersona(assembled, { ...s, config: { ...s.config, person } }) + (lens ? '\n\n' + lens : '') + (opts.ggStory ? '\n\n' + searchRules : '') + (lengthInstruction ? '\n\n' + lengthInstruction : '')
+      + (plan ? plan.storyContext(ctxText.ids) : '');
   }
 
   /**
@@ -7034,7 +7022,7 @@ async function settleSystemPrompt(s, gameId, body, phoneBridge) {
       '当前状态写本轮结束时仍在持续的处境或行动；当前想法写从本人视角出发的真实念头、牵挂或误会，限其所知，依据本轮情境与已有经历，不复述动作，不替人物诊断或预定成长。两者可以只变一项。',
       SCENE_RULE,
       FEELING_RULE,
-      '关系备注（relationships.备注）只记影响双方后续相处的具体事实，如新约定、边界或共同经历。不把一方的心声当作双方共识，不同步抄进 chars 的关系备注或背景。一次互动里不同的信息可以分开记：仍在等车是状态，怕赶不上面试是想法，约好明天轮流接送才是约定。',
+      '关系备注（relationships.备注）只记确实影响今后相处的变化。约定写清双方、事项与时间，改期或兑现要更新原约，不混用别件事的时间。只是又聊起旧事，不为此重写备注；若有后果，记后果而不是重抄笑话。不把一方的心声当作双方共识，不同步抄进 chars 的关系备注或背景。一次互动里不同的信息可以分开记：仍在等车是状态，怕赶不上面试是想法，约好明天轮流接送才是约定。',
       '- **疾病与伤病是数组**（主角和角色）：以已确认的设定和实际变化为准，不按年龄、职业或生活方式推定伤病，暂时疲劳不等于患病。新建无已知伤病填 []，既有无变化省略此字段；更新时保留未痊愈的旧项。每条只写「程度 + 病名」，6~10 字，不写成因、症状或「无」「健康」。',
       '- 身高／体重／三围／罩杯／外貌是既定身体特征，一般不变，只在剧情明确改变时（长高、增重、受伤留疤）才更新。',
       '- 「身份」只写社会角色／职位本身，不要带状态、地点、当下动作这类后缀（写“上海老钱家族长子”，不要写“上海老钱家族长子，刚归国”）。',
@@ -7758,9 +7746,9 @@ function seasonText(s) {
     setProg(gid, 'retrieve', 'AI 提取信息 · 筛选本轮要注入的状态');
     const ggStory = useStorySearch(s);
     opts.ggStory = ggStory;
-    const mainPrompt = await storySystemPrompt(s, opts.all ? '' : sendText, opts);
+    const mainPrompt = await storySystemPrompt(s, opts.all ? '' : sendText, {...opts,genericPlan});
     const newsPlan = genericHost.planNews(s, seq, genericPlan?.newsTurn, mainPrompt, toolModeOf(s));
-    const sys = mainPrompt + (genericPlan ? genericPlan.context : '') + (newsPlan?.prompt || '');
+    const sys = mainPrompt + (newsPlan?.prompt || '');
     // 检索没成功（走了关键词兜底）：这一轮注入的状态可能挑不准，阶段条上标个黄灯
     const lastContext = CONTEXT_BY_GAME.get(String(s.gameId || gid));
     if (lastContext && lastContext.via === 'keyword') {
@@ -7858,13 +7846,8 @@ if (微博新条.length) {
 
 }
 
-      // 近场提醒：把「自己的调整」再贴一遍到离当前对话最近的位置。
-      // system 里那份离这条消息隔了几万字，近因效应下压不住 —— 模型更容易听最近的话。
-      // 只贴作者自己写的那些，不重复反模式清单（那份太长，贴过来会喧宾夺主）。
-      const 近场 = selectedStyleNotes(s).trim();
-      if (近场) {
-        userContent += '\n\n【还是这些，别忘了】\n' + 近场 + '\n· 本轮停点依场景与文风自然形成，不为交互固定加问句、换人或新任务。';
-      }
+    // 作者原文已在系统的【作者补充的调整】中，仅提示位置，避免旧例句在临近落笔时再示范一次。
+    if (selectedStyleNotes(s).trim()) userContent += '\n\n写法以本轮要求和【作者补充的调整】为准，停点自然形成。';
     const cpStoryFrame = await prepareCPFrame(s, gid, seq, '', 微博待发);
     userContent += cpContext(s, cpStoryFrame.facts);
     if(phoneBridge.input)userContent+='\n\n'+phoneBridge.input;
@@ -9616,7 +9599,7 @@ reg('saveOracleAgent', async (args) => {
 
   reg('previewContext', async ({ gameId, input }) => {
     const s = await loadState(gameId);
-    return buildStoryContext(s, input || '', {});
+    return buildStoryContext(s, input || '', {skills:s.simulation?.enabled ? s.simulation.skills : undefined});
   });
 
   // 完整系统提示词预览：不调模型，只把这一轮真正要发出去的 sys 拼出来。

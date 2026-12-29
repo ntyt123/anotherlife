@@ -13,7 +13,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { assertSafeValue } from './runtime-core.mjs';
 import { contextTranscript } from './context-exclusion.mjs';
 import { normalizeManagement, previewSettlement, executeManagement, money } from './management-core.mjs';
-import { createSimulation, normalizeSimulation, updateSimulationSettings, diffSimulation, applySimulationUpdates, previewSimulationActions, simulationContext, worldNewsDue, backgroundTasks, recordBackgroundAttempt, applyBackgroundResult, SIMULATION_RULES, SIMULATION_UPDATE_SCHEMA, managementOperationDiagnostics, SIMULATION_BACKGROUND_TOOL, processBoundSystem, currentNews } from './generic-simulation.mjs';
+import { createSimulation, normalizeSimulation, updateSimulationSettings, diffSimulation, applySimulationUpdates, previewSimulationActions, simulationContext, simulationFrame, worldNewsDue, backgroundTasks, recordBackgroundAttempt, applyBackgroundResult, SIMULATION_RULES, SIMULATION_UPDATE_SCHEMA, managementOperationDiagnostics, SIMULATION_BACKGROUND_TOOL, processBoundSystem, currentNews } from './generic-simulation.mjs';
 import {listPrompts,savePrompt,resetPrompt,loadPrompts,promptText} from './prompt-overrides.mjs';
 const clone=x=>JSON.parse(JSON.stringify(x)),rows=x=>Array.isArray(x)?x:[],str=x=>typeof x==='string'?x.trim():'',same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 export function createGenericHost(deps){
@@ -89,7 +89,8 @@ export function createGenericHost(deps){
   const opening=Number(s.story?.current_message_index)===0;
   const count=sim.settings.worldNewsEnabled?successfulTurns(s)+(opening?0:1):0;
   const newsTurn=worldNewsDue(sim,count,opening)?count:null;
-  return {original,actions:selected,cancelled,deferred,result,newsTurn,context:simulationContext(s,sim,{actions:selected,cancelled,deferred,reports:result.reports,projectedUnits:result.simulation.management.units.map(x=>({id:x.id,balance:x.balance,stock:x.stock,orders:x.orders,facilities:x.facilities}))})};
+  const preview={actions:selected,cancelled,deferred,reports:result.reports,projectedUnits:result.simulation.management.units.map(x=>({id:x.id,balance:x.balance,stock:x.stock,orders:x.orders,facilities:x.facilities}))};
+  return {original,actions:selected,cancelled,deferred,result,newsTurn,...simulationFrame(s,sim,preview)};
  }
  function commitActions(s,plan,diffs,turn){
   if(!plan)return [];const result=previewPlan(simOf(s),plan.actions,turn);plan.outcomes=[...plan.cancelled,...plan.deferred,...result.reports];const handledGroups=new Set(plan.outcomes.filter(x=>['executed','delivered','cancelled','blocked'].includes(x.status)).map(x=>x.actionId)),deferredIds=new Set(rows(plan.deferred).map(x=>x.actionId));plan.consumedIds=rows(plan.original||plan.actions).filter(x=>!deferredIds.has(x.id)&&(handledGroups.has(x.id)||handledGroups.has(x.groupId||x.id))).map(x=>x.id);

@@ -15,11 +15,11 @@ function plan(text) {
   assert.equal(text.split(headings[0]).length,2,'只给一份导演模板');
   const rows = text.slice(start).split('\n',7).map(row => row.trim());
   assert.deepEqual(rows.map(row => row.split('：')[0]),headings);
-  assert.match(rows[1],/共同往事.*依据/);
-  assert.match(rows[5],/独特之处/);
+  assert.match(rows[1],/原约.*明确变更.*共同往事.*依据/);
+  assert.match(rows[5],/独特之处.*不照搬范例/);
   assert.match(rows[6],/商量.*选项/);
   assert.match(rows[3],/有对白时.*说给谁.*听进/);
-  assert.match(rows[4],/眼前.*细写.*顺势.*新意.*只记选中/);
+  assert.match(rows[4],/眼前.*细写.*顺势.*新意.*只记选中.*不列.*清单/);
   assert.doesNotMatch(rows[4],/能略过的是什么/);
   return rows;
 }
@@ -137,7 +137,9 @@ for (const toolMode of [false,true]) test('开局及连续两轮：快进可过�
     assert.ok(msg.includes('不为纠偏刻意制造失误') && !msg.includes('补满细节与旁人反应'));
     if(i){
       const before=msg.split(marker)[0];
-      assert.ok(before.includes(inputs[i-1]) && before.includes(s.config.styleNotes));
+      assert.ok(before.includes(inputs[i-1]) && before.includes('【作者补充的调整】'));
+      assert.equal(sys.split(s.config.styleNotes).length,2);
+      assert.ok(!msg.includes(s.config.styleNotes));
     }
     if(i===1) assert.ok(msg.endsWith('本轮正文篇幅按上面玩家自己提出的要求执行，不要套用设置里的字数。'));
   });

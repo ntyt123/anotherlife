@@ -87,19 +87,20 @@ export function buildPhoneStoryBridge(state,{seq=Number(state?.story?.current_me
   const pending=records.filter(r=>!r.storyKnown&&covered.get(r.key)!==r.hash),previous=records.filter(r=>r.storyKnown||covered.get(r.key)===r.hash),remembered=[];let used=0;
   for(let i=previous.length-1;i>=0&&remembered.length<oldLimit;i--){const n=JSON.stringify(previous[i].evidence).length;if(used+n>oldChars)break;used+=n;remembered.unshift(previous[i])}
   const actors=new Set();for(const r of pending){if(r.evidence.说话人&&r.evidence.说话人!==me)actors.add(r.evidence.说话人);for(const n of r.evidence.可见成员)if(n!==me)actors.add(n);if(!r.evidence.群聊)actors.add(r.evidence.会话)}
-  const people=list(state?.npcs).filter(n=>actors.has(text(n?.姓名))).map(n=>phoneCharacterContext(state,n,n.姓名));
+  const people=list(state?.npcs).filter(n=>actors.has(text(n?.姓名)));
+  const profiles=story=>people.map(n=>phoneCharacterContext(state,n,n.姓名,{story})).join('\n\n');
+  const full=profiles(false), narrative=profiles(true);
   const evidence=pending.map(r=>({...r.evidence,...(r.revised?{记录已修订:true}:{})}));
   const input=evidence.length?'【本轮之前新增或修订的手机对话】\n'+JSON.stringify(evidence)+'\n这些交流已发生，继续本轮剧情时承接其自然后果，不重演消息，不让未参与者全知。':'';
   // 旧记忆先按原预算取样，再从正文投影中消重；不把更早的闲聊补进空位。
-  const contextFor = rows => records.length?[RULES,people.length?'【新增手机事件相关人物·作者参考，不等于彼此知情】\n'+people.join('\n\n'):'',rows.length?'【已带入过正文的近期手机记忆·不重复演】\n'+JSON.stringify(rows.map(r=>r.evidence)):''].filter(Boolean).join('\n\n'):'';
+  const contextFor = (rows,profile) => records.length?[RULES,people.length?'【新增手机事件相关人物·作者参考，不等于彼此知情】\n'+profile:'',rows.length?'【已带入过正文的近期手机记忆·不重复演】\n'+JSON.stringify(rows.map(r=>r.evidence)):''].filter(Boolean).join('\n\n'):'';
   const settlement=input?input+'\n【手机事实结算】本轮新增手机对话的明确参与者即使未在正文露面，也要核对其交流事实。只依据这些已发生交流及本轮正文，记录有明确依据的信息、约定、状态和关系变化；已有变量中已反映的变化不重复计入。承诺不算兑现、口头金额不算到账，远程对话不等于身体在场，不为未发生的行动结算。':'';
   const feed=buildFeedStoryBridge(state,{seq});
-  const render = rows => [contextFor(rows), feed.context].filter(Boolean).join('\n\n');
-  const context = render(remembered); // 后台结算没有近期正文，仍用未删减版本。
+  const context = [contextFor(remembered,full),feed.context].filter(Boolean).join('\n\n');
   function storyContext(recent) {
-    if (!remembered.length || !recent?.length) return context;
-    const rows = projectRemembered(recent, remembered, me, threads);
-    return rows === remembered ? context : render(rows);
+    // 即使只有新消息或未命中旧私聊消重，也不能退回含私下想法的结算档案。
+    const rows = remembered.length && recent?.length ? projectRemembered(recent, remembered, me, threads) : remembered;
+    return [contextFor(rows,narrative),feed.storyContext].filter(Boolean).join('\n\n');
   }
   return{context,storyContext,input:[input,feed.input].filter(Boolean).join('\n\n'),settlement:[settlement,feed.settlement].filter(Boolean).join('\n\n'),refs:[...pending.map(({key,hash})=>({key,hash})),...feed.refs],counts:{pending:pending.length+feed.counts.pending,remembered:previous.length+feed.counts.remembered,platforms:[...new Set(records.map(r=>r.platform))],feed:feed.counts},records,feed};
 }
