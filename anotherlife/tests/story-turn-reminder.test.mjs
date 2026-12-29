@@ -47,7 +47,16 @@ test('结算只记真实代价，不给熟手凭空加病伤、疲惫或泄密',
 const story = r => String(r.system).includes('【输出格式】');
 const user = r => r.messages.find(m => m.role === 'user').content.map(b => b.text).join('');
 
-for (const toolMode of [false,true]) test('开局及连续两轮只提醒正文一次，保留授权和篇幅末位，工具=' + toolMode, async t => {
+// 快进指定要到达的场景，不必从那里起笔；明确指定开场、略过和停点仍优先。
+function checkTransition(sys) {
+  const rules=sys.slice(sys.indexOf('【展开玩家输入】'),sys.indexOf('【输出格式】'));
+  assert.match(rules,/快进到.*抵达.*不等于指定开场/);
+  assert.match(rules,/直接切入.*自然过渡.*详略/);
+  assert.match(rules,/明确指定.*写起.*略过.*写到……为止.*停/);
+  assert.doesNotMatch(sys,/第一幕直接落在那里|日常衔接能带过就带过|就尽早写到事情本身/);
+}
+
+for (const toolMode of [false,true]) test('开局及连续两轮：快进可过渡，指定开场与篇幅优先，近场只提醒一次，工具=' + toolMode, async t => {
   const e = await createHarness({stream: async function* (r) {
     const body = '场内响起掌声。', think = '① 叙事切入：侧台，掌声渐起。';
     if (r.tools?.some(x => x.name === 'game')) {
@@ -63,7 +72,8 @@ for (const toolMode of [false,true]) test('开局及连续两轮只提醒正文�
   await e.api.runTurn(s, '开场排练。', '【开局】', {gameId,all:true});
   s.config.styleNotes = '留意音色的变化。';
   e.seed(gameId,s);
-  const inputs = ['设定这场演出大获成功，全场起立，写1000字。','切换到队友视角。'];
+  const inputs = ['直接快进到周五晚上的演出，设定这场演出大获成功，全场起立，写1000字。',
+    '切换到队友视角，不写路上，直接从庆功宴开席写起，写到散席为止。'];
   for (const input of inputs) await e.call('generateStory',{gameId,input});
   const requests=e.requests.filter(story);
   assert.equal(requests.length,3);
@@ -81,7 +91,10 @@ for (const toolMode of [false,true]) test('开局及连续两轮只提醒正文�
     assert.equal(sys.includes(historyGuide),i>0);
     assert.equal(sys.includes('【提交方式】'),toolMode);
     assert.equal(sys.includes('</导演笔记>'),!toolMode);
-    assert.match(msg,/指定的起点.*快进.*慢写/);
+    checkTransition(sys);
+    const reminder=msg.slice(msg.indexOf(marker));
+    assert.doesNotMatch(reminder,/快进|按玩家指定的起点开场|慢写也从那里开始/);
+    assert.match(reminder,/连贯.*这次想看的事/);
     assert.equal(sys.split('【职业生活】').length,2);
     assert.ok(!msg.includes('【职业生活】'));
     assert.ok(sys.indexOf(stance)<sys.indexOf('【人物记忆】'));
@@ -122,10 +135,11 @@ test('近期原文只给一次：已完成的指令与仍有效的事实分开�
   for(const item of [...s.transcript.slice(1).filter(m=>!m.excludeFromContext).map(m=>m.body),historyGuide]) assert.equal(text.split(item).length,2,item);
   assert.ok(text.indexOf('约好了午后见。')<text.indexOf(historyGuide) && text.indexOf(historyGuide)<text.indexOf(headings[0]));
   assert.match(text,/第一人称.*作者指令不当作主角言行/);
-  assert.match(text,/快进到.*起点.*写到.*终点/);
+  checkTransition(text);
   assert.match(text,/临时.*视角.*不自动续用/); assert.match(text,/人物刚知道.*读者/);
   assert.match(text,/同一个笑点/); assert.match(text,/慢写.*变化/);
   const rows=plan(text);
+  assert.match(rows[0],/起笔.*衔接/);
   assert.match(rows[1],/发生.*传递.*获知/); assert.match(rows[4],/写透.*略.*细写/); assert.match(rows[5],/具体/);
   assert.ok(!text.includes(marker)); assert.deepEqual(e.getState(s.gameId).transcript,s.transcript);
 });
@@ -140,6 +154,7 @@ test('手改输出和世界规则仍整块覆盖，重置后恢复七项，正�
   assert.ok(!custom.includes(headings[4]) && !custom.includes('那七节'));
   assert.ok(!e.api.STORY_SUBMIT_TOOL.parameters.properties.think.description.includes('七节'));
   assert.ok(custom.includes('【展开玩家输入】') && custom.includes('【提交方式】'));
+  checkTransition(custom);
   await e.call('promptReset',{key:'output'}); const restored=await read(); plan(restored);
   assert.ok(restored.includes(world) && !restored.includes(output)); assert.equal(e.requests.length,0);
 });
