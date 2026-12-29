@@ -58,7 +58,7 @@ export async function receiveStateReply(response, {read, release, loading = fals
   if (receipt.encoding && receipt.encoding !== 'gzip-base64') throw new Error('存档压缩格式不受支持');
   const pieces = new Array(receipt.parts);
   let cursor = 0, completed = 0, stopped = false;
-  // 首屏整档共用远端带宽，降低并发；只补读同一回执的只读分片，绝不重新调用业务接口。
+  // 首屏及重发共用远端带宽，降低并发；只补读同一回执的只读分片，绝不重新调用业务接口。
   async function readPart(index) {
     const fetchPart = () => Promise.resolve().then(() => read(receipt.id, index));
     const first = fetchPart();
@@ -66,7 +66,7 @@ export async function receiveStateReply(response, {read, release, loading = fals
     try {
       return await withTransferDeadline(first, timeoutMs, deadline);
     } catch (error) {
-      if (!loading || saved || stopped || error !== deadline) throw error;
+      if (!loading || stopped || error !== deadline) throw error;
       onProgress?.(completed, receipt.parts, index);
       // callHost 没有取消句柄，原请求迟到仍可用，两个结果只接收一次。
       return withTransferDeadline(Promise.race([first, fetchPart()]), timeoutMs, message);

@@ -282,3 +282,74 @@ test('真实宿主：分段后的删轮回退和重新生成仍可用，旧正�
     assert.ok(regenerated.transcript.at(-1).body.includes('交接钥匙'));
   } finally { e.cleanup(); }
 });
+
+for (const rewrite of [false,true]) test('重发回执：'+(rewrite?'仅改写':'整轮从早期重发')+'按旧基线发增量，与重新载入一致',async t=>{
+  const e=await hostRig();t.after(e.cleanup);
+  const before=clone(await e.call('getState',{gameId:'test'})),seq=before.transcript.at(-3).seq;
+  const delta=clone(await e.call('regenFrom',{gameId:'test',seq,rewrite,syncBasis:stateBasis(before)}));
+  assert.equal(delta.__simulatorDelta,1);assert.deepEqual(delta.base,stateBasis(before));
+  const merged=mergeTurnReply(before,delta);
+  // getState 另有临时迁移字段；用实际落盘内容（含冷块）作完整对照。
+  const storage=createHistoryStorage({directory:'memory/',read:async k=>JSON.parse(e.files.get(k))});
+  const {keyStatus,assetDuplicates,gameId,...actual}=merged;
+  assert.deepEqual(clone(actual),clone(await storage.hydrate(e.getState('test'))));assert.ok(delta.transcript.changes.length<before.transcript.length/2);
+  assert.equal(merged.transcript.length,before.transcript.length-(rewrite?0:2));
+  assert.match(merged.transcript.find(x=>x.seq===seq&&x.role==='assistant').body,/交接钥匙/);
+});
+
+for (const mode of ['late','lost','expired','saveError','stale']) test('重发回执：'+mode+'，不得再次提交生成',async()=>{
+  const initial={...state(8),gameId:'test'},updated={...initial,_revision:10};
+  const json=JSON.stringify(updated),calls=[],timers=new Map();let peak=0,read=0;
+  const c=loadClient(async(name,p)=>{
+    const api=name.split('/').at(-1);calls.push(api);
+    if(api==='ping')return {protocol:16};
+    if(api==='get-state')return calls.includes('regen-from')?updated:initial;
+    if(api==='regen-from'){
+      assert.deepEqual(clone(p.syncBasis),stateBasis(initial));
+      if(mode==='saveError')throw Error('写入失败');
+      if(mode==='stale')return {__simulatorDelta:1,gameId:'test',base:{revision:1}};
+      return {__simulatorReply:{id:'one',parts:4,length:json.length}};
+    }
+    assert.equal(p.id,'one');if(api==='release-reply')return {};
+    assert.equal(api,'reply-chunk');
+    if(p.index===0){read++;if(mode==='expired')throw Error('传输已过期');if(mode==='lost'||read===1)return new Promise(()=>{});}
+    return {index:p.index,parts:4,data:p.index===3?json.slice(3):json[p.index]};
+  },{timers:{setTimeout(fn,ms){timers.set(fn,ms);peak=Math.max(peak,timers.size);return fn;},clearTimeout(fn){timers.delete(fn);}}});
+  await c.api.call('getState',{},'test');const flush=()=>new Promise(r=>setImmediate(r));
+  const pending=c.api.call('regenFrom',{seq:3,rewrite:false},'test').then(clone,e=>e.message);
+  await flush();for(let i=0;i<(mode==='lost'?2:mode==='late'?1:0);i++){
+    assert.equal(peak,2);assert.deepEqual([...timers.values()],[120000]);[...timers.keys()][0]();await flush();
+  }
+  const result=await pending;await flush();
+  if(mode==='late'||mode==='stale')assert.deepEqual(result,updated);
+  else if(mode==='saveError')assert.equal(result,'写入失败');
+  else assert.match(result,/本轮已保存.*不要重复生成/);
+  assert.equal(calls.filter(x=>x==='regen-from').length,1);assert.equal(calls.filter(x=>x==='get-state').length,mode==='stale'?2:1);
+  assert.equal(calls.filter(x=>x==='release-reply').length,read?1:0);assert.equal(read,['lost','late'].includes(mode)?2:mode==='expired'?1:0);
+});
+
+
+test('React重发：收到回执后显示已保存、分片进度和补读；迟到轮询不覆盖，不可重复点击',async t=>{
+  const e=await hostRig();t.after(e.cleanup);const full=e.getState('test');
+  let late,finish,submits=0,reads=0;const timers=new Map(),text=JSON.stringify(full);
+  const c=loadClient(async name=>{
+    switch(name.split('/').at(-1)){
+      case 'ping':return {protocol:16};
+      case 'turn-progress':return new Promise(r=>{late=r});
+      case 'regen-from':submits++;return {__simulatorReply:{id:'test',parts:1,length:text.length}};
+      case 'reply-chunk':reads++;return new Promise(r=>{finish=r});
+      case 'release-reply':return {};
+      default:throw Error(name);
+    }
+  },{timers:{setTimeout(fn,ms){timers.set(fn,ms);return fn;},clearTimeout(fn){timers.delete(fn);}}});
+  c.setViewport(360,740);c.render().functions.initLoaded(full);
+  const walk=n=>Array.isArray(n)?n.flatMap(walk):n&&typeof n==='object'?[n,...walk(n.kids||[])]:[];
+  const nodes=()=>walk(c.render().tree),flush=()=>new Promise(r=>setImmediate(r));
+  const resend=()=>nodes().findLast(n=>n.props?.title?.startsWith('重发：'));
+  const stage=()=>nodes().find(n=>n.props?.className==='sim-stage-txt')?.kids[0];
+  const p=resend().props.onClick();nodes().findLast(n=>n.kids?.[0]==='确定'&&n.props?.onClick).props.onClick();await flush();
+  assert.equal(resend().props.disabled,true);assert.match(stage(),/本轮已保存.*同步界面.*0\/1 片/);
+  late({stage:'save',text:'写回存档'});await flush();assert.match(stage(),/本轮已保存/);
+  [...timers.keys()].find(f=>timers.get(f)===120000)();await flush();assert.match(stage(),/正在补读第 1 片/);
+  finish({index:0,parts:1,data:text});await p;assert.equal(submits,1);assert.equal(reads,2);assert.equal(resend().props.disabled,false);
+});

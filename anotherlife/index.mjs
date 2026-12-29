@@ -5046,7 +5046,7 @@ const TURN_SUMMARY = '本轮小结，严格三段式，总共 200~300 字：\n·
  */
 const SETTLE_TOOL = {
   name: 'emit_state_update',
-  description: '提交这一轮的全部变量变化与三段式小总结（时间／地点／发生的事）。只写变化的字段（值写新值），没变的字段不要写；没有任何变化时也要调用，只给 summary。',
+  description: '提交这一轮的全部变量变化与三段式小总结（时间／地点／发生的事）。只写变化的字段（值写新值），没变的字段不要写；没有任何变化时也要调用，提交 summary 和 sharedEvents（无事件写 []）。',
   parameters: {
     type: 'object',
     properties: {
@@ -5075,7 +5075,7 @@ const SETTLE_TOOL = {
       },
       summary: { type: 'string', description: TURN_SUMMARY },
     },
-    required: ['summary'],
+    required: ['summary', 'sharedEvents'],
     additionalProperties: true,
   },
 };
@@ -6586,6 +6586,8 @@ let aiPickFail = '';
       '旧压力可以仍在，却不占据此刻。换视角不等于复盘职业履历；玩家点题、人物自然想起或确实受影响时照实写，否则可以只顾眼前的闲事。让困难和快乐各自成立，不强求苦中作乐或苦乐配对。',
       NARRATIVE_RULES,
       CURRENT_LOCATION_RULES,
+      '【承接与取景】熟悉的场所再出现，写这次有意思的变化；细写也可以只跟一件事走。感官细节跟着人物此刻在意的东西，不按上次的顺序巡看衣着、身体、桌面和环境。熟人能接半句话，不用轮流交代近况或给彼此讲常识。',
+      '回忆要对得上同一次经历中的人、物和地点；来源不同或拿不准就少说一层，不用熟悉的碎片补出具体往事。把本人决定、家人意见、由谁执行分开；每个日期对应自己的事，先后和数量有冲突就不替人物确认。',
       '严格跟随世界观设定（时代、时间地点、社会规则、势力、风俗、叙事基调）。现实题材中出现的真实人物，其个人信息、性格、外貌须与现实一致。',
       '【能力与世界事实】能力表现以已确认的世界机制、经历、训练和资源为依据，不因主角身份自动全能，也不无视已明确的超凡设定或特殊能力。',
       '不要给院校、公司或行业虚构禁令制造冲突。规矩以当时的世界设定和事实为准，不能靠人物反复转述就坐实。',
@@ -7029,6 +7031,7 @@ async function settleSystemPrompt(s, gameId, body, phoneBridge) {
       SCENE_RULE,
       FEELING_RULE,
       SHARED_RULE,
+      DECISION_MEMORY,
       '关系备注（relationships.备注）只记确实影响今后相处的变化。约定写清双方、事项与时间，改期或兑现要更新原约，不混用别件事的时间。只是又聊起旧事，不为此重写备注；若有后果，记后果而不是重抄笑话。不把一方的心声当作双方共识，不同步抄进 chars 的关系备注或背景。一次互动里不同的信息可以分开记：仍在等车是状态，怕赶不上面试是想法，约好明天轮流接送才是约定。',
       '- **疾病与伤病是数组**（主角和角色）：以已确认的设定和实际变化为准，不按年龄、职业或生活方式推定伤病，暂时疲劳不等于患病。新建无已知伤病填 []，既有无变化省略此字段；更新时保留未痊愈的旧项。每条只写「程度 + 病名」，6~10 字，不写成因、症状或「无」「健康」。',
       '- 身高／体重／三围／罩杯／外貌是既定身体特征，一般不变，只在剧情明确改变时（长高、增重、受伤留疤）才更新。',
@@ -8007,7 +8010,7 @@ if (微博新条.length) {
     let cpSubmitted = null, cpSettlementOK = false;
     let settledPhoneEvents = [];
     let diffs = [];
-    let feelingEvidence, sharedEvents, sharedCast, present;
+    let feelingEvidence, sharedEvents, sharedCast, present, sharedSkipped=true;
     let summary = '';
     let settleOptions = [];
     const settleCfg = (s.config && s.config.settle) || {};
@@ -8065,6 +8068,7 @@ if (微博新条.length) {
           await turnLog('[settle-shape] gameId=' + gid + ' seq=' + seq + ' keys=' + Object.keys(originalSettlement).join(',') + ' other=' + (Array.isArray(originalSettlement.other) ? originalSettlement.other.length : 0) + ' accepted=' + diffs.length + ' rejected=' + diagnostics.length);
           if (!settleRes?.stopped && !isTruncated(settleRes?.finish)) feelingEvidence = sj.feelingEvidence;
           if (!settleRes?.stopped && !settleRes?.truncated && !isTruncated(settleRes?.finish)) {
+            sharedSkipped = false;
             sharedEvents = originalSettlement.sharedEvents;
             sharedCast = originalSettlement.sceneNpcs;
           }
@@ -8244,7 +8248,7 @@ if (微博新条.length) {
       ts: Date.now(),
     };
     if (!cutStory) recordFeelings(s,entry,userEntry,feelingEvidence);
-    if (!cutStory && !r.stopped && !opts.shouldStop?.()) recordShared(s,entry,sharedEvents,sharedCast);
+    if (!cutStory && !r.stopped && !opts.shouldStop?.()) recordShared(s,entry,sharedEvents,sharedCast,sharedSkipped);
     if(phoneBridge.refs.length&&phoneSettled&&!cutStory&&!(opts.shouldStop&&opts.shouldStop()))entry.phoneInputRefs=phoneBridge.refs;
     s.transcript.push(entry);
     s.story.current_message_index += 1;
@@ -8332,11 +8336,13 @@ if (微博新条.length) {
    * 要身体感受，并且明确禁止用概括词代替。模型不缺字数预算，
    * 缺的是这条禁令。
    */
+  const DECISION_MEMORY = '重要取舍保留谁自己作了什么决定、缘由或代价、告诉过谁；个人决定尚未告知的只属本人。别把支持者当决策者。计划、执行和完成分别对应各自日期，不能用相邻事项的时间替换。';
   function summaryRules(so) {
     const 句数 = Math.max(2, Number(so && so.段句数) || 10);
     return [
       '你是剧情记录员。把给的正文按**时间顺序**整合成一份连贯、精炼、可长期留存的记录。',
       NARRATIVE_RULES,
+      DECISION_MEMORY,
       '规则：',
           // 上一版这条写得太松，模型把「一幕」理解成「一个时间点」，
           // 同一个人一个上午被拆成清晨/07:30/08:00/中午四段，字数翻倍。
@@ -8397,6 +8403,7 @@ if (微博新条.length) {
     return [
       '你是剧情记录员。下面给了**多段**已经写好的剧情记录，请把它们**按时间线合并成一份长期记录**（供以后当"前情"用）。',
       CHARACTER_MEMORY_RULE,
+      DECISION_MEMORY,
       '规则：',
       '1) 同一日期、同一地点、同一件事的内容合并成一段，去掉重复描写，保留最完整的版本。',
       '2) 时间上能连起来的叙述要接起来（例如同一天上午→下午），不要机械地保留分段。',
@@ -9610,12 +9617,12 @@ reg('saveOracleAgent', async (args) => {
   });
 
   // 只读已发布的主档和归档，不触发旧单档迁移、修复存档、补小结或任何模型调用。
-  reg('inspectSharedHistory', async ({ gameId, actor, query }) => {
+  reg('inspectSharedHistory', async ({ gameId, actor, other, query }) => {
     if (!gameId || typeof actor!=='string' || !actor.trim()) throw Error('请填写人物档案姓名');
     const s = await readJson(statePath(gameId));
     validateImportState(s);
     const bridge = buildPhoneStoryBridge(s);
-    const result = sharedRecall(s, String(query || '').slice(0,180), {}, {records:bridge.records}).inspect(actor);
+    const result = sharedRecall(s, String(query || '').slice(0,180), {}, {records:bridge.records}).inspect(actor,other);
     return { ...result, enabled:storyToolsOn(s), revision:s._revision || 0 };
   });
 
@@ -12488,13 +12495,15 @@ reg('rebuildSummaries', async ({ gameId }) => {
     return withKeyStatus(s);
   }
 
-  reg('regenFrom', async ({ gameId, seq, rewrite }) => {
+  reg('regenFrom', async ({ gameId, seq, rewrite, syncBasis }) => {
     const rn = beginRun(gameId);
     try {
     const s = await loadState(gameId);
     const n = Number(seq);
     const userEntry = (s.transcript || []).find((t) => Number(t.seq) === n && t.role === 'user');
-    if (rewrite) return await rewriteNarrative(s, n, userEntry, rn);
+    // 截断或改写前捕获原版，旧客户端或过期基线仍收全档。只改变回传，不重做业务。
+    const transferBase = captureTurnBase(s, syncBasis);
+    if (rewrite) return turnReply(await rewriteNarrative(s, n, userEntry, rn), transferBase);
     // 老数据里 sent 可能是「recent + 玩家话 + 微博说明」的整段（以「叙事：」「玩家：」开头）。
     // 那种不能直接当输入 —— 会跟本轮重新拼的 recent 重复。抠出玩家原话，再把微博说明接回去。
     let input = userEntry ? String(userEntry.sent || userEntry.body || '').trim() : '';
@@ -12518,7 +12527,7 @@ reg('rebuildSummaries', async ({ gameId }) => {
       await runTurn(s, input, 显示text || input, { gameId, weiboActions, simulationActions, shouldStop: () => rn.stop });
     }
     await saveState(s);
-    return withKeyStatus(s);
+    return turnReply(await withKeyStatus(s), transferBase);
     } finally { endRun(gameId); }
   });
 

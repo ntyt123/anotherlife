@@ -244,3 +244,136 @@ test('四人同时出场仍可点选早期原文，旧事不影响人物限额�
   assert.ok(id);const v=r.project(names.map((_,i)=>npc(i)),[id]);assert.ok(v.some(x=>x.includes('记号27。')));assert.ok(v.length<=9);
   const single=sharedRecall(s,'陆静').project([npc()],[]);assert.ok(single.length<=4);
 });
+
+const pairNote='陆静和李想一起修好了那只蓝色风筝。';
+const pairItem=(v=pairNote,extra={})=>({...item(v),对方:'李想',...extra});
+const pairView=(s,q='陆静和李想又见面了。',picked=[npc(),npc(1)])=>sharedRecall(s,q).project(picked,[]).join('\n');
+const choice='陆静决定推掉演出，哪怕要退掉已经到手的定金。';
+const choiceItem={人物:'陆静',方式:'个人',进展:'决定',原文:choice};
+
+test('同轮多个事件：无关键词重逢也能看见交接和回应；早期互动有独立选材编号',()=>{
+  const first='「手凉吧？」叶舟笑着把那副红手套递给她。\n陆静笑着接过红手套：「我就戴一会儿。」';
+  const more='叶舟站在桥上，笑着把雨伞递给陆静，两人商量起下月的旅行。';
+  const last='叶舟和陆静约好次日再去认领行李。';
+  const s=one([first,more,last].join('\n第二天清晨。\n次日一早。\n'));
+  s.transcript[0].summary=more+last;
+  for(let i=9;i<250;i++)s.transcript.push(turn(i,'一节寻常的练习课。'));
+  const r=sharedRecall(s,input),d=r.directory().split('\n');assert.equal(d.length,3);
+  assert.match(r.project([npc()],[]).join(''),/红手套.*戴一会儿/);
+  assert.match(r.project([npc()],[d.find(l=>l.includes('行李')).split(' ')[0]]).join(''),/认领行李/);
+  const v=sharedRecall(s,'陆静 伞').inspect('陆静');assert.match(v.lines[0],/雨伞/);assert.doesNotMatch(v.lines[0],/手套|行李/);
+});
+
+test('新旧私人决定保留代价，不从引语、猜测、草稿、隐藏内容或角色想法倒推',()=>{
+  const s=one(choice),t=s.transcript[0];
+  assert.match(recall(s),/个人·决定·仅本人视角.*退掉.*定金/);
+  recordShared(s,t,[choiceItem],['陆静']);assert.equal(t.sharedHistory.rows.length,1);
+  assert.match(recall(s),/当轮标注·个人·决定/);assert.equal(pairView(s,'李想',[npc(1)]),'');
+  assert.equal(sharedRecall(s,input).inspect('陆静','李想').count,0);
+  for(const body of ['有人说：「'+choice+'」','李想猜测'+choice,'李想猜'+choice,'李想知道'+choice,'陆静跟朋友提到了李想的母亲。\n她决定辞去工作。','如果'+choice,'<导演笔记>\n'+choice+'\n</导演笔记>',
+    ':::wechat\n'+choice+'\n:::','陆静的草稿上写着：'+choice,'李想决定拒绝演出，陆静在旁边等候。',
+    '陆静的经纪人替陆静决定拒绝演出。','陆静没决定是否放弃。','陆静走进屋里。\n另一边，她决定辞去工作。']) {
+    const x=one(body);x.npcs[0].当前想法=choice;assert.equal(recall(x),'',body);
+    recordShared(x,x.transcript[0],[{...choiceItem,原文:body.includes(choice)?choice:body}]);assert.equal(x.transcript[0].sharedHistory,undefined,body);
+  }
+});
+
+test('代词决定只在同一主体短窗口内回接，不跨场景、性别或他人动作',()=>{
+  const decision='她最终决定辞去职务，哪怕从头再来。';
+  const view=(intro,sex='女')=>{const s=one('陆静推开车窗。\n'+intro+'\n'+decision);s.npcs[0].性别=sex;return recall(s);};
+  assert.match(view('风从窗外吹进来。'),/仅本人视角.*辞去职务/);
+  for (const line of ['李想也上了车。','叶舟已经离开。','次日清晨。','另一边。',':::wechat\n时间|夜里\n:::','下雨了。\n'.repeat(7)])assert.doesNotMatch(view(line),/辞去职务/);
+  assert.equal(view('风从窗外吹进来。','男'),'');
+});
+
+for(const tagged of [false,true])test('双人往事仅给已选双方，姓名次序无关，回退、改文和改名生效：'+tagged,()=>{
+  const s=one(pairNote),t=s.transcript[0];if(tagged)recordShared(s,t,[pairItem()],['李想','陆静']);
+  const r=sharedRecall(s,'陆静与李想重逢');const line=r.directory();assert.match(line,/npc\.0\+npc\.1 .*陆静↔李想.*蓝色风筝/);
+  const id=line.split(' ')[0];for(const selected of [[],[npc()],[npc(1)],[npc(),npc(1,'提及')]])assert.deepEqual(r.project(selected,[id]),[]);
+  assert.equal(hits(r.project([npc(1),npc()],[id,id]).join(''),pairNote),1);
+  assert.equal(r.inspect('陆静').count,0);assert.match(r.inspect('李想','陆静').lines[0],/蓝色风筝/);
+  assert.throws(()=>r.inspect('陆静','陆文'),/同一人/);assert.throws(()=>r.inspect('陆静','不在档案'),/另一位/);
+  assert.equal(sharedRecall(s,'李想和陆静',{originals:[t]}).directory(),'');
+  s.npcs.reverse();assert.match(pairView(s),/蓝色风筝/);t.excludeFromContext=true;assert.equal(pairView(s),'');delete t.excludeFromContext;
+  if(tagged){s.npcs[0].actorId='other';assert.equal(pairView(s),'');s.npcs[0].actorId='b';t.textVersion='edited';assert.equal(pairView(s),'');}
+  t.body='陆静独自回家。';assert.equal(pairView(s),'');s.transcript.length=0;assert.equal(pairView(s),'');
+});
+
+test('第三人同场不等于加入互动；拒绝异地、回忆、未发、同名单与仅提及',()=>{
+  for(const v of ['陆静坐在桌子旁边，李想也坐在桌子旁边。','叶舟问陆静：「李想在哪儿？」','陆静没能和李想一起修风筝。',
+    '陆静、李想和同学一起在名单上。','陆静和李想分别在两座城市。','陆静想起和李想一起游泳。','有人说：「'+pairNote+'」',
+    '陆静在门口等人。\n另一边，李想在看书。','草稿：'+pairNote,':::sms\n'+pairNote+'\n:::','<think>\n'+pairNote+'\n</think>',
+    '陆静在打电话，想让李想交给她一封信。','陆静和叶舟一起交给李想一把伞。','陆静在等李想的朋友一起出门。','陆静没和李想一起出门。','陆静不愿跟李想一起出门。',
+    '陆静和李想的父亲商量用车。','陆静的母亲和李想一起吃饭。','陆静想和李想一起吃饭。','陆静试图把礼物递给李想。',':::wechat\n'+pairNote,'   :::sms\n'+pairNote+'\n:::']) {
+    const s=one(v);assert.equal(sharedRecall(s,'').inspect('陆静','李想').count,0,v);
+    recordShared(s,s.transcript[0],[pairItem(v.includes(pairNote)?pairNote:v)]);assert.equal(s.transcript[0].sharedHistory,undefined,v);
+  }
+});
+
+test('亲见须有原句；告知、转述只到收听方，不能把见证者套成主角的共同经历',()=>{
+  const witness='陆静和李想一起搭起帐篷，叶舟亲眼见到了这一幕。';
+  const disclosure='陆静亲口告诉李想：「我昨天放弃了名额。」';
+  const report='李想向陆静转述了班主任传来的口信。';
+  const s=one([witness,disclosure,report].join('\n')),t=s.transcript[0];
+  recordShared(s,t,[pairItem(witness,{见证者:'叶舟'}),pairItem(disclosure,{知情:'本人告知'}),pairItem(report,{人物:'李想',对方:'陆静',知情:'转述'})],['陆静','李想']);
+  assert.equal(t.sharedHistory.rows.length,3);const v=sharedRecall(s,'').inspect('李想','陆静').lines.join('\n');
+  assert.match(v,/见证：叶舟/);assert.match(v,/陆静向对方本人告知/);assert.match(v,/李想向对方转述/);
+  assert.equal(recall(s),'');assert.equal(sharedRecall(s,'').inspect('李想').count,0);
+  for(const row of [pairItem('陆静和李想一起修好帐篷，叶舟亲眼看见了另一件事。',{见证者:'叶舟'}),pairItem(disclosure,{见证者:'叶舟'}),pairItem(report,{知情:'本人告知'}),pairItem(disclosure,{知情:'本人告知',人物:'李想',对方:'陆静'}),pairItem(report,{知情:'猜测'})]) {
+    const x=one(row.原文);recordShared(x,x.transcript[0],[row]);assert.equal(x.transcript[0].sharedHistory,undefined);
+  }
+  t.sharedHistory.rows[0].witness={name:'李想',id:'b'};assert.doesNotMatch(sharedRecall(s,'').inspect('陆静','李想').lines.join(''),/帐篷/);
+});
+
+test('核对状态区别未提交、坏定位、部分通过、有效空和原文失效，原始失败内容不外发',()=>{
+  const s=one(meal),t=s.transcript[0],audit=()=>sharedRecall(s,'').inspect('陆静').audit;
+  assert.match(audit(),/未存标注/);recordShared(s,t);assert.match(audit(),/未提交/);
+  recordShared(s,t,{});assert.match(audit(),/格式错误/);
+  recordShared(s,t,[item('未出现过的原文'),item(meal),item(meal),pairItem(meal)]);assert.match(audit(),/部分采纳.*提交 4，采纳 1.*未定位.*证据不足.*重复/);
+  recordShared(s,t,[item('拒绝内容不能写回')]);assert.match(audit(),/未采纳.*保留标注 1/);assert.doesNotMatch(JSON.stringify(t),/拒绝内容不能写回/);
+  recordShared(s,t,[]);assert.match(audit(),/明确为空/);assert.equal(recall(s),'');
+  t.body+='换了新稿。';assert.match(audit(),/版本或身份变化/);
+});
+
+test('实际生成请求要求检查新标注，但兼容遗漏；双人筛选和决定均不额外请求模型',async t=>{
+  const opts={answer:{ids:['npc.0','npc.1'],tiers:{'npc.0':'现场','npc.1':'远程'}},body:'日头偏西了。',update:{summary:'日头偏西了。'}};
+  const {e,s}=await host(t,opts);extended(s,240);s.config.retrieveMax=2;
+  s.transcript[1].body=pairNote+'\n'+choice;recordShared(s,s.transcript[1],[pairItem(),choiceItem]);
+  const action='陆静和李想接通电话。';await e.api.runTurn(s,action,action,{gameId});
+  assert.deepEqual([pick,story,settle].map(k=>e.requests.filter(k).length),[1,1,1]);
+  const sys=e.requests.find(story).system,update=e.requests.find(settle);assert.match(sys,/陆静↔李想.*蓝色风筝/);assert.match(sys,/仅本人视角.*定金/);assert.match(sys,/承接与取景/);
+  assert.ok(update.tools.find(x=>x.parameters.properties.sharedEvents).parameters.required.includes('sharedEvents'));
+  assert.match(update.system,/别把支持者当决策者/);assert.equal(s.transcript.at(-1).sharedAudit.state,'未提交');
+  assert.equal(s.transcript.at(-1).summary,'日头偏西了。');
+});
+
+test('窄屏核对两名 NPC：保留两姓名与查询，切换任一姓名清结果，不写存档、不启动模型',async t=>{
+  const {e,s}=await host(t);s.transcript=[turn(1,pairNote)];recordShared(s,s.transcript[0],[pairItem()]);s._revision=3;e.seed(gameId,s);
+  const calls=[],c=loadClient(async(name,args)=>{const k=name.split('/').pop().replace(/-([a-z])/g,(_,x)=>x.toUpperCase());calls.push([k,args]);return e.call(k,args)});
+  c.setViewport(360,740);c.render().functions.initLoaded(s);c.render().functions.openSettings();
+  const walk=n=>Array.isArray(n)?n.flatMap(walk):n&&typeof n==='object'?[n,...walk(n.kids||[])]:[];
+  const nodes=()=>walk(c.render().tree),button=label=>nodes().find(n=>n.props?.onClick && n.kids?.[0]===label),field=label=>nodes().find(n=>n.props?.['aria-label']===label);
+  button('存档').props.onClick();const before=[...e.files];
+  for(const [k,value]of [['人物档案姓名','陆静'],['另一位 NPC（可选）','李想'],['关键词或日期（可选）','风筝']])field(k).props.onChange({target:{value}});
+  await button('重建并核对往事').props.onClick();assert.equal(calls.at(-1)[1].other,'李想');
+  const result=()=>nodes().some(n=>typeof n.kids?.[0]==='string'&&n.kids[0].includes('蓝色风筝'));
+  assert.ok(result());assert.ok(nodes().some(n=>n.props?.role==='status'&&n.kids[0].includes('已采纳')));
+  field('另一位 NPC（可选）').props.onChange({target:{value:''}});assert.equal(result(),false);
+  assert.deepEqual([...e.files],before);assert.equal(e.requests.length,0);
+});
+
+
+test('双人远程只认已联系，不推断来电接通，不按旁人的账号恢复私聊',()=>{
+  for(const end of ['没接通。','无人接听。','聊了半小时，约好了一起看戏。']) {
+    const body='陆静给李想打电话，'+end,s=one(body),t=s.transcript[0];
+    assert.equal(pairView(s),'');recordShared(s,t,[pairItem(body,{方式:'远程',进展:'约定'})]);
+    if (end.includes('约好'))assert.match(pairView(s),/远程·约定.*一起看戏/);else assert.equal(pairView(s),'');
+  }
+});
+
+test('同一轮多个标注按原文先后排列，后来的改期优先保留，双向同一证据不重复',()=>{
+  const a='陆静和李想约好次日去学校捐书。',b='陆静和李想约好改到下周一再去。',s=one(a+'\n'+b),t=s.transcript[0];
+  recordShared(s,t,[pairItem(b,{进展:'改期'}),pairItem(a,{进展:'约定'}),pairItem(a,{人物:'李想',对方:'陆静',进展:'约定'})]);
+  const v=pairView(s);assert.equal(t.sharedHistory.rows.length,2);assert.equal(hits(v,a),1);assert.ok(v.indexOf(a)<v.indexOf(b));
+  assert.equal(pairView(s,'陆静和李想',[npc(0,'提及'),npc(1)]),'');
+});

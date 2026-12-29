@@ -2883,7 +2883,7 @@ async function receiveStateReply(response, {read, release, loading = false, onPr
   if (receipt.encoding && receipt.encoding !== 'gzip-base64') throw new Error('存档压缩格式不受支持');
   const pieces = new Array(receipt.parts);
   let cursor = 0, completed = 0, stopped = false;
-  // 首屏整档共用远端带宽，降低并发；只补读同一回执的只读分片，绝不重新调用业务接口。
+  // 首屏及重发共用远端带宽，降低并发；只补读同一回执的只读分片，绝不重新调用业务接口。
   async function readPart(index) {
     const fetchPart = () => Promise.resolve().then(() => read(receipt.id, index));
     const first = fetchPart();
@@ -2891,7 +2891,7 @@ async function receiveStateReply(response, {read, release, loading = false, onPr
     try {
       return await withTransferDeadline(first, timeoutMs, deadline);
     } catch (error) {
-      if (!loading || saved || stopped || error !== deadline) throw error;
+      if (!loading || stopped || error !== deadline) throw error;
       onProgress?.(completed, receipt.parts, index);
       // callHost 没有取消句柄，原请求迟到仍可用，两个结果只接收一次。
       return withTransferDeadline(Promise.race([first, fetchPart()]), timeoutMs, message);
@@ -2939,14 +2939,19 @@ async function receiveStateReply(response, {read, release, loading = false, onPr
             if (host.settingsReceipt === 1 && ['saveConfig','saveReasoning','saveOracleAgent','setSkin','saveSensoryPrefs','saveStorySearch'].includes(name)) payload.settingsReceipt = 1;
             if (name === 'saveTokens' && payload.tokenKey !== undefined && host.tokenReceipt !== 1) throw Error('请完整重启服务端 DSH 后再修改输出上限');
           }
-          if ((name === 'generateStory' || payload.settingsReceipt === 1 || (name === 'saveTokens' && payload.tokenKey !== undefined)) && synchronizedStates.has(String(payload.gameId))) payload.syncBasis = stateBasis(synchronizedStates.get(String(payload.gameId)));
+          const resending = name === 'regenFrom';
+          const savedTurn = resending || name === 'generateStory';
+          if ((savedTurn || payload.settingsReceipt === 1 || (name === 'saveTokens' && payload.tokenKey !== undefined)) && synchronizedStates.has(String(payload.gameId))) payload.syncBasis = stateBasis(synchronizedStates.get(String(payload.gameId)));
           const response = await ui.callHost(NS + toApi(name), payload);
+          // 尚未拿到回执前的业务错误不能误报已保存。此后只读本次结果或最新存档。
+          const syncFailure = error => savedTurn && !String(error?.message || '').includes('本轮已保存')
+            ? new Error('本轮已保存，但界面同步失败；请刷新读取存档，不要重复生成。') : error;
           let value = await receiveStateReply(response, {
             read: (id, index) => ui.callHost(NS + 'reply-chunk', {gameId: payload.gameId, id, index}),
             release: id => ui.callHost(NS + 'release-reply', {gameId: payload.gameId, id}),
-            loading: name === 'getState', onProgress,
-            saved: name === 'generateStory',
-          });
+            loading: name === 'getState' || resending, onProgress,
+            saved: savedTurn,
+          }).catch(error => { throw syncFailure(error); });
           const legacySettings = payload.settingsReceipt === 1 && value?.settingsReceipt === undefined && value?.gameId === payload.gameId &&
             value.config && value.world && value.protagonist && Array.isArray(value.transcript);
           if (payload.settingsReceipt === 1 && !legacySettings) {
@@ -2973,7 +2978,7 @@ async function receiveStateReply(response, {read, release, loading = false, onPr
             try { value = mergeTurnReply(synchronizedStates.get(String(payload.gameId)), value); }
             catch (_) {
               // 基线过期只重读，不重发生成，避免重复剧情或费用。
-              return call('getState', {}, payload.gameId);
+              return call('getState', {}, payload.gameId).catch(error => { throw syncFailure(error); });
             }
           }
           if (value && Array.isArray(value.transcript) && value.gameId) {
@@ -8157,7 +8162,13 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
               dingRef.current = Date.now(); // 覆盖同一轮，序号不会变，完成后要手动响一声
               // 点自己那条 = 整轮重来（走向可以变）；点叙事那条 = 只重写叙事（行动与结果不变）
             const rewriteMode = t.role !== 'user';
-            return runTurnCall(run(call('regenFrom', { seq: t.seq, rewrite: rewriteMode }, gameId), true)).then(
+            const syncProgress = (done,total,retry) => {
+              if (activeGameRef.current!==gameId) return;
+              stageAtRef.current='sync';
+              const note=retry==null?'正在同步界面':'正在补读第 '+(retry+1)+' 片';
+              setStage({stage:'save',text:'本轮已保存，'+note+' · '+done+'/'+total+' 片'});
+            };
+            return runTurnCall(run(call('regenFrom', { seq: t.seq, rewrite: rewriteMode }, gameId, syncProgress), true)).then(
                 (r) => r,
                 (e) => {
                   dingRef.current = 0;
@@ -12282,8 +12293,8 @@ const applyBirth = (text) => setProtagMany({ 生日: text });
                     ? h('button',{type:'button',className:'sim-ibtn sim-slice-trigger',disabled:!sliceActive,onClick:()=>saveSlice(sliceUndo,true)},'撤销局改') : null,
                   h('button', { className: 'sim-ibtn', title: '编辑这段文字', onClick: () => startEdit(t) }, '✏️'),
                   t.role === 'user'
-                    ? h('button', { className: 'sim-ibtn', title: '重发：删掉这一轮及之后的所有轮，用同样的话重新生成', onClick: () => regenTurn(t) }, '➤')
-                    : h('button', { className: 'sim-ibtn', title: '只重写本轮叙事，不改变结算和后续剧情', onClick: () => regenTurn(t) }, '⟳'),
+                    ? h('button', { className: 'sim-ibtn', title: '重发：删掉这一轮及之后的所有轮，用同样的话重新生成', disabled: busy, onClick: () => regenTurn(t) }, '➤')
+                    : h('button', { className: 'sim-ibtn', title: '只重写本轮叙事，不改变结算和后续剧情', disabled: busy, onClick: () => regenTurn(t) }, '⟳'),
                   h('button', { className: 'sim-ibtn danger', title: '删除这一轮及之后的所有轮（不可恢复）', onClick: () => deleteFrom(t) }, '🗑')
                 )
               ),
@@ -15999,7 +16010,7 @@ function toggleFans(npc) {
                   h('span', { style: { flex: '1 1 auto', minWidth: 0 } }, '正文生成可查过往原文'),
                 ),
                 h('div', { className: 'sim-hint', style: { marginTop: 4 } },
-                  '打开后，从本局旧正文找出人物往事，给本轮检索模型一份短目录，随选人一起挑原句。普通生成和整轮重发可用，增加少量输入，不另发模型请求。' +
+                  '打开后，从本局旧正文找出人物往事，包括个人决定和本轮两名相关 NPC 的直接互动。给检索模型一份短目录，随选人一起挑原句。普通生成和整轮重发可用，增加少量输入，不另发模型请求。' +
                   '前情段数、最近原文和手机记忆仍按原设置。旧档无需重跑，可在「存档 → 人物往事」免费核对。'
                 )
               ),
@@ -16590,14 +16601,14 @@ function thinkDrifted(t) {
           const maintenance = qualityReport?.maintenance;
           const locked = busy || qualityBusy || dataRepairBusy || legacyBusy;
           const check = historyCheck.gameId===gameId ? historyCheck : {};
-          const changeCheck = patch => setHistoryCheck({gameId,actor:check.actor,query:check.query,...patch});
+          const changeCheck = patch => setHistoryCheck({gameId,actor:check.actor,other:check.other,query:check.query,...patch});
           async function inspectHistory() {
             if (locked || check.loading || !check.actor?.trim()) return;
             changeCheck({loading:true});
             try {
-              const r=await call('inspectSharedHistory',{actor:check.actor.trim(),query:check.query || ''},gameId);
+              const r=await call('inspectSharedHistory',{actor:check.actor.trim(),other:check.other?.trim() || '',query:check.query || ''},gameId);
               if (activeGameRef.current!==gameId) return;
-              const result='找到 '+r.count+' 条线索，显示 '+r.lines.length+' 条。'+(r.lines.length?'':'请检查姓名、原文和「作为前文」开关。');
+              const result=(r.audit?r.audit+' ':'')+'找到 '+r.count+' 条线索，显示 '+r.lines.length+' 条。'+(r.lines.length?'':'请检查姓名、原文和「作为前文」开关。');
               changeCheck({result,lines:r.lines,revision:r.revision});
             } catch (error) {
               if (activeGameRef.current===gameId) changeCheck({result:'核对未完成：'+msg(error)});
@@ -17366,10 +17377,10 @@ function thinkDrifted(t) {
             ),
               ),
               group('sharedHistory','人物往事','只读 · 不调用模型',
-                h('p',{className:'sim-hint'},'新旧存档都从可用原文按需重建，不改存档，无需重算。这里包括近期原文，不等于本轮实际注入。旧文线索不证明两人共同知情；跨日以片段为准。'),
+                h('p',{className:'sim-hint'},'新旧存档都从可用原文按需重建，不改存档，无需重算。这里包括近期原文，不等于本轮实际注入。第二人留空查与主角的交集及本人决定；填写则只查两名 NPC 的直接往来。旧文线索不证明彼此知情，跨日以片段为准。'),
                 h('p',{className:'sim-hint'},state.config?.storyTools?'正文检索已开启。':'正文检索未开启。到「记忆 → 上下文与记忆 → 剧情总结」打开「正文生成可查过往原文」。'),
                 h('div',{className:'sim-grid'},
-                  ...[['actor','人物档案姓名'],['query','关键词或日期（可选）']].map(([k,label])=>
+                  ...[['actor','人物档案姓名'],['other','另一位 NPC（可选）'],['query','关键词或日期（可选）']].map(([k,label])=>
                     h('label',{className:'sim-field',key:k,style:{minWidth:0}},label,
                       h('input',{className:'sim-in','aria-label':label,style:{width:'100%',minWidth:0,boxSizing:'border-box'},disabled:check.loading,maxLength:180,
                         value:check[k]||'',onChange:e=>changeCheck({[k]:e.target.value})})))),
@@ -17614,7 +17625,7 @@ sysMeta ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, sysMeta) 
               if (!alive) return;
               call('turnProgress', {}, gameId2)
                 .then((p) => {
-                  if (!alive || !p) return;
+                  if (!alive || !p || stageAtRef.current==='sync') return;
                   const st = p.stage || 'idle';
                   // 记住「走到哪一步了」：出错时用它标出是哪一步挂的
                   if (st !== 'idle' && st !== 'error' && st !== 'ok' && st !== 'done') stageAtRef.current = st;
@@ -17630,7 +17641,7 @@ sysMeta ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, sysMeta) 
               alive = false;
               if (timer) window.clearInterval(timer);
               setStage(finalStage ? { stage: finalStage, text: finalText || '' } : null);
-              if (finalStage === 'ok') window.setTimeout(() => setStage(null), 1800);
+              if (finalStage === 'ok') window.setTimeout(() => setStage(prev=>prev?.stage==='ok'?null:prev), 1800);
             };
           }
 
