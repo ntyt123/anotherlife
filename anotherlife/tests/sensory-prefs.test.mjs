@@ -36,6 +36,46 @@ test('仅接受明示开关、标准部位和档位；普通不注入，补充�
   assert.deepEqual(PARTS,'容貌 肩颈 胸部 腰腹 臀部 腿部 足部 皮肤 身姿'.split(' '));
 });
 
+const angles=text=>[...text.matchAll(/^· (.+?)：(.+)$/gm)].map(([,part,how])=>[part,how]);
+
+test('观察角度只给选中的重点和偏爱，九项各有方法，旧标签归并后不重复',()=>{
+  const expected={容貌:/眉眼/,肩颈:/肩头/,胸部:/前襟/,腰腹:/腰线/,臀部:/胯侧/,腿部:/膝弯/,足部:/脚踝/,皮肤:/纹理/,身姿:/步幅/};
+  for(const rewrite of [false,true]){
+    const prompt=parts=>sensoryPrompt({...prefs,parts},rewrite);
+    for(const key of PARTS)for(const rank of ['普通','淡化','偏爱','重点']){
+      const [daily,adult]=prompt({[key]:rank}).split('【成人审美范围】');
+      assert.deepEqual(angles(daily),[]);
+      const rows=angles(adult),chosen=rank==='偏爱'||rank==='重点';
+      assert.equal(adult.includes('局部观察参考'),chosen,key+rank);
+      assert.deepEqual(rows.map(([part])=>part),chosen?[key]:[],key+rank);
+      if(chosen)assert.match(rows[0][1],expected[key]);
+    }
+    const legacy=prompt({脚踝:'偏爱',足部:'淡化',锁骨:'重点',颈肩:'偏爱',肩颈:'淡化',手部:'重点',身姿:'淡化'});
+    assert.deepEqual(angles(legacy),angles(prompt(prefs.parts)));
+    assert.equal(angles(legacy).length,2);
+    assert.deepEqual(angles(prompt({})),[]);
+    assert.deepEqual(angles(readingPrompt({...prefs,enabled:false,emotion:true},rewrite)),[]);
+    const all=prompt(Object.fromEntries(PARTS.map(key=>[key,'重点'])));
+    assert.equal(new Set(angles(all).map(([,how])=>how)).size,PARTS.length);
+    assert.ok(all.length-prompt({腿部:'重点'}).length<500,'按部位短句注入，不携带整套词库');
+  }
+});
+
+test('日常感官沿同一动作相互印证，局部观察服从遮挡、主观视角、原有反差与档位',()=>{
+  for(const rewrite of [false,true])for(const intensity of ['轻度','中度','浓厚']){
+    const [daily,adult]=sensoryPrompt({...prefs,intensity},rewrite).split('【成人审美范围】');
+    assert.match(daily,/同一动作.*不必凑齐五感/);assert.match(daily,/触感.*接触.*气味.*来源/);
+    assert.match(adult,/遮住.*不透视/);assert.match(adult,/衣料.*余量/);
+    assert.match(adult,/反差.*不.*动机/);assert.match(adult,/不是.*动作指令/);
+    const boundary=adult.indexOf('明确已满'+ADULT_AGE+'岁的女性');
+    assert.ok(boundary>=0 && adult.indexOf('局部观察参考')>boundary);
+    if(rewrite)assert.match(adult,/原文没有.*不补/);
+    if(intensity==='轻度')assert.match(adult,/点到即止/);
+    if(intensity==='中度')assert.match(adult,/形态.*变化/);
+    if(intensity==='浓厚')assert.match(adult,/静止.*写深/);
+  }
+});
+
 test('按局存储，不随 saveConfig 传给新局，不写角色和历史，不触发模型；重建保留，清空重置',async t=>{
   const {e,s}=await rig(t);s.phase='character';s.transcript=[];s.story.current_message_index=0;e.seed(gameId,s);
   const receipt=await e.call('saveSensoryPrefs',{gameId,sensoryPrefs:prefs,settingsReceipt:1});
@@ -82,9 +122,36 @@ for(const toolMode of [true,false])test((toolMode?'工具':'普通')+'正文：�
     assert.ok(calls.some(r=>r.tools?.some(x=>x.name==='emit_state_update')));
     const matches=calls.filter(r=>JSON.stringify(r).includes(note));assert.equal(matches.length,enabled?1:0);
     if(enabled){assert.ok(matches[0].system.includes(mark));assert.ok(!JSON.stringify(matches[0].messages).includes(note));}
+    assert.equal(JSON.stringify(calls).split('局部观察参考').length,enabled?2:1);
+    if(enabled)assert.ok(matches[0].system.includes(sensoryPrompt(prefs)));
     const log=e.getState(gameId).transcript;assert.equal(log.at(-1).body,scene);assert.ok(!JSON.stringify(log).includes(note));
   }
   assert.deepEqual(batches[0],batches[1]);
+});
+
+test('预览、整轮重发、仅重写只取本局当前偏好；后台、玩家行动与对话不带观察提示',async t=>{
+  const {e,s}=await rig(t);const header='局部观察参考';
+  // 有前文的预览本来就会取材，比较开启前后调用，而非假定预览没有外部请求。
+  const preview=async enabled=>{
+    s.sensoryPrefs={...prefs,enabled};e.seed(gameId,s);
+    const start=e.requests.length;
+    const {ok,text}=await e.call('previewSystemPrompt',{gameId,input:'回家。'});
+    assert.equal(ok,true);assert.equal(text.split(header).length,enabled?2:1);
+    return e.requests.slice(start).map(r=>[r.system,r.model,r.maxTokens]);
+  };
+  const before=await preview(false);assert.ok(before.some(([system])=>system.includes('上下文筛选器')));
+  assert.deepEqual(await preview(true),before);
+  await e.call('regenFrom',{gameId,seq:0});
+  const matches=e.requests.filter(r=>JSON.stringify(r).includes(header));assert.equal(matches.length,1);
+  assert.ok(matches[0].system.includes(sensoryPrompt(prefs)));assert.ok(!JSON.stringify(matches[0].messages).includes(header));
+  const log=e.getState(gameId).transcript;
+  assert.equal(log.find(t=>t.role==='user').body,'回家。');assert.ok(!JSON.stringify(log).includes(header));
+  const changed={...prefs,parts:{腰部:'重点',足部:'淡化'},emotion:true};
+  await e.call('saveSensoryPrefs',{gameId,sensoryPrefs:changed});
+  const n=e.requests.length;await e.call('regenFrom',{gameId,seq:0,rewrite:true});
+  assert.equal(e.requests.length,n+1);const {system}=e.requests.at(-1);
+  assert.ok(system.includes(readingPrompt(changed,true)));assert.equal(system.split(header).length,2);
+  assert.match(system,/· 腰腹：/);assert.doesNotMatch(system,/· (肩颈|足部)：/);
 });
 
 test('仅重写只允许细化已有动作，不读取最新人物资料，不触发结算',async t=>{
