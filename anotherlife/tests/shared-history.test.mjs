@@ -573,6 +573,10 @@ test('全拒后检索独立阅读无姓名接话、否定和条件，保留整�
   assert.doesNotMatch(v,/我就当你肯|冰块|已经松口|肯定得去/);assert.deepEqual(s,before);
   assert.deepEqual(r.project([npc()],[]),[]);assert.deepEqual(r.project([npc(0,'提及')],selected),[]);
   const wrong={...selected[0],from:'npc.1',text:'捏造关系'};
+  for(const [payload,source] of [[undefined,'fallback'],[['m.99999'],'fallback'],[[wrong],'rejected'],[[],'empty'],[selected,'model']]){
+    const check={};const v=r.project([npc()],payload,check);assert.equal(check.source,source);
+    assert.equal(check.projected,Math.max(0,v.length-1));assert.doesNotMatch(JSON.stringify(check),/捏造关系|两份都回了|npc\./);
+  }
   for(const m of [wrong,selected[0].id,{id:'r.97',from:'npc.0',kind:'自述'},{...selected[0],kind:'承诺'},null])assert.deepEqual(r.project([npc()],[m]),[]);
   assert.deepEqual(r.project([npc(1)],selected),[]);assert.deepEqual(r.project([],selected),[]);
   const note=r.project([npc()],[{...selected[0],text:'捏造关系'},{...selected[0]}]).join('');
@@ -612,7 +616,13 @@ test('240 轮冷归档实际生成和整轮重发：一次检索选原文，明�
   extended(s,240);Object.assign(s.transcript[1],rejectedTurn().transcript[0],{seq:0});
   const store=createHistoryStorage({read:async k=>JSON.parse(e.files.get(k)),write:async(k,v)=>e.files.set(k,JSON.stringify(v)),directory:'memory/'});
   const packed=await store.prepare(s,gameId);assert.ok(packed._historyArchive.count>400);e.seed(gameId,packed);
-  await e.call('generateStory',{gameId,input});empty=true;await e.call('regenFrom',{gameId,seq:241});
+  await e.call('generateStory',{gameId,input});
+  const first=(await e.api.loadState(gameId)).transcript.at(-2).ctx.check.recall;
+  assert.equal(first.source,'model');assert.equal(first.projected,4);assert.ok(first.review>=4 && first.directory>0);
+  assert.deepEqual(Object.keys(first).sort(),['directory','projected','review','source']);
+  empty=true;await e.call('regenFrom',{gameId,seq:241});
+  const next=(await e.api.loadState(gameId)).transcript.at(-2).ctx.check.recall;
+  assert.equal(next.source,'empty');assert.equal(next.projected,0);assert.equal(next.review,first.review);
   assert.deepEqual([pick,story,settle].map(f=>e.requests.filter(f).length),[2,2,2]);assert.equal(seen.length,2);
   for(const d of seen){assert.ok(d.length<5900);assert.match(d,/两份都回了/);assert.doesNotMatch(d,/肯定得去|松口了|未公开/);}
   const [a,b]=e.requests.filter(story);for(const [n] of choices)assert.equal(hits(a.system,dialogueCase[n]),1);

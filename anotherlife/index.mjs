@@ -94,7 +94,7 @@ const REV = (() => {
   try {
     const version = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version;
     const hash = createHash('sha256');
-    for (const name of ['index.mjs', 'lib/scene-presence.mjs', 'lib/data-quality.mjs', 'lib/lyrics.mjs', 'lib/planning.mjs', 'lib/message-actions.mjs', 'lib/oracle-context.mjs', 'lib/save-care.mjs', 'lib/story-profiles.mjs', 'lib/relationship-fields.mjs', 'lib/feeling-evidence.mjs', 'lib/shared-history.mjs', 'lib/runtime-core.mjs', 'lib/story-parser.mjs', 'lib/weibo-core.mjs', 'lib/state-transactions.mjs', 'lib/data-integrity.mjs', 'lib/phone-core.mjs', 'lib/initial-data.mjs', 'lib/feed-core.mjs', 'lib/wardrobe-repair.mjs', 'lib/writing-style-core.mjs', 'lib/writing-style-host.mjs', 'lib/scent-text-sync.mjs']) hash.update(readFileSync(new URL('./' + name, import.meta.url), 'utf8').replace(/\r\n/g, '\n'));
+    for (const name of ['index.mjs', 'lib/prompt-defaults.mjs', 'lib/writing-contract.mjs', 'lib/expense-evidence.mjs', 'lib/scene-presence.mjs', 'lib/data-quality.mjs', 'lib/lyrics.mjs', 'lib/planning.mjs', 'lib/message-actions.mjs', 'lib/oracle-context.mjs', 'lib/save-care.mjs', 'lib/story-profiles.mjs', 'lib/relationship-fields.mjs', 'lib/feeling-evidence.mjs', 'lib/shared-history.mjs', 'lib/runtime-core.mjs', 'lib/story-parser.mjs', 'lib/weibo-core.mjs', 'lib/state-transactions.mjs', 'lib/data-integrity.mjs', 'lib/phone-core.mjs', 'lib/initial-data.mjs', 'lib/feed-core.mjs', 'lib/wardrobe-repair.mjs', 'lib/writing-style-core.mjs', 'lib/writing-style-host.mjs', 'lib/scent-text-sync.mjs']) hash.update(readFileSync(new URL('./' + name, import.meta.url), 'utf8').replace(/\r\n/g, '\n'));
     return 'host-v71-' + version + '-' + hash.digest('hex').slice(0, 12);
   } catch { return 'host-v71-source-unavailable'; }
 })();
@@ -5073,7 +5073,7 @@ function guessSockStrength(txt, scent, seed) {
    * 这样它们和主模型共用同一套凭据，不必各自填 BaseURL 与密钥）。
    */
 // 正文与结算使用同一种逐轮小结，文本兜底也遵循三段格式。
-const TURN_SUMMARY = '本轮小结，严格三段式，总共 200~300 字：\n· 时间：游戏内日期 + 时段（如「2010年9月30日 傍晚至夜间」）\n· 地点：具体到房间或街道（如「东棉花胡同39号东楼302宿舍」）\n· 发生的事：谁做了什么、说了什么关键的话、结果如何（150~220 字，带具体名词：人名、剧组名、地名、数字，不要写「发生了一些事」这种空话）';
+const TURN_SUMMARY = '本轮小结，严格三段式，总共 200~300 字：\n· 时间：游戏内日期 + 时段（如「2010年9月30日 傍晚至夜间」）\n· 地点：具体到房间或街道（如「东棉花胡同39号东楼302宿舍」）\n· 发生的事：谁做了什么、说了什么关键的话、结果如何或正进行到哪一步（150~220 字，带具体名词：人名、剧组名、地名、数字，不要写「发生了一些事」这种空话）';
 /**
  * 结算用的工具定义。让模型**直接以结构化参数交卷**，不用在文本里拼 JSON、
  * 也就没有 markdown 围栏、前后废话、半截 JSON 这些失败模式。
@@ -6256,7 +6256,7 @@ let aiPickFail = '';
       fail: res ? '' : aiPickFail,
       via,
       ids: merged.map((e) => e.id),
-      text: (mem ? mem + '\n\n' : '') + assembleContext(s, merged, opts.skills, recall?.project(merged, res?.memories), recall?.cues(merged, res?.boundary)),
+      text: (mem ? mem + '\n\n' : '') + assembleContext(s, merged, opts.skills, recall?.project(merged, res?.memories, opts.recallCheck), recall?.cues(merged, res?.boundary)),
     };
   }
 
@@ -6466,7 +6466,7 @@ let aiPickFail = '';
     '每条 15~40 字，必须具体到“做什么／去哪里／找谁／说什么”，禁止空话套话。八条之间要有实质差异，不要只是同一件事的不同说法。',
     // 实测：正文写「去甄嬛传剧组」，选项写成「抗战剧组」—— 同一轮里自相矛盾。
     // 原来的要求只管「具体」，没管「跟正文一致」，模型换个名词也不违规。
-    '**选项必须接着正文的事实走。** 人名、地点、物件和事项沿用正文所指，从收尾状态往下走。已付款、已交付的事，不再列作前置动作。',
+    '**选项必须接着正文的事实走。** 人名、地点、物件和事项沿用正文所指，从收尾状态往下走。已付款、已交付的事，不再列作前置动作。场景还在进行，就给能在当下接着做的选择；结束或转场可以是提案，不是所有路线的前提。',
     '如果某条选项确实要引入正文没提过的东西，那是「提案」，写法上要露出来（「提议去…」「拐去…」「要不要试试…」），不能写成既成事实。',
     '已完成的内容不要重复，未决定的仍由玩家选。别人以为主角答应了，不是各路线的共同前提；把答不答应留在可选行动里。',
     '路线提供不同的可选行动，不因文风预设人物态度、他人回应或关系进展。',
@@ -6604,6 +6604,7 @@ let aiPickFail = '';
   // 只随正文请求发送，不并入玩家原话、重发记录或后台任务。
   const STORY_TURN_REMINDER = [
     '【落笔前，回到人物本身】让场景自然连贯，写好玩家这次想看的事。承接旧事的影响，不必再演一遍。话说给对方听，顺着眼前的事和各人的兴致往下写。',
+    '按玩家指定的范围和停点写。若只说进入一场持续的活动，写出进展，留在场中；一个话题聊完，不等于整场结束。',
     '让各人有自己的判断。重大选择认玩家明确表态；旁人的理解、玩笑和有条件的回应不能替玩家定案。尊重玩家明确的安排，不为纠偏刻意制造失误、冷淡或冲突。按既定格式交定稿，旁白不留勘误痕迹。',
   ].join('\n');
 
@@ -6614,9 +6615,13 @@ let aiPickFail = '';
     const history = storyWindow(s, opts.pending);
     // 正式请求复用已准备的经营预演。单独预览无待办，不判断意图，也不记账。
     const plan = opts.genericPlan ?? (s.simulation?.enabled ? await genericHost.prepareTurn(s, [], '') : null);
-    const ctxText = await buildStoryContext(s, input, { all: !!opts.all, history, phoneBridge, skills:plan?.skills });
-    // 记录「这一轮到底注入了什么」，供界面回显
-    CONTEXT_BY_GAME.set(String(s.gameId || ''), { mode: ctxText.mode, via: ctxText.via, count: (ctxText.ids || []).length, text: ctxText.text, fail: ctxText.fail || '', ...(phoneBridge.counts.pending||phoneBridge.counts.remembered?{phone:phoneBridge.counts}:{}) });
+    // 正式生成使用请求自己的回执，不能把同局并发预览的选材记到玩家消息上。
+    const context=opts.turnContext || {};
+    const recallCheck={source:opts.all?'opening':'off'};
+    const ctxText = await buildStoryContext(s, input, { all: !!opts.all, history, phoneBridge, skills:plan?.skills, recallCheck });
+    Object.assign(context, { mode: ctxText.mode, via: ctxText.via, count: (ctxText.ids || []).length, text: ctxText.text, fail: ctxText.fail || '', recallCheck,
+      ...(phoneBridge.counts.pending||phoneBridge.counts.remembered?{phone:phoneBridge.counts}:{}) });
+    CONTEXT_BY_GAME.set(String(s.gameId || ''), context);
     const head = [
       '你是一款人生模拟器的叙事引擎。你不是某个固定人物，而是当前世界观里的世界本身：按本轮意图与已确认事实叙述环境、有因果地发展情节、扮演除主角外的所有 NPC。',
       '主角是玩家（其设定见变量）；真实目标、信息公开和重大言行分别遵循下列权限，日常表达不一概留白。',
@@ -6633,7 +6638,7 @@ let aiPickFail = '';
       '严格跟随世界观设定（时代、时间地点、社会规则、势力、风俗、叙事基调）。现实题材中出现的真实人物，其个人信息、性格、外貌须与现实一致。',
       '【能力与世界事实】能力表现以已确认的世界机制、经历、训练和资源为依据，不因主角身份自动全能，也不无视已明确的超凡设定或特殊能力。',
       '不要给院校、公司或行业虚构禁令制造冲突。规矩以当时的世界设定和事实为准，不能靠人物反复转述就坐实。',
-      '【本轮范围】按本轮明确的场景、时间跨度和授权发展；具体互动可以自然完成，一段时期也可以概述与片段交替，不强制缩成一个瞬间，不为凑篇幅跨入未经要求的新阶段。',
+      '【本轮范围】按本轮明确的场景、时间跨度和授权发展。短动作和过渡可以自然完成；写一段时期可以概述与片段交替，不强制缩成一个瞬间。篇幅决定详略，不为凑篇幅跨入未经要求的新阶段。',
       // 真实人物的「时间坐标」是模型最容易编的一类：名字记得住、履历记不准，
       // 于是会硬把一个模糊的人塞进「本届」这个框架，还配上很确定的细节
       // （实测：管乐是 13 级，正文写成「今年保送进来的尖子」）。
@@ -6676,7 +6681,7 @@ let aiPickFail = '';
   const skill = await activeWritingSkill();
     const writing = { guide: writingGuideMeta(skill, STYLE_PREFIX), overrides: ['output', ...(styleBoostOf(s) ? ['anti'] : []), 'world', 'writer'].filter(key => !!promptOverride(key)), version: 1 };
     const guideSlot = skill.body ? '\uE000writing-guide:' + writing.guide.sha256 + '\uE001' : '';
-    CONTEXT_BY_GAME.get(String(s.gameId || '')).writing = writing;
+    context.writing = writing;
   if (skill.body) {
     head.push('【写作指导 · ' + skill.id + '】' + WRITING_GUIDE_PRIORITY);
     head.push('');
@@ -6703,6 +6708,8 @@ let aiPickFail = '';
     head.push('');
     head.push('【展开玩家输入】区分作者指定的事实和结果与角色的行动意图。按整句分清背景、要演的部分和停点，转场指令不写成角色的念头或台词。');
     head.push('「快进到」说的是本轮要抵达的时间或场景，不等于指定开场。可以直接切入，也可以从稍早的生活片段自然过渡，详略随人物、情境和文风而定。玩家明确指定从哪里写起、略过什么，就照办；「写到……为止」则写到那里再停。');
+    head.push('【场景与停点】分清过渡和本轮要体验的场景。赶去与人一起做一件事，通常赶路是过渡，共同做这件事才是重点。若玩家要进入一场持续的活动而未指定写完，默认让活动真正展开，有具体进展后停在活动中，给玩家留下接着参与的空间。不要只写到抵达，也不为凑成完整章节或引出选项而顺带散场。');
+    head.push('玩家指定的停点优先。要求写完、写全过程、跳到事后或接着去下一站，就照此推进。人物稍后另有安排，只影响眼下的节奏，不等于本轮要写到那时。续场顺着已有进展走，到了尾声就自然结束，不拖延，也不让人物停下来等指令。');
     head.push('若玩家要看的正是过程，就把它写足。把给定的言行和心理写活，不照抄指令。可以自然接续回应和有因果的意外，不擅自另起剧情或替玩家做重大决定。');
     head.push('事业方向、重大责任、利益取舍和关系承诺，玩家未表态时，别人尽可争取、误会或自行行动；不替主角接受、拒绝、许诺、提出决定性反方案，旁白也不替他在心里选定。即使旧摘要或关系备注已下结论，仍先核对玩家原话和前提。');
     head.push('慢写可以细看熟手如何找乐子、独处时手里的事怎样牵动念头，或感受怎样变化。动作已让人会意，不必再逐句解释心情；不靠添事、换场或拆碎惯常动作凑篇幅。');
@@ -6710,7 +6717,7 @@ let aiPickFail = '';
     head.push('现实背景按当地日期和当时消息写，尊重设定分歧。赛果、路线和数字有把握才写，旧文重复也未必准确。抵达、发消息、碰面是不同时间，按钟面和消息时间算间隔；拿不准路线或耗时，就写亲历而不报细数。');
     head.push('接住物件的去向、余量、方位和已经做完的动作；下文与选项都从变化后起步。一句话只留定稿，人物自己记错、改口除外。副词用在真有分别处，动作已有轻重快慢就让读者自己看。');
     head.push('【现场与对白】有对白时，看说话人此刻想从对方那里得到什么、以为对方知道多少。双方都懂的事，说到一半对方就能接，直接谈新变化、追问或分歧，不为读者报齐旧经过。要解释、核对细节或一吐为快，长话照说。玩家指定逐字保留的原话照录。');
-    head.push('熟人已听过答案，就从后来变了什么接话。两人都想劝同一件事，各从自己的亲历和利害开口，不借另一人的论据、行话或口头禅。有人随口一提，听的人凭自己的经历偏偏听出了门道。顺着这份回应，看对方下一句想接什么。兴致正浓，小事也值得聊下去，不必急着翻出旧话题；没人想接也不硬凑问答。认真话说到一半，留给人物自己听、想、岔开或说下去，不用旁白忙着打圆场。人物真要商量就商量，结尾不替行动选项报路，也可以停在事中。');
+    head.push('熟人已听过答案，就从后来变了什么接话。两人都想劝同一件事，各从自己的亲历和利害开口，不借另一人的论据、行话或口头禅。有人随口一提，听的人凭自己的经历偏偏听出了门道。顺着这份回应，看对方下一句想接什么。兴致正浓，小事也值得聊下去，不必急着翻出旧话题；没人想接也不硬凑问答。认真话说到一半，留给人物自己听、想、岔开或说下去，不用旁白忙着打圆场。人物真要商量就商量，结尾不替行动选项报路。');
     head.push('');
     const toolMode = toolModeOf(s);
     head.push(storyOutputFormat(toolMode ? 'tool' : 'text'));
@@ -6722,7 +6729,7 @@ let aiPickFail = '';
   head.push('  · summary —— 本轮小结，严格三段式，总共 200~300 字：');
   head.push('      · 时间：游戏内日期 + 时段（「2010年9月30日 傍晚至夜间」）');
   head.push('      · 地点：具体到房间或街道（「东棉花胡同39号东楼302宿舍」，不要只写「北京」）');
-  head.push('      · 发生的事：谁做了什么、说了什么关键的话、结果如何。150~220 字，**必须带具体名词** —— 人名、剧组名、地名、数字、金额。');
+  head.push('      · 发生的事：谁做了什么、说了什么关键的话、结果如何或正进行到哪一步。150~220 字，**必须带具体名词** —— 人名、剧组名、地名、数字、金额。');
   head.push('      **不要写「发生了一些事」「进行了交流」这种空话。** 留下实际经历、明确更正、新约定与结果。旧事重提记新影响，不逐条复述闲谈。');
   head.push('      **禁止升华、禁止总结意义、禁止比喻、禁止主观揣测。只记事实，不评价。** 时间必须精准 —— 写「9月30日 傍晚」，不是「第二天」。');
   head.push('  · options —— 行动选项，每条一行，带上路线标签');
@@ -6861,7 +6868,7 @@ async function settleSystemPrompt(s, gameId, body, phoneBridge) {
         ? '【星途模拟】主角开了这个开关（protagonist.是否艺人 为 true）。这一轮必须把演艺资料整批给齐：艺人咖位／定位／资源级别／经纪公司／所属组合／出道时间／合约到期／代表作品／作品履历／主要奖项／微博账号／全网粉丝数／抖音粉丝／小红书粉丝／商业报价／当前代言／粉丝称呼／当前舆论评价／商业价值。少一样界面就空一格。'
         : '【星途模拟】主角没开这个开关。艺人咖位／定位／资源级别／经纪公司／所属组合／出道时间／合约到期／代表作品／作品履历／主要奖项／微博账号／全网粉丝数／抖音粉丝／小红书粉丝／商业报价／当前代言／粉丝称呼／当前舆论评价／商业价值 —— 这批演艺字段全部留空，一个都不许写。其余字段跟这个开关无关。'),
       '实际事件只记录正文和本轮手机交流中已经发生的事实，不猜测；本轮玩家原始输入另用于识别明确的设定更正。角色台词、愿望、计划、承诺或金额不代表已经兑现、付款或到账；设定更正不借机改写财务事实，当前变量中已反映的变化不要重复计入。',
-      '【最低要求】每一轮都必须更新 world.当前日期时间 —— 哪怕故事里只过了几分钟。',
+      '【最低要求】每一轮都必须更新 world.当前日期时间 —— 哪怕故事里只过了几分钟。时间、地点、当前状态与小结只到正文实际停下的那一刻。活动尚在进行，不把预计结束时间、后续安排或行动选项提前结算。',
       '  · 正文里出现「第二天」「两天后」「一周后」「转眼到了」「等我再回来时」这类时间跳转，日期就必须跟着改（星期几也要对）。',
       '  · 这一条没有例外：日期不动 = 所有按时间推进的东西（袜子气味、身体痕迹、体液、生理周期）全部停摆，玩家会看到「明明过了几天，什么都没变」。',
 '  · **回忆、闪回、倒叙不推进主线时间**：正文若在回想过去（「那年」「2004年」「十三岁那年」「多年前」），`当前日期时间` 保持上一轮的值不动，把回忆所处的时间写进 `world.叙事时间`（格式同上一行）；这一轮的角色年龄、季节、衣着、当年的作品都以叙事时间为准。回到当下时把 `叙事时间` 写回空字符串。',
@@ -7800,15 +7807,17 @@ function seasonText(s) {
     setProg(gid, 'retrieve', 'AI 提取信息 · 筛选本轮要注入的状态');
     const ggStory = useStorySearch(s);
     opts.ggStory = ggStory;
-    const mainPrompt = await storySystemPrompt(s, opts.all ? '' : sendText, {...opts,genericPlan});
+    const lastContext = {};
+    const mainPrompt = await storySystemPrompt(s, opts.all ? '' : sendText, {...opts,genericPlan,turnContext:lastContext});
     const newsPlan = genericHost.planNews(s, seq, genericPlan?.newsTurn, mainPrompt, toolModeOf(s));
     const sys = mainPrompt + (newsPlan?.prompt || '');
     // 检索没成功（走了关键词兜底）：这一轮注入的状态可能挑不准，阶段条上标个黄灯
-    const lastContext = CONTEXT_BY_GAME.get(String(s.gameId || gid));
-    if (lastContext && lastContext.via === 'keyword') {
+    if (lastContext.via === 'keyword') {
       markWarn(gid, 'retrieve', 'AI 提取信息没成：' + (lastContext.fail || '未知原因') + ' —— 改用关键词匹配挑上下文，可能漏掉相关条目');
     }
-    if (lastContext) userEntry.ctx = { mode: lastContext.mode, via: lastContext.via, count: lastContext.count, text: lastContext.text };
+    // 只随已有近期 ctx 留下加载版本、手填覆盖的块名和选材分支；不保存检索原答、候选池或系统提示。
+    userEntry.ctx = { mode: lastContext.mode, via: lastContext.via, count: lastContext.count, text: lastContext.text,
+      check: { rev:REV, overrides:lastContext.writing.overrides, recall:lastContext.recallCheck } };
     // 历史只由系统提示按设置注入一次，用户消息不再另带固定条数的旧正文。
     let userContent = !opts.all && s.transcript.length > 1
       ? '【本轮玩家想要的内容】\n' + sendText
@@ -7901,7 +7910,7 @@ if (微博新条.length) {
 }
 
     // 作者原文已在系统的【作者补充的调整】中，仅提示位置，避免旧例句在临近落笔时再示范一次。
-    if (selectedStyleNotes(s).trim()) userContent += '\n\n写法以本轮要求和【作者补充的调整】为准，停点自然形成。';
+    if (selectedStyleNotes(s).trim()) userContent += '\n\n写法以本轮要求和【作者补充的调整】为准。';
     const cpStoryFrame = await prepareCPFrame(s, gid, seq, '', 微博待发);
     userContent += cpContext(s, cpStoryFrame.facts);
     if(phoneBridge.input)userContent+='\n\n'+phoneBridge.input;
@@ -7930,7 +7939,7 @@ if (微博新条.length) {
     await turnLog(
       '[inject] 分块 ' + 块量.join(' ')
     );
-    await turnLog('[writing-contract] ' + JSON.stringify(lastContext && lastContext.writing || { guide: { id: '', source: 'none', chars: 0, sha256: '' }, overrides: [], version: 1 }));
+    await turnLog('[writing-contract] ' + JSON.stringify(lastContext.writing));
     userContent += '\n\n' + STORY_TURN_REMINDER;
     const lengthLine = storyLengthUserLine(s.config, opts.all ? '' : sendText);
     if (lengthLine) userContent += '\n\n' + lengthLine;

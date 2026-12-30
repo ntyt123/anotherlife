@@ -874,8 +874,13 @@ export function sharedRecall(s,input,history={},bridge={}) {
       }
       return cues;
     },
-    project(picked,ids) {
-      if (Array.isArray(ids) && !ids.length) return [];
+    project(picked,ids,check) {
+      // 记录实际走的分支，而非根据正文里有没有出现旧话倒推。只记数量，不保留模型提交的内容。
+      const finish=(source,lines)=>{
+        if (check) Object.assign(check,{source,directory:catalog.size,review:excerpts.size,projected:Math.max(0,lines.length-1)});
+        return lines;
+      };
+      if (Array.isArray(ids) && !ids.length) return finish('empty',[]);
       const available=availableFor(picked), selected=new Map();
       for(const choice of list(ids)) {
         const id=typeof choice==='string'?choice:choice?.id;
@@ -886,8 +891,9 @@ export function sharedRecall(s,input,history={},bridge={}) {
         if (selected.size===4)break;
       }
       // 明确选材（含明确不选）不再用字面排名回填。仅旧协议、缺字段及全为旧式坏目录编号才降级。
-      if (selected.size || list(ids).some(v=>typeof v!=='string' || !/^m\.\d+$/.test(v) || catalog.has(v))) return material([], [...selected.values()]);
-      return material(groups(available),[]);
+      if (selected.size) return finish('model',material([], [...selected.values()]));
+      if (list(ids).some(v=>typeof v!=='string' || !/^m\.\d+$/.test(v) || catalog.has(v))) return finish('rejected',[]);
+      return finish('fallback',material(groups(available),[]));
     },
     inspect(actor,other) {
       const p=people.find(y=>y.aliases.includes(text(actor)));

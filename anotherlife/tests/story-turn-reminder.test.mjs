@@ -17,6 +17,8 @@ function plan(text) {
   assert.deepEqual(rows.map(row => row.split('：')[0]),headings);
   assert.match(rows[1],/原约.*明确变更.*共同往事.*依据/);
   assert.match(rows[5],/独特之处.*不照搬范例/);
+  assert.match(rows[2],/过渡.*参与.*过程.*结果.*重大选择/);
+  assert.match(rows[6],/具体进展.*停笔时的现场.*默认落在活动中.*指定终点/);
   assert.match(rows[6],/商量.*选项/);
   assert.match(rows[3],/有对白时.*说给谁.*听进/);
   assert.match(rows[4],/眼前.*细写.*顺势.*新意.*只记选中.*不列.*清单/);
@@ -83,6 +85,10 @@ function checkTransition(sys) {
   assert.match(rules,/快进到.*抵达.*不等于指定开场/);
   assert.match(rules,/直接切入.*自然过渡.*详略/);
   assert.match(rules,/明确指定.*写起.*略过.*写到……为止.*停/);
+  assert.equal(sys.split('【场景与停点】').length,2);
+  assert.match(rules,/过渡.*真正展开.*具体进展后停在活动中.*不要只写到抵达.*完整章节/);
+  assert.match(rules,/指定的停点优先.*写全过程.*跳到事后.*下一站.*另有安排.*续场.*自然结束/);
+  assert.doesNotMatch(sys,/具体互动可以自然完成|可自然收束或停在进行中|按本轮要求和事情进展自然收束/);
   assert.doesNotMatch(sys,/第一幕直接落在那里|日常衔接能带过就带过|就尽早写到事情本身/);
 }
 
@@ -127,6 +133,8 @@ for (const toolMode of [false,true]) test('开局及连续两轮：快进可过�
     assert.match(reminder,/连贯.*这次想看的事/);
     assert.match(reminder,/旧事.*对方听.*顺着/);
     assert.match(reminder,/定稿.*勘误/);
+    assert.match(reminder,/指定的范围和停点.*写出进展.*留在场中/);
+    assert.match(sys,/场景还在进行.*当下接着做.*转场可以是提案/);
     assert.ok(!msg.includes(sceneGuide));
     assert.equal(sys.split('【职业生活】').length,2);
     assert.ok(!msg.includes('【职业生活】'));
@@ -149,6 +157,7 @@ for (const toolMode of [false,true]) test('开局及连续两轮：快进可过�
   assert.equal(last.body,'场内响起掌声。'); assert.match(last.think,/侧台，掌声渐起/);
   for(const data of [saved,e.requests.filter(r=>!story(r)),e.api.summaryRules({段句数:10}),await e.api.settleSystemPrompt(s,gameId,'排练结束。')]) {
     assert.ok(!JSON.stringify(data).includes(sceneGuide));
+    assert.doesNotMatch(JSON.stringify(data),/【场景与停点】|一个话题聊完/);
     assert.ok(!JSON.stringify(data).includes(historyGuide) && !JSON.stringify(data).includes(headings[4]));
     assert.ok(!JSON.stringify(data).includes(marker) && !JSON.stringify(data).includes(stance) && !JSON.stringify(data).includes('【职业生活】'));
   }
@@ -210,6 +219,7 @@ test('手改输出和世界规则仍整块覆盖，重置后恢复七项，正�
   assert.ok(!e.api.STORY_SUBMIT_TOOL.parameters.properties.think.description.includes('七节'));
   assert.ok(custom.includes('【展开玩家输入】') && custom.includes('【提交方式】'));
   checkTransition(custom); checkScene(custom);
+  assert.equal(custom.includes('默认落在活动中'),false);
   await e.call('promptReset',{key:'output'}); const restored=await read(); plan(restored);
   assert.ok(restored.includes(world) && !restored.includes(output)); assert.equal(e.requests.length,0);
 });
@@ -238,7 +248,42 @@ for (const toolMode of [false,true]) test('重发重建当轮选材，单段重�
   const before=e.requests.length; await e.call('regenFrom',{gameId,seq:1,rewrite:true});
   assert.equal(e.requests.length,before+1); const rewrite=e.requests.at(-1);
   assert.match(rewrite.system,/只改写原文.*不推进剧情/);
-  for(const x of [historyGuide,sceneGuide,headings[4],marker,'前一晚他寄走一张明信片。','待换旧版本。']) assert.ok(!JSON.stringify(rewrite).includes(x));
+  for(const x of [historyGuide,sceneGuide,'【场景与停点】',headings[4],marker,'前一晚他寄走一张明信片。','待换旧版本。']) assert.ok(!JSON.stringify(rewrite).includes(x));
+});
+
+// 只验证发往各模型的真实材料与回包落盘，不以模拟台词断言线上模型能选中正确停点。
+for(const toolMode of [false,true])test('进入长场景与明确结束：整轮重发只换目标稿，时间、选项、小结从当下续接，工具='+toolMode,async t=>{
+  const where='老戏院二层',clock='2025年6月2日 15:25:00',now='台上响起锣声。她凑过来问他刚才听懂了几句。';
+  const e=await createHarness({fetchImpl(){throw Error('offline')},stream:async function*(r){
+    const output=story(r)?now:r.system.includes('后台变量结算器')?
+      {world:{当前日期时间:clock,当前地点:where},summary:'戏还在演。',paidExpenses:[],sharedEvents:[]}:{ids:['p.姓名']};
+    if(story(r)&&toolMode)yield {type:'block-end',index:0,block:{type:'tool-call',id:'s',name:'game',arguments:{game_content:output,options:[]}}};
+    else yield {type:'text-delta',index:0,text:typeof output==='string'?output:JSON.stringify(output)};
+    yield {type:'finish',reason:{kind:'stop'}};
+  }});t.after(e.cleanup);
+  const s=e.api.defaultState(),gameId='test',input='直接快进到周一下午三点，散会后去车站接朋友看戏。她六点还有趟车。';
+  Object.assign(s,{gameId,phase:'play',simulation:{enabled:false}});s.protagonist.姓名='周乐';s.world.当前日期时间='2025年6月2日 11:00:00';
+  Object.assign(s.config,{toolMode,storyTools:false,styleBoost:false,styleNotes:'留意听戏人的反应。',settle:{provider:'test',model:'s'},retrieve:{provider:'test',model:'r'}});
+  s.story.current_message_index=2;s.transcript=[{role:'assistant',seq:0,body:'她买了戏票。',diffs:[]},{role:'user',seq:1,body:input},
+    {role:'assistant',seq:1,body:'旧稿已经散场。',diffs:[]}];e.seed(gameId,s);
+  await e.call('regenFrom',{gameId,seq:1});const replay=await e.api.loadState(gameId),u=replay.transcript.at(-2);
+  assert.equal(replay.world.当前日期时间,clock);assert.equal(replay.world.当前地点,where);assert.equal(replay.transcript.at(-1).body,now);
+  assert.equal(replay.transcript.at(-1).summary,'戏还在演。');assert.equal(u.body,input);assert.equal(u.sent??u.body,input);
+  assert.equal(u.ctx.check.rev,(await e.call('ping',{gameId})).rev);assert.match(u.ctx.check.rev,/^host-v\d+-\d+\.\d+\.\d+-[a-f0-9]{12}$/);
+  assert.equal(u.ctx.check.recall.source,'off');assert.equal(u.ctx.check.overrides.length,0);
+  const finish='接着看完这出戏，再送她去车站，写到检票为止。';
+  await e.call('generateStory',{gameId,input:finish});const stories=e.requests.filter(story);
+  assert.equal(stories.length,2);assert.equal(e.requests.filter(r=>r.system.includes('上下文筛选器')).length,2);
+  for(const [i,r] of stories.entries()){
+    checkTransition(r.system);plan(r.system);assert.equal(user(r).split(i?finish:input).length,2);
+    assert.doesNotMatch(r.system,/旧稿已经散场|炒肝|选座→|host-v\d+-/);
+    assert.match(user(r),/一个话题聊完，不等于整场结束/);
+    if(toolMode)assert.match(r.tools.find(x=>x.name==='game').parameters.properties.summary.description,/正进行到哪一步/);
+  }
+  const settle=e.requests.filter(r=>r.system.includes('后台变量结算器'));assert.equal(settle.length,2);
+  for(const r of settle){assert.match(r.system,/实际停下的那一刻.*预计结束时间.*选项提前结算/);assert.doesNotMatch(JSON.stringify(r),/【场景与停点】|一个话题聊完|host-v\d+-/);}
+  const saved=JSON.parse((await e.call('exportSession',{gameId})).json).state;
+  assert.equal(saved.transcript.find(x=>x.role==='user'&&x.seq===1).ctx.check.rev,u.ctx.check.rev);
 });
 
 test('镜头组织与档位独立：不靠编动作、凑清单或固定次序写深，单段重写不加新任务',()=>{
