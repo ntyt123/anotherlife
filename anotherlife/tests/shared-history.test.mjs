@@ -654,3 +654,61 @@ test('只有刚见面的近文，检索也能标出条件；不向用户输入�
   const sent=s.transcript.at(-2);assert.equal(sent.body,go);assert.equal(sent.sent??sent.body,go);
   assert.ok(sent.ctx.text.includes('未定的重大选择'));
 });
+
+const indexed=(段号,extra={})=>({人物:'陆静',方式:'现场',进展:'经历',段号,...extra});
+test('段号不需要模型复写引文，长段、条件和否定存回真正原句，重读保留同一出处',()=>{
+  const long='叶舟和陆静一起读完了信。'+('窗外落雨。'.repeat(52))+'如果天气好才出发，并没有定下日子。';
+  const s=one([meal,long,choice,pairNote].join('\r\n\r\n')),t=s.transcript[0];
+  recordShared(s,t,[indexed(1),indexed(2),indexed(3,{方式:'个人',进展:'决定'}),indexed(4,{对方:'李想'})],['陆静','李想']);
+  assert.equal(t.sharedAudit.accepted,4);assert.equal(t.sharedAudit.numbered,4);
+  assert.deepEqual(t.sharedHistory.rows.map(x=>x.quote),[meal,long,choice,pairNote]);
+  assert.match(recall(s),/才出发，并没有定下日子/);assert.match(pairView(s),/蓝色风筝/);
+  assert.doesNotMatch(JSON.stringify(t.sharedHistory),/段号|〔段/);
+  t.body=t.body.replace('一起读完','又读完');assert.equal(recall(s),'');
+});
+
+test('不拿错号、私下段落、错引或重复段凑数，拒收细分只存计数；仍收旧摘句',()=>{
+  const secret='叶舟和陆静坐下，叶舟心里想的是不方便说出的私事。';
+  const duplicate='叶舟和陆静一起吃饭。';const s=one([meal,secret,duplicate,duplicate,':::qq','陆静|礼物',':::'].join('\n')),t=s.transcript[0];
+  recordShared(s,t,[indexed(8),indexed(2),indexed(3),indexed(1,{原文:'叶舟递给陆静未知的礼物。'}),item('查无此句'),item('多\n行'),item('最后一块桂花糕')]);
+  const a=t.sharedAudit;assert.equal(a.accepted,1);assert.equal(a.location,6);assert.equal(a.badRef,1);assert.equal(a.unsafe,1);
+  assert.equal(a.ambiguous,1);assert.equal(a.conflict,1);assert.equal(a.notFound,1);assert.equal(a.badQuote,1);
+  assert.equal(t.sharedHistory.rows[0].quote,meal);assert.doesNotMatch(JSON.stringify(a),/叶舟|私事|未知的礼物|查无此句/);
+  assert.match(sharedRecall(s,'').inspect('陆静').audit,/段号无效.*不安全|不安全.*段号无效/);
+  const old=structuredClone(t.sharedHistory);for(const v of [-1,0,0.5,{},'2.1',false,null,Infinity]){
+    recordShared(s,t,[indexed(v,{原文:meal})]);assert.deepEqual(t.sharedHistory,old);assert.equal(t.sharedAudit.accepted,0);
+  }
+  recordShared(s,t,[]);assert.equal(recall(s),'');
+});
+
+test('普通结算和重算只在结算视图标段，卡片按原样保留，检查清单与工具和文本示例一致',async t=>{
+  const card=':::wechat\n联系人|陆静\n时间|11:50\n陆静|你好\n:::';
+  const body=[card,meal,'陆静坐在桌边，心里想起了那封信。',question,report,response].join('\n\n');
+  const opts={body,update:{summary:'一起吃甜汤。',sceneNpcs:[{姓名:'陆静',段号:1}],sharedEvents:[indexed(1),indexed(4,{知情:'本人告知'})]}};
+  const {e,s}=await host(t,opts);await e.api.runTurn(s,input,input,{gameId});e.seed(gameId,s);
+  for(let i=0;i<2;i++){
+    if(i)await e.call('regenerateLatestVars',{gameId});
+    const z=await e.api.loadState(gameId),latest=z.transcript.at(-1),r=e.requests.filter(settle)[i],view=JSON.stringify(r.messages);
+    assert.equal(latest.body,body);assert.equal(latest.sharedAudit.accepted,2,JSON.stringify(latest.sharedAudit));
+    assert.equal(latest.sharedHistory.rows[1].quote,report);assert.equal(latest.sharedHistory.rows[1].how,'本人告知');
+    assert.match(sharedRecall(z,'').inspect('陆静').audit,/按段号提交 2。按段号采纳 2。出场（段号，提交 1 人）1 人/);
+    assert.equal(latest.sceneAudit.source,'anchors');assert.ok(view.includes('〔段1〕'+meal));assert.ok(view.includes('〔场2〕陆静'));
+    assert.ok(view.includes('〔段4〕'+report));assert.ok(view.includes(JSON.stringify(card).slice(1,-1)));
+    assert.doesNotMatch(JSON.stringify(z.transcript),/〔段\d+〕|〔场\d+〕/);
+    const tool=r.tools.find(x=>x.parameters?.properties?.sharedEvents).parameters;
+    assert.ok(tool.required.includes('sceneNpcs'));assert.ok(tool.properties.sharedEvents.items.required.includes('段号'));
+    assert.doesNotMatch(r.system,/含只被提到、没露面的/);assert.match(r.system,/"sceneNpcs":\[.*"sharedEvents":\[/);
+  }
+  assert.equal(e.requests.filter(settle).length,2);assert.equal(e.requests.filter(story).length,1);
+});
+
+test('已在别段出场不能把本段的转述、独白或错认答复登记成与主角的亲历',()=>{
+  const line='「过几天再说吧。」陆静放下杯子。';
+  for(const [body,段号,知情] of [[meal+'\n叶舟提起陆静昨天在海边见过一只白鹭。',2,'参与'],
+    [meal+'\n叶舟查看陆静的旧照片。',2,'参与'],[meal+'\n叶舟模仿陆静的口气说：「要开饭了。」',2,'参与'],
+    [meal+'\n叶舟转述了陆静的经历。',2,'参与'],[meal+'\n叶舟站在门前。\n她在心里想：\n「陆静和叶舟一起走就好了。」',4,'参与'],
+    ['叶舟问李想：「拍完了吗？」\n'+line,2,'本人告知'],[question+'\n「是么？」陆静扭过头。',2,'本人告知'],[question+'\n「好。」陆静学着母亲的口气。',2,'本人告知'],
+    ['叶舟问母亲：「拍完了吗？」\n'+line,2,'本人告知'],[question+'\n陆静对母亲说：「好了。」',2,'本人告知'],[question+'\n陆静低头看着旧照片：「那就好。」',2,'本人告知']]){
+    const s=one(body),t=s.transcript[0];recordShared(s,t,[indexed(段号,{知情})],['陆静','李想']);assert.equal(t.sharedAudit.accepted,0,body);
+  }
+});

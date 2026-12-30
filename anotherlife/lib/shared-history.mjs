@@ -1,20 +1,20 @@
 import {isExcludedFromContext} from './context-exclusion.mjs';
-import {nameMention} from './scene-presence.mjs';
+import {registry,nameMention,sceneView,passageAt,outsideSpeech,activeInScene,sceneNames} from './scene-presence.mjs';
 import {visitPrivateCards} from './phone-story.mjs';
 import {storyPhoneBodyHash, isStoryPhoneMessage} from './story-phone.mjs';
 
 // 结算只标注当轮原句，不让模型复制整条经历或推断长期关系。索引不落盘。
-export const SHARED_RULE = '【共同经历】每次返回 sharedEvents 数组，无则 []，最多8条。同一轮可有几件不同的事，原文只复制同一段里连续、能唯一定位的短句（不用照抄整段，不概括），分开摘录，不把日常互助、个人抉择和将来的约定揉成一个结论。人物填 NPC 档案姓名；对方默认主角，两个 NPC 直接互动时写另一人，主角不自动知情。见证者只填原句明确亲见亲闻者。告知或转述只表明谁向谁说了什么，不证实话中事实。只记实际交流，不记名单、回忆、未发草稿和通讯卡。另可用方式「个人」、进展「决定」标注本人已经作出的重要取舍，保留原因和代价，不填对方和见证者；一时心情和考虑不算。保留前提和否定，区分每件事的事发时间与未来约期。';
+export const SHARED_RULE = '【共同经历】每次返回 sharedEvents 数组，无则 []，最多8条。逐事选择正文中〔段N〕的段号 N，程序会取回整段，不抄原文、不写概括。优先选能看出双方的同段互动或相邻问答中署名的回答，尽量选有具体内容的动作、相处细节或约定；避开夹杂独白、回忆的段落。同轮分开记，别把日常互助、个人抉择和将来的约定揉成一个结论。人物填 NPC 档案姓名；对方默认主角，两个 NPC 直接互动时写另一人，主角不自动知情。见证者只填原句明确亲见亲闻者。普通当面对话按参与记；本人告知或转述要能认出谁向谁说了什么，不证实话中事实，别把话中人填为对方。只记实际交流，不记名单、回忆、未发草稿和通讯卡。另可用方式「个人」、进展「决定」标注本人已经作出的重要取舍，保留原因和代价，不填对方和见证者；一时心情和考虑不算。保留前提和否定，区分每件事的事发时间与未来约期。';
 const kinds = ['经历','约定','改期','取消','兑现'];
 const knowledge = ['参与','本人告知','转述'];
 export const SHARED_SCHEMA = {
-  type:'array', maxItems:8, description:'逐事定位本轮原文。不同事件分条，不填总结。',
-  items:{type:'object',additionalProperties:false,required:['人物','方式','进展','原文'],properties:{
+  type:'array', maxItems:8, description:'每件事只选一段〔段N〕作证，填段号数字，不抄原文。不用〔场N〕。',
+  items:{type:'object',additionalProperties:false,required:['人物','方式','进展','段号'],properties:{
     人物:{type:'string',description:'NPC 档案姓名；告知或转述时填说话者'},
     对方:{type:'string',description:'与人物直接互动的另一 NPC，不写默认为主角。个人决定不填。'},
     知情:{type:'string',enum:knowledge},见证者:{type:'string',description:'可选，原句明确写明目睹或亲耳听见的姓名，不根据在场猜测。'},
     方式:{type:'string',enum:['现场','远程','个人']}, 进展:{type:'string',enum:[...kinds,'决定']},
-    原文:{type:'string',description:'正文中单段连续的原话或动作，尽量带姓名；保留条件，最多 240 字。'},
+    段号:{type:'integer',minimum:1,description:'本轮正文中〔段N〕的数字 N。'},
     时间:{type:'string',description:'可选，只摘录原句里的实际事发日期，不把将来的约期当事发时间。'},
   }},
 };
@@ -27,28 +27,6 @@ export const SHARED_PICK = [
 const list = x => Array.isArray(x) ? x : [];
 const text = x => typeof x==='string' ? x.trim() : '';
 const name = n => text(n?.姓名) || text(n?.名字);
-const unique = (map,k,v) => { if (k && (!map.has(k) || map.get(k)!==v)) map.set(k,map.has(k)?null:v); };
-function registry(s) {
-  const names=new Map(), ids=new Map(), hero=name(s.protagonist);
-  const people=list(s.npcs).map((n,i)=>({key:'npc.'+i,name:name(n),id:text(n?.actorId),sex:text(n?.性别),aliases:[]}));
-  unique(names,hero,null);
-  for (const [i,p] of people.entries()) {
-    const n=s.npcs[i]; unique(ids,p.id,p);
-    p.aliases=[p.name,n?.别名,n?.曾用名,n?.昵称,n?.aliases].flat().map(text).filter(Boolean);
-    for (const a of p.aliases) unique(names,a,p);
-  }
-  // 已归档的同名者仍会令旧文归属不明，不向新建同名人物转移。
-  for (const ref of list(s.simulation?.actorRefs)) {
-    const p=ids.get(text(ref?.actorId));
-    for (const a of [ref?.name,...list(ref?.aliases)].map(text).filter(Boolean)) {
-      if (p && !ref.archived) { unique(names,a,p); p.aliases.push(a); }
-      else if (ref?.archived) unique(names,a,null);
-    }
-  }
-  for (const p of people) p.aliases=[...new Set(p.aliases.filter(a=>names.get(a)===p))];
-  const valid=people.filter(p=>p.name && names.get(p.name)===p && (!p.id || ids.get(p.id)===p));
-  return {hero,people:valid};
-}
 const datePattern=/(?:\d{4}|[〇零一二三四五六七八九]{4})[年.\/-](?:\d{1,2}|[一二三四五六七八九十]{1,3})[月.\/-](?:\d{1,2}|[一二三四五六七八九十廿]{1,3})[日号]?/u;
 const day = v => text(v).match(datePattern)?.[0] || '';
 const privateLine = /未发|没(?:有)?发(?:送|出|给)|没按.{0,5}发送|没发|发送失败|未送达|没(?:有)?(?:告诉|说出口)|草稿|删掉|退格|撤回|心(?:里|底|中|想)|脑(?:海|子)|暗(?:想|自)|私下|独自|自言自语|喃喃自语|默念|偷偷|自忖|暗忖|原本想|没说出|只敢想|自个儿想|压在心|并没有发|不曾发|没敢发|没给.{0,16}发|取消发送|悄悄想|想象|幻想|梦见|想起|回忆|背着|另一边|与此同时|并不在场|不知情|不在场|不知(?:道|晓)|发呆|念头|琢磨着要|如果当初|假如当初|本来想|以为他|以为她/;
@@ -56,15 +34,30 @@ const card = /^(?:\s*(?:\d+[.、]\s*\*|[#*\x60>]|【|<|\[)|\s*:::|[^\n|]{1,30}\|
 const sensitive = /(?:\d[\s-]?){7}|(?:微信号|手机号|电话号|QQ号|账号)\s*[：:是为]?\s*[a-zA-Z0-9_-]{4}/i;
 const safe = (line,relay=false) => !!line && line.length<=340 && !card.test(line) &&
   !privateLine.test(line) && !/听说|提起|提到/.test(line) && (relay || !line.includes('转述')) && !sensitive.test(line);
-const span = (body,q,personal=false,relay=false,max=240) => {
-  if (q.length<4 || q.length>max || /[\n\r]/.test(q)) return '';
-  const at=body.indexOf(q); if (at<0 || body.indexOf(q,at+1)>=0) return '';
-  let l=at,r=at+q.length;
-  while(l && body[l-1]!=='\n' && r-l<=340) l--;
-  while(r<body.length && body[r]!=='\n' && r-l<=340) r++;
-  const v=body.slice(l,r).trim();
-  return (personal?decisionLine(v):safe(v,relay))?v:'';
-};
+// 同一份请求局部映射供出场和共同经历使用，〔场〕只可标出场。号码不落盘，不拼接相邻段凑证据。
+export function settlementView(body) {
+  return sceneView(body,(quote,main)=>quote.length>=4 && !!main.trim() && (decisionLine(quote)||safe(quote,true) && !cut.test(main)));
+}
+function locate(body,row,view,stored=false) {
+  const numbered=Object.hasOwn(row,'段号'),whole=stored||numbered;
+  let q=text(row.原文);
+  if (numbered) {
+    const ref=passageAt(view,row.段号);
+    if(!ref)return {error:'badRef'};
+    if(!ref.share)return {error:'unsafe'};
+    if(Object.hasOwn(row,'原文') && (!q || !ref.quote.includes(q)))return {error:'conflict'};
+    q=ref.quote;
+  }
+  if(q.length<4 || q.length>(whole?340:240) || /[\n\r]/.test(q))return {error:'badQuote'};
+  const at=body.indexOf(q);
+  if(at<0)return {error:'notFound'};
+  if(body.indexOf(q,at+1)>=0)return {error:'ambiguous'};
+  const end=body.indexOf('\n',at);
+  const quote=body.slice(body.lastIndexOf('\n',at)+1,end<0?body.length:end).trim();
+  if (whole && quote!==q)return {error:'conflict'};
+  if (!(row.方式==='个人'?decisionLine(quote):safe(quote,row.知情==='转述')))return {error:'unsafe'};
+  return {quote};
+}
 // 只把明确的叙述主体当作同段线索，排除第三人对白中的姓名、分镜和通讯卡。
 const narration = s => s.replace(/[「『“"][^」』”"\n]*(?:[」』”"]|$)/gu,' ');
 const mentions = (p,line) => p.aliases.some(a=>a.length>=2 && nameMention(line,a));
@@ -72,15 +65,20 @@ function evidence(body,row,p,hero) {
   const quote=text(row?.原文), kind=row?.进展, mode=row?.方式;
   const relay=row.知情==='转述';
   if (!safe(quote,relay) || /[\r\n]/.test(quote)) return;
-  if (cut.test(narration(quote)) || !kinds.includes(kind) || !['现场','远程'].includes(mode)) return;
-  const actor=mentions(p,quote), player=nameMention(quote,hero);
-  if (!actor && !player) return;
+  const main=outsideSpeech(quote);
+  if (!main?.trim() || cut.test(main) || !kinds.includes(kind) || !['现场','远程'].includes(mode)) return;
+  const actor=v=>p.aliases.some(n=>n.length>=2 && activeInScene(v,n));
+  const player=v=>activeInScene(v,hero);
+  // 不拿本段的转述或照片借邻段认领。允许只署一方姓名、另一方在相邻段接话。
+  const left=actor(main),right=player(main);
+  if ((!left && !right) || (mentions(p,main) && !left) || (nameMention(main,hero) && !right))return;
   const lines=segments(body), at=lines.indexOf(quote);
   if (at<0 || lines.lastIndexOf(quote)!==at) return;
-  const local=[lines[at-1],quote,lines[at+1]].filter(v=>safe(v,relay && v===quote) && !cut.test(narration(v))).map(narration).join(' ');
-  if (!mentions(p,local) || !nameMention(local,hero)) return;
-  if (mode==='现场' && otherChannel.test(narration(quote))) return;
-  if (mode==='远程' && !/电话|通话|连线|语音|视频|来电|接听|回电|去电|接通|发来|回复|回信|回了信/.test(local))return;
+  const local=[lines[at-1],quote,lines[at+1]].filter(v=>safe(v,relay && v===quote))
+    .map(v=>outsideSpeech(v)).filter(v=>v && !cut.test(v));
+  if (!local.some(actor) || !local.some(player))return;
+  if (mode==='现场' && otherChannel.test(main)) return;
+  if (mode==='远程' && !/电话|通话|连线|语音|视频|来电|接听|回电|去电|接通|发来|回复|回信|回了信/.test(local.join(' ')))return;
   const when=day(row.时间);
   return {id:p.id,name:p.name,mode,kind,quote,...(when && quote.startsWith(when)?{when}:{})};
 }
@@ -97,6 +95,19 @@ function witnessOf(line,p) {
   }));
 }
 const personRef=(people,hero,n)=>n===hero?{id:'',name:hero,aliases:[hero]}:people.find(p=>p.name===n);
+// 被问者直接署名回答也能证实告知方向。只接受相邻、明确问答，排除转场、第三人及私下内容。
+function namedAnswer(body,quote,p,hero,people) {
+  const lines=segments(body),at=lines.indexOf(quote),ask=lines[at-1];
+  if(!safe(ask)||!/[？?][」”"]/.test(ask)||!speech.test(quote))return false;
+  const a=outsideSpeech(ask),b=outsideSpeech(quote);
+  if(!a||!b||[a,b].some(x=>cut.test(x)||otherChannel.test(x)||people.some(q=>q!==p && mentions(q,x))))return false;
+  if(!activeInScene(a,hero)||mentions(p,a)||nameMention(b,hero)||!p.aliases.some(n=>activeInScene(b,n)))return false;
+  // 仅相邻不够：须有带姓名的直接问句和署名答句，不能是朝第三者说话或替人学舌。
+  if(!a.trimStart().startsWith(hero)||!/[：:]\s*[「“"]/.test(ask)||/[？?][」”"]/.test(quote))return false;
+  if(/(?:问|对|向|朝|跟)(?:母亲|父亲|老师|朋友|同学|家人|旁人|别人|同事|大家)/.test(a))return false;
+  return p.aliases.some(n=>b.trimStart().startsWith(n)) && (/^[「“"]/.test(quote)||/回答|答道|答复|回道/.test(b)) &&
+    !/转述|转告|模仿|学着|问道|问她|问他|(?:朝|对|向|跟)[^，。！？；：]{1,8}(?:说|讲|道|喊|叫|回答)|独白|自语|旧照片/.test(b);
+}
 function checkedEvent(body,row,p,hero,people,quote) {
   const personal=row.方式==='个人',other=text(row.对方),witness=text(row.见证者),how=row.知情??'参与';
   if (!knowledge.includes(how) || row.对方!=null && typeof row.对方!=='string' || row.见证者!=null && typeof row.见证者!=='string') return;
@@ -110,7 +121,7 @@ function checkedEvent(body,row,p,hero,people,quote) {
   if ((other && other!==hero && !peer) || peer===p) return;
   const checked=evidence(body,{...row,原文:quote},p,peer?.name||hero);
   if (!checked) return;
-  const main=narration(quote);
+  const main=outsideSpeech(quote);
   if (decisionLine(quote) || negatedInteraction.test(main) || /没(?:有)?见到|被提及|并未见面|互不认识|来不了|却没到场/.test(main))return;
   if (!peer && mentions(p,main) && people.some(q=>q!==p && mentions(q,main) && directPair(main,p,q,hero,people,row.方式,'参与')))return;
   if (!peer && !nameMention(main,hero) && people.some(q=>q!==p && mentions(q,main))) return;
@@ -119,7 +130,8 @@ function checkedEvent(body,row,p,hero,people,quote) {
     checked.peer=identity(peer);
   }
   if (how!=='参与') {
-    if (!main.split(/[，。！？；：]/).some(v=>speaksTo(v,p,peer||personRef(people,hero,hero)))) return;
+    if (!main.split(/[，。！？；：]/).some(v=>speaksTo(v,p,peer||personRef(people,hero,hero))) &&
+        !(how==='本人告知' && !peer && row.方式==='现场' && namedAnswer(body,quote,p,hero,people)))return;
     if (how==='本人告知' && /转述|转告/.test(main)) return;
     checked.how=how;
   }
@@ -138,7 +150,7 @@ function reloadEvent(stored,body,p,hero,people) {
   if (peer && !matches(peer,personRef(people,hero,peer.name)) || w && !matches(w,personRef(people,hero,w.name))) return;
   const row={方式:stored.mode,进展:stored.kind,时间:stored.when,原文:stored.quote,对方:peer?.name,见证者:w?.name,知情:stored.how};
   // 已存整段可超过结算端摘句的 240 字上限；复核必须仍是完整段落。
-  const full=span(body,row.原文,row.方式==='个人',row.知情==='转述',340);
+  const {quote:full}=locate(body,row,null,true);
   if (full!==row.原文)return;
   const v=checkedEvent(body,row,p,hero,people,full);
   if (v && v.quote===stored.quote && !!peer===!!v.peer) return v;
@@ -153,7 +165,7 @@ function partiallyCovered(t) {
     rejected.every(k=>Number.isSafeInteger(k) && k>=0) && (a.location>0 || a.evidence>0) &&
     n+rejected.reduce((v,k)=>v+k,0)===Math.min(8,a.submitted);
 }
-export function recordShared(s,turn,items,submitted,skipped='') {
+export function recordShared(s,turn,items,submitted,skipped='',view) {
   if (!text(turn.body)) return;
   const audit={state:'',accepted:0,submitted:Array.isArray(items)?items.length:0};
   if (partiallyCovered(turn)) audit.retainedPartial=true;
@@ -163,16 +175,20 @@ export function recordShared(s,turn,items,submitted,skipped='') {
   }
   const {hero,people}=registry(s),rows=[];
   if (!hero) {audit.state='主角未识别';return;}
-  const cast=Array.isArray(submitted) && submitted.every(v=>text(v)) ? new Set(submitted.map(text)) : null;
-  const reject=k=>{audit[k]=(audit[k]||0)+1;};
+  const cast=submitted instanceof Set?submitted:submitted===undefined?null:sceneNames(s,turn.body,submitted);
+  const count=k=>{audit[k]=(audit[k]||0)+1;};
   for (const row of items.slice(0,8)) {
+    const numbered=row!=null && Object.hasOwn(row,'段号');
+    if(numbered)count('references');
     const p=people.find(p=>p.name===text(row?.人物));
-    if (!p || cast && [p.name,text(row?.对方),text(row?.见证者)].some(v=>v && v!==hero && !cast.has(v))) {reject('identity');continue;}
-    const full=span(turn.body,text(row?.原文),row.方式==='个人',row.知情==='转述');
-    if (!full) {reject('location');continue;}
+    if (!p || cast && [p.name,text(row?.对方),text(row?.见证者)].some(v=>v && v!==hero && !cast.has(v))) {count('identity');continue;}
+    if(numbered)view??=settlementView(turn.body);
+    const {quote:full,error}=locate(turn.body,row,view);
+    if (error) {count('location');count(error);continue;}
     const item=checkedEvent(turn.body,row,p,hero,people,full);
-    if (!item) {reject('evidence');continue;}
-    if (rows.some(x=>x.quote===item.quote && (x.name===item.name && x.peer?.name===item.peer?.name || x.peer?.name===item.name && x.name===item.peer?.name))) {reject('duplicate');continue;}
+    if (!item) {count('evidence');continue;}
+    if (rows.some(x=>x.quote===item.quote && (x.name===item.name && x.peer?.name===item.peer?.name || x.peer?.name===item.name && x.name===item.peer?.name))) {count('duplicate');continue;}
+    if(numbered)count('numbered');
     rows.push(item);
   }
   audit.accepted=rows.length;
@@ -602,11 +618,16 @@ function latestAudit(s) {
   if (r && (r.hero!==name(s.protagonist) || r.version && r.version!==t.textVersion || r.hash!==storyPhoneBodyHash(t.body))) return prefix+'原文版本或身份变化，旧标注不再使用。';
   const count=k=>Number.isSafeInteger(a?.[k])&&a[k]>0?a[k]:0;
   const state=['未完整结算','未提交','格式错误','主角未识别','明确为空','已采纳','部分采纳','未采纳'].includes(a?.state)?a.state:'';
+  const scene=t.sceneAudit;
+  const source=new Map([['anchors','段号'],['names','旧姓名'],['fallback','未获名单，按叙述核对'],['invalid','名单格式不符'],['empty','明确无人']]).get(scene?.source);
+  const submitted=Number.isSafeInteger(scene?.submitted) && scene.submitted>0?'，提交 '+scene.submitted+' 人':'';
+  const cast=source && Number.isSafeInteger(scene.accepted) && scene.accepted>=0?'出场（'+source+submitted+'）'+scene.accepted+' 人。':'';
+  const detail=[['badRef','段号无效'],['badQuote','摘句格式不符'],['conflict','段号与引文不符'],['notFound','原句未定位'],['ambiguous','原句重复'],['unsafe','段落不安全或不适用']];
   const stats=state?state+'，提交 '+count('submitted')+'，采纳 '+count('accepted')+'。'+
-    [['identity','身份或出场不符'],['location','原句未定位或不安全'],['evidence','互动或归属证据不足'],['duplicate','重复']]
+    [['references','按段号提交'],['numbered','按段号采纳'],['identity','身份或出场不符'],...(detail.some(([k])=>count(k))?detail:[['location','原句未定位或不安全']]),['evidence','互动或归属证据不足'],['duplicate','重复']]
       .filter(([k])=>count(k)).map(([k,title])=>title+' '+count(k)+'。').join('')+(count('submitted')>8?'超出八条上限。':''):'';
-  if (missingHistory(t)) return prefix+stats+'缺少原有标注，不作推断。';
-  return prefix+stats+(r?'保留标注 '+list(r.rows).length+' 条，按身份复核。':'未存标注，按旧文线索核对。')+
+  if (missingHistory(t)) return prefix+stats+cast+'缺少原有标注，不作推断。';
+  return prefix+stats+cast+(r?'保留标注 '+list(r.rows).length+' 条，按身份复核。':'未存标注，按旧文线索核对。')+
     (partiallyCovered(t)?'通过复核后可另列独立原文线索，不计入采纳数。':'');
 }
 
@@ -649,17 +670,6 @@ function repeatedShots(lines,p,hero,seen,found) {
 
 // 待判原文只交给原检索槽。分隔私密材料和通讯卡，保留直接引语内部的提问、否定与条件。
 // 不用旧版“这句话像不像一起做了某事”作准入条件，也不拿摘要或未通过的标注填补空缺。
-function outsideSpeech(line) {
-  const pairs={'「':'」','『':'』','“':'”','"':'"'},stack=[];
-  let plain='';
-  for (const c of line) {
-    if (stack.at(-1)===c) stack.pop();
-    else if (pairs[c]) { stack.push(pairs[c]);plain+=' '; }
-    else if ('」』”'.includes(c)) return null;
-    else if (!stack.length) plain+=c;
-  }
-  return stack.length?null:plain;
-}
 const lineNo=(body,offset)=>body.slice(0,offset).split(/\r?\n/).filter(x=>x.trim()).length+1;
 // 被隔开的私信、未发草稿和独白可能把内容写在下一段。即使后面又出现双方也不反向认领。
 const concealed=/私信|草稿|撤回|删掉|自言自语|喃喃自语|默念|未说出口|心想|暗想|假想|梦见|幻想|独白|微信|短信|通话|聊天框|对话框|照片里|视频里|信里|电话|发消息|说给自己|QQ/i;

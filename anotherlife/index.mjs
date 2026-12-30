@@ -52,9 +52,9 @@ import {withTurnNews, splitTurnNews, turnGameArgs} from './lib/turn-news.mjs';
 import {plainStoryFallback} from './lib/story-fallback.mjs';
 import {mergeActorGroup,isProtagonistEntry} from './lib/roster-tools.mjs';
 import {withoutMetrics, relationDetail} from './lib/relationship-fields.mjs';
-import {SCENE_RULE, SCENE_SCHEMA, sceneNames, nameMention} from './lib/scene-presence.mjs';
+import {SCENE_RULE, SCENE_SCHEMA, sceneNames, lastAppearance, nameMention} from './lib/scene-presence.mjs';
 import {EXPENSE_RULE, EXPENSE_SCHEMA, checkExpenses} from './lib/expense-evidence.mjs';
-import {SHARED_RULE, SHARED_SCHEMA, SHARED_PICK, recordShared, sharedRecall} from './lib/shared-history.mjs';
+import {SHARED_RULE, SHARED_SCHEMA, SHARED_PICK, settlementView, recordShared, sharedRecall} from './lib/shared-history.mjs';
 import {FEELING_SCHEMA, FEELING_RULE, recordFeelings, selectedFeelings, playerSource} from './lib/feeling-evidence.mjs';
 import {metricPath,promptState,settlementRoster,routeFields,carePlan} from './lib/save-care.mjs';
 import {storyProfiles, joinRelationship, distinctStoryEntries, nonempty} from './lib/story-profiles.mjs';
@@ -5082,7 +5082,7 @@ const TURN_SUMMARY = '本轮小结，严格三段式，总共 200~300 字：\n·
  */
 const SETTLE_TOOL = {
   name: 'emit_state_update',
-  description: '提交这一轮的全部变量变化与三段式小总结（时间／地点／发生的事）。只写变化的字段（值写新值），没变的字段不要写；没有任何变化时也要调用，提交 summary、sharedEvents、paidExpenses（无事件写 []）。',
+  description: '提交这一轮的全部变量变化与三段式小总结（时间／地点／发生的事）。只写变化的字段（值写新值），没变的字段不要写；没有任何变化时也要调用，提交 summary、sceneNpcs、sharedEvents、paidExpenses（无事件写 []）。',
   parameters: {
     type: 'object',
     properties: {
@@ -5112,7 +5112,7 @@ const SETTLE_TOOL = {
       },
       summary: { type: 'string', description: TURN_SUMMARY },
     },
-    required: ['summary', 'sharedEvents', 'paidExpenses'],
+    required: ['summary', 'sceneNpcs', 'sharedEvents', 'paidExpenses'],
     additionalProperties: true,
   },
 };
@@ -6881,7 +6881,7 @@ async function settleSystemPrompt(s, gameId, body, phoneBridge) {
       '',
       '【第一步：写检查清单】先在一个 <think> 块里逐项过一遍（总共不超过 300 字，四节）：',
       '① 场景锚定：时间／地点／在场角色；',
-      '② 角色点名：**先扫一遍这一轮正文，列出真正出场的角色**（含只被提到、没露面的），只对这些人逐个过一遍、写「这一轮要改哪些字段」；**未在场且未被玩家明确更正的已登记角色不用过、也不要写；被明确更正的角色即使未出场，也要核对对应资料**（省下的长度用来把在场角色写全）；这一轮**新出现**的称呼单独列出来（有称呼就算，如“李姐”“408 的实习生”）；',
+      '② 角色点名：按正文各段核对真正行动、发言的角色，包括先前场景和独立分镜；只被谈到、回忆或模仿的角色不是出场者。被明确更正的角色即使未出场也要核对对应资料，但更正不算出场。分别检查实际参与者的变化和本轮真正新登场的称呼；',
       '    **过每个出场角色时，女性角色必须过一遍「穿着.袜子 / 内衣 / 内裤」的 气味** —— 这一项每一轮都在变（她在出汗、在走动），不是「衣服没换就不用写」。',
       '   再对每个在场角色单独问一句**情事检查**：这一轮有没有身体接触、情事、身体反应？有就点名要改的字段（性癖／敏感点／经验／身体状态）—— 这一类最常被整段漏掉。',
       '   **在场的女性角色顺一下生理周期**（不在场的不必管）：按世界观当前日期推算，日期走过几天就该往前走（别长期停在「周期第 8 天」不动）；「月经状态」进经期才写、出来就清空。',
@@ -6906,7 +6906,7 @@ async function settleSystemPrompt(s, gameId, body, phoneBridge) {
       '④ 跳过声明：哪些字段没动、为什么（例如“本轮没有金钱往来”）。',
       '',
       '【第二步：输出 JSON】检查清单之后，再输出**一个 JSON 对象**（不要 markdown 围栏，后面不要再写解释）：',
-      '{"world":{"当前日期时间":"…"},"paidExpenses":[],"protagonist":{"当前状态":"…"},"chars":[{"姓名":"李姐","当前状态":"…","当前想法":"…","穿着":{"上衣":{"物品":"蓝色工装外套","稀有度":"N","状态":"","气味":"","简介":"台里发的工装，肩膀处洗得发白"}}}],"relationships":[{"对象":"小周","关系":"工作同事","备注":"…"}],"other":[{"path":["skills_items","技能"],"value":[…]}],"summary":"· 时间：…\\n· 地点：…\\n· 发生的事：…","options":[]}',
+      '{"world":{"当前日期时间":"…"},"sceneNpcs":[{"姓名":"李姐","段号":3}],"sharedEvents":[{"人物":"李姐","方式":"现场","进展":"经历","段号":3}],"paidExpenses":[],"protagonist":{"当前状态":"…"},"chars":[{"姓名":"李姐","当前状态":"…","当前想法":"…","穿着":{"上衣":{"物品":"蓝色工装外套","稀有度":"N","状态":"","气味":"","简介":"台里发的工装，肩膀处洗得发白"}}}],"relationships":[{"对象":"小周","关系":"工作同事","备注":"…"}],"other":[{"path":["skills_items","技能"],"value":[…]}],"summary":"· 时间：…\\n· 地点：…\\n· 发生的事：…","options":[]}',
       '',
       '【怎么写】',
       '- 只写**这一轮真的变了**的东西，值一律写新值。**不要写旧值（没有 from）**，也不要复述没变的字段——省下来的长度用来把变化写全。',
@@ -7078,6 +7078,7 @@ async function settleSystemPrompt(s, gameId, body, phoneBridge) {
       '【NPC分栏记录】一件事只记一次，按新增信息选栏。表性格、里性格用句子，不用形容词列表。动态字段各自有变化才更新，没变化就省略，不为填满而编造、同义改写或清空旧值。',
       '主角和配角的当前状态都不是聊天纪要。已聊完的趣事留在原文，若改变了接下来的安排，写现在的安排；只在确实影响今后相处时更新关系备注，保留原有仍有效的约定和边界。',
       '当前状态写本轮结束时仍在持续的处境或行动；当前想法写从本人视角出发的真实念头、牵挂或误会，限其所知，依据本轮情境与已有经历，不复述动作，不替人物诊断或预定成长。两者可以只变一项。',
+      '【结算段号】〔段N〕可供两项选择，〔场N〕只供出场核对。只选本轮正文真实存在的号码，不照搬示例。编号不是原文，不抄入其他凭据、手机消息或小结。',
       SCENE_RULE,
       FEELING_RULE,
       SHARED_RULE,
@@ -7089,7 +7090,7 @@ async function settleSystemPrompt(s, gameId, body, phoneBridge) {
       '- 「身份」只写社会角色／职位本身，不要带状态、地点、当下动作这类后缀（写“上海老钱家族长子”，不要写“上海老钱家族长子，刚归国”）。',
       '- 角色的身体数据要填齐：身高／体重按身份与年龄给合理数值（如 “163cm”“45kg”）；**女性角色必须有「三围」（“88-62-90”这种）和「罩杯」（如 “C”）**——这一条漏了界面上就是空的；男性角色的三围／罩杯一律留空，不要写。',
       '- summary 按时间、地点、发生的事分三行，共 200~300 字。记实际经历、明确更正、新约定与结果。旧事重提记新影响，不逐条复述闲谈，也不把小结分抄进人物档案。',
-      '- 每一轮都必须检查：时间是否推进、主角金钱／穿着／健康／当前状态是否变化、这一轮出现了哪些角色。检查完再决定写什么；确实没变化就把对应键省掉或给空对象，summary 必须写。',
+      '- 每一轮都必须检查：时间是否推进、主角金钱／穿着／健康／当前状态是否变化、这一轮出现了哪些角色。确实没变化可省略变量键，summary、sceneNpcs、sharedEvents、paidExpenses 必须写；三个数组没有相应内容就写 []。',
       '- options：只作兜底，但**必须正好 8 条**、路线名**严格**取下面那 8 个，格式「[路线名] 内容」；正文里已经有合格 8 条时给空数组 []。',
       '- 「只记录已发生的事实，不猜测」是对剧情事件的约束，不要拿它当借口跳过上面这些常规字段。',
       '- 【自查】能力变化核对已有技能、经历和本轮事实，偶然成功不自动升级能力。实际发生的消耗、受伤和其他后果照实结算，不因表现出色补写疲惫、疼痛或暴露秘密，不改写正文。',
@@ -7717,7 +7718,7 @@ function seasonText(s) {
 
   // ────────────────────────────── 一轮生成 ──────────────────────────────
 
-  // 模型只报名字；轮次和回退信息由程序写，旧档无名单时才从文本推断。
+  // 模型只指出参与者及其出处；轮次和回退信息由程序写。
   function markAppearances(s, body, round, changes, present = sceneNames(s,body)) {
     (Array.isArray(s.npcs) ? s.npcs : []).forEach((n, index) => {
       if (!n || typeof n !== 'object') return;
@@ -7726,8 +7727,7 @@ function seasonText(s) {
       let next = n.最近出场;
       if (present.has(name)) next = round;
       else if (next == null) {
-        const previous = (s.transcript || []).filter((entry) => entry.role !== 'user' && Number(entry.seq) < Number(round) && nameMention(entry.body,name)).map((entry) => Number(entry.seq)).filter(Number.isFinite);
-        next = previous.length ? Math.max(...previous) : 0;
+        next = lastAppearance(s,name,index,Number(round));
       }
       if (next === n.最近出场) return;
       if (Array.isArray(changes)) changes.push(engineDiff(['npcs', index, '最近出场'], n.最近出场, next, 'appearance'));
@@ -8063,7 +8063,8 @@ if (微博新条.length) {
     let cpSubmitted = null, cpSettlementOK = false;
     let settledPhoneEvents = [];
     let diffs = [];
-    let feelingEvidence, sharedEvents, sharedCast, present, expenseAudit, sharedSkipped=true;
+    let feelingEvidence, sharedEvents, present, expenseAudit, sharedSkipped=true;
+    const view=settlementView(sp.body),sceneAudit={};
     let summary = '';
     let settleOptions = [];
     const settleCfg = (s.config && s.config.settle) || {};
@@ -8074,7 +8075,7 @@ if (微博新条.length) {
       try {
         const msgs = [
           { role: 'system', content: await settleSystemPrompt(s, gid, sp.body, phoneBridge) + (cpFrame.enabled ? '\n' + CP_RULES + cpContext(s, cpFrame.facts) : '') + (s.simulation?.enabled ? '\n' + promptText('simulation',SIMULATION_RULES) + (genericPlan ? genericPlan.context : genericHost.context(s)) : '') },
-          { role: 'user', content: '本轮玩家输入（区分设定更正与角色言行）：\n' + String(sendText || '') + '\n\n本轮正文：\n' + sp.body + (phoneBridge.settlement?'\n\n'+phoneBridge.settlement:'') },
+          { role: 'user', content: '本轮玩家输入（区分设定更正与角色言行）：\n' + String(sendText || '') + '\n\n本轮正文：\n' + view.content + (phoneBridge.settlement?'\n\n'+phoneBridge.settlement:'') },
         ];
       // 结算也量一下：这次调用的输入量一直是黑盒，而它每轮都跑一次。
       // 正文那次 sys 八万字，要是结算也差不多，那才是真正在烧钱的地方。
@@ -8123,7 +8124,6 @@ if (微博新条.length) {
           if (!settleRes?.stopped && !settleRes?.truncated && !isTruncated(settleRes?.finish)) {
             sharedSkipped = false;
             sharedEvents = originalSettlement.sharedEvents;
-            sharedCast = originalSettlement.sceneNpcs;
           }
           summary = String(sj.summary || '');
           settleOptions = Array.isArray(sj.options) ? sj.options : [];
@@ -8135,7 +8135,7 @@ if (微博新条.length) {
             warnings:dataWarnings,version:cpTextVersion});
           applyDiffs(s, diffs);
           phoneSettled=diagnostics.length===0&&(diffs.length>0||!!String(sj.summary||'').trim());
-          present = sceneNames(s,sp.body,isTruncated(settleRes?.finish) ? undefined : originalSettlement.sceneNpcs);
+          present = sceneNames(s,sp.body,sharedSkipped?undefined:originalSettlement.sceneNpcs,sceneAudit,view);
           dataWarnings.push(...dataIntegrityIssues(dataBefore, s, sp.body, diffs));
           dataWarnings.splice(0,dataWarnings.length,...reconcileNpcProfileIssues(s,reconcileWardrobeIssues(s,dataWarnings,sp.body)));
           applyMonthly(s, sj, diffs);
@@ -8293,8 +8293,10 @@ if (微博新条.length) {
       })(),
       ts: Date.now(),
     };
+    present??=sceneNames(s,sp.body,undefined,sceneAudit,view);
+    entry.sceneAudit=sceneAudit;
     if (!cutStory) recordFeelings(s,entry,userEntry,feelingEvidence);
-    if (!cutStory && !r.stopped && !opts.shouldStop?.()) recordShared(s,entry,sharedEvents,sharedCast,sharedSkipped);
+    if (!cutStory && !r.stopped && !opts.shouldStop?.()) recordShared(s,entry,sharedEvents,present,sharedSkipped,view);
     if(phoneBridge.refs.length&&phoneSettled&&!cutStory&&!(opts.shouldStop&&opts.shouldStop()))entry.phoneInputRefs=phoneBridge.refs;
     s.transcript.push(entry);
     s.story.current_message_index += 1;
@@ -10435,11 +10437,10 @@ reg('stopGenerate', async ({ gameId }) => {
       if (time != null) s.story.sockTick = time; else delete s.story.sockTick;
     }
     if (!hasRuntime('_lastDh')) s._lastDh = 0;
-    (s.npcs || []).forEach((npc) => {
+    (s.npcs || []).forEach((npc,index) => {
       if (!npc || npc.最近出场 == null || Number(npc.最近出场) < n) return;
       const name = String(npc.姓名 || npc.名字 || '');
-      const found = s.transcript.filter((t) => t.role !== 'user' && nameMention(t.body,name)).map((t) => Number(t.seq)).filter(Number.isFinite);
-      npc.最近出场 = found.length ? Math.max(...found) : 0;
+      npc.最近出场 = lastAppearance(s,name,index,n);
     });
     const cache = normalizeWeiboCache(await readJson(weiboCachePath(s.gameId)));
     let removedReplies = false;
@@ -12866,9 +12867,10 @@ reg('rebuildSummaries', async ({ gameId }) => {
     const cpRecalcContext = cpRecalcFrame.enabled ? '\n' + CP_RULES + cpContext(prompt, cpRecalcFrame.facts) + '\n本次CP局势给的是待重算基准；同一正文/微博事件不能再次叠加。' : '';
     const intimacyRecalcFrame = intimacyFrame(prompt);
     const intimacyRecalcEnabled = intimacyRecalcFrame.enabled;
+    const view=settlementView(latest.body);
     const msgs = [
       { role: 'system', content: await settleSystemPrompt(prompt, gameId, latest.body, bridge) + cpRecalcContext + (modern ? '\n' + promptText('simulation',SIMULATION_RULES) + genericHost.context(prompt) + '\n已确认的经营、资金、经验、奖励和粉丝账保持不变，不得重报数值事件。不要改金钱余额，但仍按本轮原文提交 paidExpenses 日常实付凭据供程序核对，不能因为当前余额可能已结就漏报。' : '') },
-      { role: 'user', content: '本轮玩家输入（区分设定更正与角色言行）：\n' + playerSource(originalUser) + '\n\n本轮正文：\n' + latest.body + (bridge.settlement ? '\n\n' + bridge.settlement : '') + '\n\n' +
+      { role: 'user', content: '本轮玩家输入（区分设定更正与角色言行）：\n' + playerSource(originalUser) + '\n\n本轮正文：\n' + view.content + (bridge.settlement ? '\n\n' + bridge.settlement : '') + '\n\n' +
         '【这是重新结算】当前叙事变量已回到本轮开始时，请按原输入和正文重新提交本轮完整变化及小结。' +
         '本轮起点：' + String(prompt.world?.当前日期时间 || '') + '。只计算正文实际经过的时间一次，返回本轮结束时的当前日期时间，不续写。' }
     ];
@@ -13004,7 +13006,9 @@ reg('rebuildSummaries', async ({ gameId }) => {
       throw Error('重算后粉丝记录所属角色发生变化，旧结果保留');
     }
     recordFeelings(s,latest,originalUser,sj.feelingEvidence);
-    recordShared(s,latest,sj.sharedEvents,sj.sceneNpcs);
+    latest.sceneAudit={};
+    const present=sceneNames(s,latest.body,sj.sceneNpcs,latest.sceneAudit,view);
+    recordShared(s,latest,sj.sharedEvents,present,false,view);
     repairPhone(diffs);
     if (modern && previousMonth != null && retained.some(d => d.by === 'monthly' && d.path.join('.') === 'protagonist.金钱') &&
         !retained.some(d => d.path[0] === '_收支结算月')) {
@@ -13016,7 +13020,6 @@ reg('rebuildSummaries', async ({ gameId }) => {
       } else if (!Number.isFinite(cursor) || cursor < previousMonth) s._收支结算月 = previousMonth;
     }
     if (!modern || endTime !== undefined) applyMonthly(s, update, diffs);
-    const present = sceneNames(s, latest.body, sj.sceneNpcs);
     await tickSettlementTime(s, latest.body, latest.seq, present, diffs, beforeScent);
     const fanRejected = diagnostics.some(d=>d.path?.[0]==='粉丝动态');
     if (!modern && Object.hasOwn(update,'粉丝动态') && !fanRejected) {

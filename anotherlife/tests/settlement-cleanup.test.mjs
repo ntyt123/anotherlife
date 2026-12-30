@@ -145,3 +145,76 @@ test('旧整表、主角单部位、跨天旧标签及空值，展示不修改�
   const rows=c.api.settlementRows(ds,{});assert.equal(rows.length,4);const v=text(c.api.SettleDetail(rows));
   assert.match(v,/整齐 → 皱了/);assert.match(v,/干净 → 潮湿/);assert.match(v,/2 天/);assert.doesNotMatch(v,/hashMarker|衬衣|24 小时/);assert.deepEqual(ds,before);
 });
+
+test('出场必须区分说话人与话中人，模仿、回忆和转述不因漏交名单或多报翻成出场',()=>{
+  const everyone=['林青','周游','小圆','方远','李想','何平','陆静','江河','陶安'];
+  const state={npcs:everyone.map(姓名=>({姓名}))};
+  const lines=['林青端着茶杯，朝教室里招了招手。','上了楼，连周游问他中午来不来的喊声都没顾上回。',
+    '「路上碰见小圆和方远了，猜怎么着？」李想清了清嗓子。','李想学着小圆的腔调喊道：「『你可真早啊！』」',
+    '李想又说起何平，转述了江河的话。','“我昨天给陆静回了电话。”','林青想起了上回陶安在台上发言的样子。'];
+  const body=lines.join('\n'), expected=['林青','周游','李想'];
+  for (const value of [undefined,everyone,everyone.map((姓名,i)=>({姓名,段号:[1,2,4,3,3,5,6,5,7][i]}))]) {
+    const audit={};assert.deepEqual([...sceneNames(state,body,value,audit)].sort(),[...expected].sort());
+    assert.equal(audit.accepted,3);assert.doesNotMatch(JSON.stringify(audit),/李想|上了楼/);
+  }
+  for(const text of ['「我替小圆问你：『江河到了吗？』」林青说。','林青提到小圆，听说江河还在外地。','林青打开了小圆的照片。',
+    '林青回忆起小圆说过的话。','林青模仿小圆的声音。','林青说：「我昨晚看到\n小圆和江河结伴回家。」']){
+    for(const submitted of [undefined,['小圆','林青','江河'].filter(n=>text.includes(n))]) assert.deepEqual([...sceneNames(state,text,submitted)],['林青'],text);
+  }
+});
+
+test('出场按具体段号验人，保留真正参与者、已登记称呼、异地分镜和实时远程；坏结果不放宽名单',()=>{
+  const state={npcs:[{姓名:'林青'},{姓名:'小圆',昵称:'圆圆'},{姓名:'陆静'},{姓名:'方远'}]};
+  const body='林青谈到了小圆。\n另一头，小圆正在整理行李。\n电话那头，陆静接着问：「方远的工作定了？」\n圆圆也接过电话。';
+  const cast=[{姓名:'林青',段号:1},{姓名:'小圆',段号:2},{姓名:'陆静',段号:3}];
+  assert.deepEqual([...sceneNames(state,body,cast)],['林青','小圆','陆静']);
+  assert.deepEqual([...sceneNames(state,body,[{姓名:'小圆',段号:4}])],['小圆']);
+  for (const value of [[],[{姓名:'小圆',段号:1}],[{姓名:'方远',段号:3}],[{姓名:'林青',段号:99}],['未登记'],[null]])assert.deepEqual([...sceneNames(state,body,value)],[]);
+  assert.deepEqual([...sceneNames(state,body,[cast[0],null,'未登记'])],['林青']);
+  assert.deepEqual([...sceneNames(state,'她正在接电话。',['林青','方远'])],[]);
+  assert.deepEqual([...sceneNames(state,'拐进过道，林青喊住了他。',['林青'])],['林青']);
+  assert.deepEqual([...sceneNames(state,'林青说起了小圆。\n:::wechat\n小圆|你好\n:::\n<导演笔记>陆静笑了。</导演笔记>')],['林青']);
+  assert.deepEqual([...sceneNames(state,'林青说起了小圆。小圆后来自己推门进来。')],['林青','小圆']);
+  state.npcs.push({姓名:'小圆'});assert.deepEqual([...sceneNames(state,body,cast)],['林青','陆静']);
+});
+
+test('实际生成与重算按同一份已核名单计时、记录出场和共同经历；提及不能靠旧档出场兜底复活',async t=>{
+  const body='林青给主角递来菜单，笑道：「小圆说这里的汤不错。」';
+  let sceneNpcs=[{姓名:'小圆',段号:1},{姓名:'林青',段号:1}];
+  const {e,s}=await fixture(t,r=>!r.system?.includes('sceneNpcs')?body:JSON.stringify({sceneNpcs,world:{当前日期时间:'2026年1月5日 10:10'},
+    sharedEvents:['林青','小圆'].map(人物=>({人物,方式:'现场',进展:'经历',段号:1})),summary:'递菜单。'}));
+  s.config.toolMode=false;s.config.settle={model:'test',provider:'test'};s.npcs[1].穿着={};s.npcs[1].性别='男';
+  s.transcript=[{role:'assistant',seq:2,body:'小圆回家。'},{role:'assistant',seq:37,body:'林青说起小圆。'}];
+  s.npcs[0].最近出场=2;await e.api.runTurn(s,'继续','继续',{gameId:'test'});e.seed('test',s);
+  for(const [i,source] of ['anchors','names','fallback'].entries()){
+    if(i){sceneNpcs=i===1?['林青','小圆']:undefined;await e.call('regenerateLatestVars',{gameId:'test'});}
+    const z=e.getState('test'),turn=z.transcript.at(-1);assert.equal(turn.body,body);assert.equal(turn.sceneAudit.source,source);
+    assert.equal(turn.sceneAudit.accepted,1);assert.equal(turn.sharedAudit.accepted,1);assert.equal(turn.sharedAudit.identity,1);
+    assert.equal(z.npcs[0].最近出场,2);assert.equal(z.npcs[1].最近出场,40);assert.equal(z.npcs[0].穿着.袜子.穿着小时,1);
+    assert.ok(!turn.diffs.some(d=>d.path.includes('sceneNpcs')||d.path.includes('sharedEvents')));
+  }
+  const z=await e.api.loadState('test');await e.api.truncateFrom(z,40);assert.equal(z.npcs[1].最近出场,1);assert.equal(z.npcs[0].最近出场,2);
+  z.npcs[0].最近出场=49;await e.api.truncateFrom(z,49);assert.equal(z.npcs[0].最近出场,2);
+  delete z.npcs[0].最近出场;e.api.markAppearances(z,body,40,[]);assert.equal(z.npcs[0].最近出场,2);
+});
+
+test('不带引号的间接转述、旧照片和未接通的电话只认实际参与者，不挡本人后来开口',()=>{
+  const s={protagonist:{姓名:'叶舟'},npcs:[{姓名:'陆静'},{姓名:'李想'}]};
+  for(const body of ['陆静说李想昨天给她打电话了。','叶舟听陆静说，李想上周回了老家。','陆静对叶舟说，李想明天来。',
+    '陆静笑着问起李想的近况。','陆静翻了翻李想发来的旧照片。','陆静看着李想的微信头像。','陆静在心里想，不能再让李想知道。',
+    '陆静拨通电话，李想没有接听。','陆静试着给李想打电话，没人接。','李想没能参加这次聚会。陆静把礼物带了回去。',
+    '陆静提议明天去找李想。','陆静打开相册。照片里，李想举着奖杯。','陆静约李想吃饭，李想没来。']){
+    for(const value of [undefined,['陆静','李想'],['陆静','李想'].map(姓名=>({姓名,段号:1}))]) {
+      assert.deepEqual([...sceneNames(s,body,value)],['陆静'],body);
+      assert.deepEqual([...sceneNames(s,body+'几分钟后，李想敲了敲门。',value)],['陆静','李想'],body);
+    }
+  }
+  for(const body of ['陆静给李想打电话，接通后两人商量了几句。','陆静把消息转告李想。','陆静朝李想招了招手。','陆静说完，李想推门进来。'])assert.deepEqual([...sceneNames(s,body)],['陆静','李想'],body);
+});
+
+test('曾用名和归档重名按往事同一份身份表核对，名单作废时不扫描无关姓名',()=>{
+  const s={npcs:[{姓名:'陆静',actorId:'a'},{姓名:'李想',actorId:'b'}],simulation:{actorRefs:[{actorId:'a',name:'陆静',aliases:['小舟']}]}};
+  const body='小舟推门进来，李想抬起了头。';const row={姓名:'陆静',段号:1};assert.deepEqual([...sceneNames(s,body,[row])],['陆静']);
+  s.simulation.actorRefs.push({name:'小舟',actorId:'c',archived:true});assert.deepEqual([...sceneNames(s,body,[row])],[]);
+  assert.deepEqual([...sceneNames(s,body,{姓名:'陆静'})],[]);assert.deepEqual([...sceneNames(s,body,{})],[]);
+});
