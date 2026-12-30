@@ -295,6 +295,8 @@ test('首算实际请求支持独立凭据，模型已扣、只给凭据、重�
     response={world:{当前日期时间:sept},summary:'结清账单。',...(amount!=null?{protagonist:{金钱:amount}}:{}),paidExpenses:rows};
     await e.api.runTurn(s,'结账。','结账。',args);const a=s.transcript.at(-1);
     assert.equal(a.expenseCheck.state,status);assert.equal(s.protagonist.金钱,expected);assert.equal(monthlyRows(s).length,1);
+    assert.ok(!a.issues?.some(x=>String(x.why).includes('日常实付')));
+    assert.doesNotMatch(JSON.stringify((await e.call('turnProgress',args))?.why||{}),/日常实付/);
     assert.equal(s.protagonist.paidExpenses,undefined);assert.equal(s.paidExpenses,undefined);
     await e.api.truncateFrom(s,a.seq);assert.equal(s.protagonist.金钱,100);
   }

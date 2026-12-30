@@ -2,7 +2,8 @@ export function createRelationsPanel(React, { relationSnapshot, relationNetwork,
   const h = React.createElement;
   const layouts = new Map();
   return function RelationsPanel({ state, round = -1, onRoundChange = () => {}, selectedId = '', onSelect = () => {}, zoom = 1, onZoom = () => {}, onOpenCurrent }) {
-    const frame = relationSnapshot(state, round), graph = relationNetwork(frame), turns = relationTurns(state);
+    const remote=state?._relationFrame;
+    const frame = remote?.graph || relationSnapshot(state, round), graph = remote?.graph || relationNetwork(frame), turns = remote ? [{seq:remote.max}] : relationTurns(state);
     const max = turns.length ? Number(turns.at(-1).seq) : 0, current = frame.round;
     const signature = JSON.stringify([graph.nodes.map(n => n.id), graph.edges.map(e => [e.source, e.target])]);
     let layout = layouts.get(signature);
@@ -15,7 +16,7 @@ export function createRelationsPanel(React, { relationSnapshot, relationNetwork,
     const adjacent = new Set(selected ? [selected.id] : []);
     const related = selected ? graph.edges.filter(e => e.source === selected.id || e.target === selected.id) : [];
     related.forEach(e => { adjacent.add(e.source); adjacent.add(e.target); });
-    const changes = [...new Set(relationChangedTurns(state))], prev = changes.filter(n => n < current).at(-1), next = changes.find(n => n > current);
+    const changes = [...new Set(remote?.changes || relationChangedTurns(state))], prev = changes.filter(n => n < current).at(-1), next = changes.find(n => n > current);
     const switchRound = value => onRoundChange(Number(value) >= max ? -1 : Math.max(0, Number(value)));
     const scale = Math.max(.6, Math.min(2, Number(zoom) || 1));
     const facts = edge => edge.assertions.map(a => a.targetName + '是' + a.sourceName + '的' + a.label).join('\n');

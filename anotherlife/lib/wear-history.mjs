@@ -129,22 +129,29 @@ export function createWearHistoryPanel(React, { foldProps, historyStore = create
       h('div', { className: 'sim-wear-fields' }, event.changes.map(field => h('span', { className: 'sim-wear-field', key: field }, field)))),
     h('div', { className: 'sim-wear-compare' }, snapshot('之前', event.before, 'before'), snapshot('之后', event.after, 'after')));
   const timings = new Map();
-  function WearHistoryPanel({ state, actor, gameId }) {
+  function WearHistoryPanel({ state, actor, gameId, readHistory }) {
     const id = whText(actor?.actorId || actor?.姓名), revision = Number(state?._revision) || 0;
     const folds = foldProps(gameId, 'actor:' + id + ':wear-history', false);
-    const [cache, setCache] = React.useState(null);
+    const [saved, setCache] = React.useState(null);
+    const cache=saved?.id===id && saved.revision===revision ? saved : null;
     const load = () => {
-      if (cache && cache.revision === revision) return;
+      if (cache && !cache.error) return;
+      if (readHistory) {
+        const ticket={id,revision,pending:true};setCache(ticket);
+        readHistory().then(result=>setCache(old=>old===ticket?{id,revision,...result}:old))
+          .catch(e=>setCache(old=>old===ticket?{id,revision,error:e.message||String(e)}:old));
+        return;
+      }
       const result = historyStore.get(state, actor);
       timings.set(String(gameId || ''), { stage: '穿着历史', ms: result.durationMs, outcome: 'ok', at: Date.now(), count: result.events.length });
-      setCache({ revision, events: result.events, truncated: result.truncated });
+      setCache({ id, revision, events: result.events, truncated: result.truncated });
     };
     React.useEffect(() => { if (folds.open) load(); }, [folds.open, revision, id]);
     const events = cache?.events || [];
     return h('details', { className: 'sim-wear-history', 'data-actor-section': 'wear-history', ...folds, onToggle: event => { folds.onToggle(event); if (event.currentTarget.open) load(); } },
       h('summary', null, '穿着变化', h('span', { className: 'sim-wear-history-count' }, cache ? events.length + '条' : '展开查看')),
       h('style', null, css),
-      cache ? h('div', { className: 'sim-wear-timeline' },
+      cache?.pending ? '正在读取…' : cache?.error ? cache.error : cache ? h('div', { className: 'sim-wear-timeline' },
         events.length ? events.slice(0, 5).map((event, index) => eventNode(event, 'recent:' + index)) : h('div', { className: 'sim-wear-note' }, '还没有可对比的穿着变化。'),
         events.length > 5 ? h('details', { className: 'sim-wear-older' }, h('summary', null, '更早 ' + (events.length - 5) + ' 条'), events.slice(5).map((event, index) => eventNode(event, 'older:' + index))) : null,
         cache.truncated ? h('div', { className: 'sim-wear-note' }, '仅显示最近60条变化。') : null) : null);

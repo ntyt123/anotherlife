@@ -588,7 +588,8 @@ function createRelationsPanel(React, { relationSnapshot, relationNetwork, relati
   const h = React.createElement;
   const layouts = new Map();
   return function RelationsPanel({ state, round = -1, onRoundChange = () => {}, selectedId = '', onSelect = () => {}, zoom = 1, onZoom = () => {}, onOpenCurrent }) {
-    const frame = relationSnapshot(state, round), graph = relationNetwork(frame), turns = relationTurns(state);
+    const remote=state?._relationFrame;
+    const frame = remote?.graph || relationSnapshot(state, round), graph = remote?.graph || relationNetwork(frame), turns = remote ? [{seq:remote.max}] : relationTurns(state);
     const max = turns.length ? Number(turns.at(-1).seq) : 0, current = frame.round;
     const signature = JSON.stringify([graph.nodes.map(n => n.id), graph.edges.map(e => [e.source, e.target])]);
     let layout = layouts.get(signature);
@@ -601,7 +602,7 @@ function createRelationsPanel(React, { relationSnapshot, relationNetwork, relati
     const adjacent = new Set(selected ? [selected.id] : []);
     const related = selected ? graph.edges.filter(e => e.source === selected.id || e.target === selected.id) : [];
     related.forEach(e => { adjacent.add(e.source); adjacent.add(e.target); });
-    const changes = [...new Set(relationChangedTurns(state))], prev = changes.filter(n => n < current).at(-1), next = changes.find(n => n > current);
+    const changes = [...new Set(remote?.changes || relationChangedTurns(state))], prev = changes.filter(n => n < current).at(-1), next = changes.find(n => n > current);
     const switchRound = value => onRoundChange(Number(value) >= max ? -1 : Math.max(0, Number(value)));
     const scale = Math.max(.6, Math.min(2, Number(zoom) || 1));
     const facts = edge => edge.assertions.map(a => a.targetName + '是' + a.sourceName + '的' + a.label).join('\n');
@@ -1204,12 +1205,13 @@ function createLyricViews(React){
  }
  return {Fields,Card,Collect};
 }
-function useLyrics(React,{gameId,activeGameRef,call,tab,state,goTab,setShown,setErr,stripStorySources,bodyRef}){
+function useLyrics(React,{gameId,activeGameRef,call,tab,state,goTab,setShown,setErr,stripStorySources,bodyRef,versions,readSongs,jumpSource}){
  const [sheet,setSheet]=React.useState(null),[index,setIndex]=React.useState(null);
  const [target,setTarget]=React.useState(null),[notice,setNotice]=React.useState('');
  const selection=React.useRef(null),jump=React.useRef(null),request=React.useRef(0),cache=React.useRef(new WeakMap());
  const saved=React.useMemo(()=>new Map((index&&index.gid===gameId?index.songs:[]).map(x=>[x.mark,x])),[index,gameId]);
  const turns=state?.transcript||[];
+ const sourceTurns=versions?versions.map(([seq,textVersion])=>({role:'assistant',seq,textVersion})):turns;
  function rows(t){
   const old=cache.current.get(t);
   if(old&&old.body===t.body&&old.version===t.textVersion)return old.rows;
@@ -1262,13 +1264,14 @@ function useLyrics(React,{gameId,activeGameRef,call,tab,state,goTab,setShown,set
   else if(tab==='notes')setTarget({gid:gameId,bookId:results[0].item.bookId});
  }
  function back(item){
-  if(!lyricMatches(item,turns)){setErr('原文已变更，不能定位');return;}
+  if(!lyricMatches(item,sourceTurns)){setErr('原文已变更，不能定位');return;}
+  if(jumpSource){setTarget(null);jumpSource(versions.find(([seq,v])=>seq===item.source.seq&&v===item.source.version)[2],item.source.seq);return;}
   const seq=item.source.seq;setTarget(null);setShown(v=>Math.max(v,turns.length-turns.findIndex(t=>t.role==='assistant'&&t.seq===seq)));
   jump.current=seq;goTab('play');
  }
  return {pick,notice,dialog:sheet&&sheet.gid===gameId?{draft:sheet,index:sheet.index,close:()=>setSheet(null),view,save}:null,
   story:t=>t.role==='assistant'?{rows:rows(t),version:t.textVersion,saved,view,collect}:null,
-  notes:{target:target&&target.gid===gameId?target:null,clearTarget:()=>setTarget(null),scan:()=>collect(turns.filter(t=>t.role==='assistant').flatMap(rows),true),search:query=>call('lyricIndex',{query},gameId),canJump:item=>lyricMatches(item,turns),jump:back}};
+  notes:{target:target&&target.gid===gameId?target:null,clearTarget:()=>setTarget(null),scan:()=>readSongs?readSongs().then(rows=>{if(gameId===activeGameRef.current)return collect(rows,true);}).catch(e=>setErr(e.message||String(e))):collect(turns.filter(t=>t.role==='assistant').flatMap(rows),true),search:query=>call('lyricIndex',{query},gameId),canJump:item=>lyricMatches(item,sourceTurns),jump:back}};
 }
 
 return {...createLyricViews(React),css:LYRIC_CSS,useLyrics,mark:lyricMark};
@@ -2938,6 +2941,31 @@ async function receiveStateReply(response, {read, release, loading = false, onPr
         // STATE_TRANSFER_END
         let hostCompatibility = null;
         const synchronizedStates = new Map();
+        const readerStates = new Map();
+        function mergeWindow(result, gameId) {
+          const delta=result.__windowDelta===1, view=delta?result.view:result._view;
+          if (!view?.id || view.gameId!==gameId || !Number.isSafeInteger(view.total) || view.total<0 || view.start!==Math.max(0,view.total-14) || !Number.isSafeInteger(view.revision)) throw Error('阅读位置不完整');
+          const old=delta?readerStates.get(result.base):null;
+          if (delta && (!old || old.gameId!==gameId || old._revision>view.revision)) throw Error('阅读版本已变化');
+          const next=delta?{...old,...result.changed,_view:view}:{...result};
+          if (delta) for (const key of result.removed) delete next[key];
+          const rows=new Map((old?.transcript||[]).map(t=>[t._at,t])), seen=new Set();
+          for (const t of (delta?result.entries:result.transcript)) {
+            if (!Number.isSafeInteger(t?._at)||t._at<view.start||t._at>=view.total||seen.has(t._at)||!['user','assistant'].includes(t.role)) throw Error('正文位置无效');
+            rows.set(t._at,t);seen.add(t._at);
+          }
+          next.transcript=Array.from({length:view.total-view.start},(_,i)=>rows.get(view.start+i));
+          if (next.transcript.some(t=>!t) || next._revision!==view.revision || next.gameId!==gameId || !next.config || !next.world || !next.protagonist) throw Error('阅读同步不完整');
+          // 只缓存标准首屏，与草稿、翻页、未确认的设置分离。永不写到浏览器存储。
+          readerStates.set(view.id,next);
+          while (readerStates.size>4) readerStates.delete(readerStates.keys().next().value);
+          return next;
+        }
+        function editorCopy(s) {
+          if (!s?._view) return JSON.parse(JSON.stringify(s));
+          const {transcript,...fields}=s;
+          return {...JSON.parse(JSON.stringify(fields)),transcript};
+        }
         const call = async (name, args, gameId, onProgress) => {
           const payload = Object.assign({ gameId: gameId || currentGameId }, args || {});
           payload.replyEncoding = typeof DecompressionStream === 'function' ? 'gzip-base64' : 'json';
@@ -2947,6 +2975,7 @@ async function receiveStateReply(response, {read, release, loading = false, onPr
               return host;
             }).catch((error) => { hostCompatibility = null; throw error; });
             const host = await hostCompatibility;
+            if (host.stateReader!==1) { delete payload.reader;delete payload.viewBase;delete payload.readRevision; }
             if (['directorGet','directorPut','directorPatch'].includes(name) && (host.directorSync!==1 || !String(host.registeredNames||'').split(',').includes(NS+toApi(name)))) throw Error('请完整重启服务端 DSH 后再同步手记');
             if (name === 'saveStorySearch' && (host.ggStorySearch !== 1 || host.settingsReceipt !== 1 || !String(host.registeredNames || '').split(',').includes(NS+'save-story-search'))) throw Error('请完整重启服务端 DSH 后再设置正文联网');
             if (name === 'editStorySlice' && !String(host.registeredNames || '').split(',').includes(NS+'edit-story-slice')) throw Error('请完整重启服务端 DSH 后再使用局部编辑');
@@ -2956,7 +2985,7 @@ async function receiveStateReply(response, {read, release, loading = false, onPr
           }
           const resending = name === 'regenFrom';
           const savedTurn = resending || name === 'generateStory';
-          if ((savedTurn || payload.settingsReceipt === 1 || (name === 'saveTokens' && payload.tokenKey !== undefined)) && synchronizedStates.has(String(payload.gameId))) payload.syncBasis = stateBasis(synchronizedStates.get(String(payload.gameId)));
+          if (!payload.reader && (savedTurn || payload.settingsReceipt === 1 || (name === 'saveTokens' && payload.tokenKey !== undefined)) && synchronizedStates.has(String(payload.gameId))) payload.syncBasis = stateBasis(synchronizedStates.get(String(payload.gameId)));
           const response = await ui.callHost(NS + toApi(name), payload);
           // 尚未拿到回执前的业务错误不能误报已保存。此后只读本次结果或最新存档。
           const syncFailure = error => savedTurn && !String(error?.message || '').includes('本轮已保存')
@@ -2967,6 +2996,23 @@ async function receiveStateReply(response, {read, release, loading = false, onPr
             loading: name === 'getState' || resending, onProgress,
             saved: savedTurn,
           }).catch(error => { throw syncFailure(error); });
+          if (payload.reader && value?.__windowGzip) {
+            try { value=JSON.parse(await decodeStateReplyText(value.__windowGzip)); }
+            catch (e) { throw syncFailure(e); }
+          }
+          if (payload.reader==='window') {
+            const nested=value?.state?._view || value?.state?.__windowDelta;
+            const data=nested?value.state:value;
+            if (data?._view || data?.__windowDelta) {
+              let next;
+              try { next=mergeWindow(data,payload.gameId); }
+              catch (e) {
+                if (name==='getState' || data?.__windowDelta!==1) throw syncFailure(e);
+                next=await call('getState',{reader:'window'},payload.gameId).catch(error=>{throw syncFailure(error);});
+              }
+              return nested?{...value,state:next}:next;
+            }
+          }
           const legacySettings = payload.settingsReceipt === 1 && value?.settingsReceipt === undefined && value?.gameId === payload.gameId &&
             value.config && value.world && value.protagonist && Array.isArray(value.transcript);
           if (payload.settingsReceipt === 1 && !legacySettings) {
@@ -6055,7 +6101,7 @@ function createGenericViews(React) {
   function newsReader(state){
     const sim=state?.simulation||{},profile=sim.profile||{},news=sim.news||{};
     const key=JSON.stringify([state.world?.['世界观类型']||'',state.world?.['时代与年份']||'',profile.id||'',profile.description||'']);
-    const versions=new Map(list(state.transcript).filter(t=>t?.role==='assistant').map(t=>[Number(t.seq),t.textVersion]));
+    const versions=new Map(state._newsVersions||list(state.transcript).filter(t=>t?.role==='assistant').map(t=>[Number(t.seq),t.textVersion]));
     const valid=(seq,version)=>seq==null?!version:versions.has(Number(seq))&&(!version||versions.get(Number(seq))===version);
     const filter=rows=>list(rows).filter(x=>(x?.origin==='real'||(x?.origin==='story'&&Number.isSafeInteger(x.evidenceSeq)))&&(!x.worldKey||x.worldKey===key)&&valid(x.sourceSeq,x.sourceTextVersion)&&valid(x.evidenceSeq,x.evidenceVersion));
     const current=filter(news.items);
@@ -6079,7 +6125,7 @@ function createGenericViews(React) {
   }
   const cleanNewsDisplayText=value=>String(value||'').split(/(?<=[。！？；\n])/u).map(part=>part.split(/(?<=[，,])/u).filter(c=>!/此(?:消息|说法|传闻)不构成(?:合同|排期|收入)/u.test(c)).join('')).join('').replace(/^[，,。\s]+/u,'').replace(/[，,](?=[。！？；]|$)/gu,'');
   // 纯展示，不产生刷新请求，也不把旧版本/旧世界的新闻猜成本轮更新。
-  function WorldNewsNotice({state,entry}) {
+  function WorldNewsNotice({state,entry,windowKey}) {
     if(!state?.simulation?.enabled||entry?.role!=='assistant')return null;
     const latest=list(state.transcript).filter(item=>item.role==='assistant').at(-1);
     if(!latest||Number(entry.seq)!==Number(latest.seq)||entry.textVersion!==latest.textVersion)return null;
@@ -6093,7 +6139,7 @@ function createGenericViews(React) {
       const entries=items.filter(item=>item.kind===kind);
       return h('section',{className:'sim-world-news-column','aria-label':label},h('h3',null,label),entries.length?h('ol',null,entries.map((item,index)=>h('li',{key:(item.id||'news')+':'+index},newsCopy(item,index,links,true)))):h('p',{className:'sim-world-news-empty'},kind==='event'?'没有大事记录。':'没有传闻记录。'));
     };
-    return h('details',{key:editionKey,className:'sim-world-news','data-news-seq':Number(entry.seq)},
+    return h('details',{key:windowKey||editionKey,className:'sim-world-news','data-news-seq':Number(entry.seq)},
       h('summary',{'aria-label':'展开或收起本轮世界动态'},h('strong',null,'世界动态已更新'),h('span',{className:'sim-world-news-round'},'第'+Number(entry.seq)+'轮'),h('span',{className:'sim-world-news-toggle','aria-hidden':true})),
       h('style',null,NEWSPAPER_CSS+HOT_CSS),
       h('article',{className:'sim-world-news-paper','aria-label':'世界动态报纸'},h('header',{className:'sim-world-news-masthead'},h('span',{className:'sim-world-news-kicker'},news.number?'第'+news.number+'期':'本期纪事'),h('h2',null,'世界动态'),h('p',null,['第'+Number(entry.seq)+'轮',text(news.date||state.world?.['当前日期时间'])].filter(Boolean).join(' · '))),h('div',{className:'sim-world-news-columns'},column('rumor','娱乐热榜 · 传闻'),column('event','世界大事'))));
@@ -6905,13 +6951,43 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
         };
       }
 
+      const transport=call;
       function App({ gameId, close }) {
           const [genericPendingByGame, setGenericPendingByGame] = React.useState({});
           const genericPendingGroup = { gameId, actions: genericPendingByGame[gameId] || [] };
           function setGenericPendingGroup(update) { setGenericPendingByGame(previous => { const old={gameId,actions:previous[gameId]||[]}; const next=typeof update==='function'?update(old):update;return {...previous,[next.gameId]:next.actions}; }); }
           const genericSendingRef = React.useRef(false);
           const [genericCharacterTab, setGenericCharacterTab] = React.useState("data");
-          const [state, commitState] = React.useState(null);
+          const [baseState, commitState] = React.useState(null);
+          const stateRef=React.useRef(null);stateRef.current=baseState;
+          const readingRef=React.useRef(null);
+          const call=(name,args,gid,progress)=>{
+            const base=stateRef.current;
+            if (name==='ping'||name==='turnProgress'||name==='stopGenerate'||name==='importChunk'||name==='directorGet'||name==='directorPut'||name==='directorPatch' || (base && !base._view && base.phase==='play' && name!=='getState')) return transport(name,args,gid,progress);
+            const options={...args,reader:'window'};
+            if (name==='savePreset' && base?._view && options.world) {
+              // 宿主取完整开局；不把目录当角色表，也不上传每个人的档案。
+              return transport(name,{reader:'window',fromOpening:true,readRevision:base._revision,id:args.id,name:args.name},gid||gameId,progress);
+            }
+            if (name!=='getState' && base?._view && base.gameId===(gid||gameId)) {
+              if (name!=='readSection') options.viewBase=base._view;
+              options.readRevision=base._revision;
+            }
+            const request=transport(name,options,gid||gameId,progress);
+            if (base?._view && ['editStorySlice','editTurnBody','setTurnContext'].includes(name)) {
+              const target=readingRef.current?.find(t=>Number(t.seq)===Number(args.seq) && t.role===(args.role||'assistant'));
+              if (target && target._at<base._view.start) return request.then(async next=>{
+                if (!next?._view) return next;
+                const page=await readPart('page',{at:Math.min(next._view.total,target._at+6)},next).catch(()=>{throw Error('已保存，但历史页读取失败，请刷新核对');});
+                return {...next,_page:page.entries};
+              });
+            }
+            return request;
+          };
+          const [library,setLibrary]=React.useState(null);
+          const libraryKey=baseState?._view && baseState.gameId===gameId && JSON.stringify([gameId,baseState._revision,baseState._view.id]);
+          const loaded=libraryKey && library?.key===libraryKey ? library.values : {};
+          const state=React.useMemo(()=>withSections(baseState,loaded),[baseState,library,libraryKey]);
           const activeGameRef = React.useRef(gameId);
           activeGameRef.current = gameId;
           const setState = React.useCallback((update) => commitState((previous) => {
@@ -7018,7 +7094,8 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
           const [sysSteps, setSysSteps] = React.useState([]);
           const [keyDraft, setKeyDraft] = React.useState({});
           const [jsonKey, setJsonKey] = React.useState(0);
-          const [dps, setDps] = React.useState(null); // 角色/资产等面板的可编辑副本
+          const [editStateCopy, setDps] = React.useState(null);
+          const dps=React.useMemo(()=>withSections(editStateCopy,loaded),[editStateCopy,library,libraryKey]); // 角色/资产等面板的可编辑副本
           const [skillFloat, setSkillFloat] = React.useState(null);
           const [openTip, setOpenTip] = React.useState(''); // 当前展开的胶囊详情（悬浮/点击）
           const [tipRect, setTipRect] = React.useState(null); // 悬浮时胶囊在视口里的位置（浮窗用来定位）
@@ -7348,7 +7425,7 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
           const raw=String(value || '').replace(/^sms:/,''),people=state?.npcs || [];
           if(people.some(n=>(n.姓名 || n.名字)===raw))return raw;
           const messages=state?.手机?.线程?.['sms:'+raw];
-          const bound=[...new Set((Array.isArray(messages)?messages:[]).map(m=>m.peerActorId).filter(Boolean))];
+          const bound=state?.smsPeers?.['sms:'+raw] || [...new Set((Array.isArray(messages)?messages:[]).map(m=>m.peerActorId).filter(Boolean))];
           if(bound.length===1)return people.find(n=>n.actorId===bound[0])?.姓名 || raw;
           const key=v=>{v=String(v || '').trim();return /^[+\d\s()（）-]+$/.test(v)&&v.replace(/\D/g,'').length>=7?v.replace(/[\s()（）-]/g,''):v;};
           const found=people.filter(n=>key(n.联系方式?.电话)&&key(n.联系方式.电话)===key(raw));
@@ -7425,6 +7502,113 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
           const dingRef = React.useRef(false); // 这一轮生成完成后要响一声（重新生成这种「序号没变但正文换了」的情况靠它）
           const [editingKey, setEditingKey] = React.useState(''); // 正在编辑哪一段：role-seq
           const [npcOpen, setNpcOpen] = React.useState(null); // 打开的角色卡：{kind,i}
+          // 详情只属于打开它的局和版本。翻页不替换最新状态，编辑草稿不进入传输基线。
+          const requests=React.useRef(new Map()), currentKey=React.useRef();currentKey.current=libraryKey;
+          function withSections(base,values) {
+            if (!base?._view || !Object.keys(values).length || base._revision!==baseState?._revision || base.gameId!==gameId) return base;
+            const v={...base};
+            if (values.assets) Object.assign(v,values.assets);
+            const sim=values.simulation || values.news;
+            if (sim) {v.simulation={...v.simulation,...sim.simulation};v._newsVersions=sim.versions;}
+            let roster=values.roster;
+            if (roster) v.npcs=roster.npcs;
+            else for (const [key,part] of Object.entries(values)) if (key.startsWith('actor:')) {
+              if (!roster) v.npcs=[...base.npcs];
+              v.npcs[Number(key.slice(6))]=part.npc;roster=part;
+            }
+            if (roster) {
+              v.relationships=roster.relationships;
+              v.simulation={...v.simulation,skills:roster.skills,actorRecords:roster.actorRecords,careers:roster.careers};
+            }
+            if (base._edits) {
+              for (const [key,changes] of Object.entries(base._edits)) if (Array.isArray(v[key])) {
+                v[key]=v[key].map((x,i)=>!x?._directory && changes[i] ? changes[i] : x);
+              }
+            }
+            return v;
+          }
+          async function readPart(kind,params={},source=baseState) {
+            const revision=source._revision;
+            const result=await call('readSection',{...params,kind,revision,backup:!!source.recoveryInfo},gameId);
+            if (activeGameRef.current!==gameId || result?.gameId!==gameId || result.kind!==kind || result.revision!==revision) throw Error('存档已切换，请重新打开');
+            return result.data;
+          }
+          function fetchPart(key,kind,params) {
+            if (!libraryKey || loaded[key]!==undefined) return;
+            const id=libraryKey+':'+key, pending=requests.current;
+            if (pending.has(id)) return;
+            pending.set(id,true);
+            readPart(kind,params).then(data=>{
+              if (currentKey.current!==libraryKey) return;
+              setLibrary(old=>{
+                const values={...(old?.key===libraryKey?old.values:{}),[key]:data};
+                // 不让逐轮查看注入或回溯又占满整个存档。
+                for(const prefix of ['detail:','relations:','actor:','summary:']) {
+                  const keys=Object.keys(values).filter(k=>k.startsWith(prefix));
+                  while(keys.length>12) delete values[keys.shift()];
+                }
+                return {key:libraryKey,values};
+              });
+            }).catch(e=>{if(currentKey.current===libraryKey)setErr(msg(e));}).finally(()=>pending.delete(id));
+          }
+          const actorIndex=npcOpen?.actorId ? baseState?.npcs?.findIndex(x=>x.actorId===npcOpen.actorId) : npcOpen?.i;
+          const actorSectionKey='actor:'+actorIndex;
+          const relationKey='relations:'+relRound;
+          const sections=[];
+          if(libraryKey) {
+            if (['npcs','star','management'].includes(tab)||npcOpen?.kind==='rel') sections.push(['roster','roster']);
+            else if(npcOpen && !loaded.roster && actorIndex>=0) sections.push([actorSectionKey,'actor',{index:actorIndex,actorId:baseState.npcs[actorIndex]?.actorId}]);
+            if (tab==='relations') sections.push([relationKey,'relations',{round:relRound}]);
+            if (tab==='notes') sections.push(['versions','versions']);
+            if (['skills','management','protagonist','world','boundSystem'].includes(tab)||assetOpen) sections.push(['assets','assets']);
+            if (['world','management','boundSystem','skills','protagonist','star'].includes(tab) && state.simulation?.enabled) sections.push(['simulation','simulation']);
+            if (sumView>=0) sections.push(['summary:'+sumView,'summary',{index:sumView}]);
+          }
+          const needSections=JSON.stringify(sections);
+          React.useEffect(()=>{for(const part of sections)fetchPart(...part);},[libraryKey,needSections]);
+          const awaitingTab=sections.some(([key])=>!key.startsWith('actor:') && !key.startsWith('summary:') && loaded[key]===undefined);
+          function detail(t,kind) {
+            const id='detail:'+t._at+':'+kind;
+            return {data:loaded[id],onToggle:e=>{if(libraryKey && e.currentTarget.open && !(kind==='ctx' && t.ctx?.archived))
+              fetchPart(id,kind,{at:t._at,seq:t.seq,role:t.role,version:t.textVersion});}};
+          }
+          const [historyPage,setHistoryPage]=React.useState(null), pageRequest=React.useRef(0);
+          const activePage=libraryKey && historyPage?.key===libraryKey ? historyPage.rows : state?._page || null;
+          const displayed=activePage || state?.transcript || [];
+          readingRef.current=displayed;
+          const [pageBusy,setPageBusy]=React.useState(false);
+          async function turnPage(at,mode='jump',after) {
+            const request=++pageRequest.current;
+            setPageBusy(true);
+            try {
+              let rows=null;
+              if (mode!=='latest' && (mode!=='jump' || at<state._view.start)) {
+                const forward=mode==='later',end=mode==='jump'?Math.min(state._view.total,at+6):at;
+                const page=await readPart('page',{at:end,forward});
+                if (request!==pageRequest.current||libraryKey!==currentKey.current) return;
+                if (page.total!==state._view.total || !page.entries.length || page.entries.some((t,i)=>t._at!==page.start+i)) throw Error('历史页已变化，请刷新');
+                rows=page.entries;
+                if (mode==='earlier') rows=[...rows,...displayed].slice(0,56);
+                if (forward) rows=[...displayed,...rows].slice(-56);
+              }
+              setHistoryPage({key:libraryKey,rows:rows||state.transcript});
+              if (after) window.setTimeout(()=>{if(request===pageRequest.current && currentKey.current===libraryKey)after();},90);
+            } catch(e) { if(currentKey.current===libraryKey)setErr(msg(e)); }
+            finally {if(request===pageRequest.current)setPageBusy(false);}
+          }
+          const [found,setFound]=React.useState(null), findToken=React.useRef(0);
+          const matches=found?.key===libraryKey && found?.query===findQ ? found.rows : [];
+          const matchCount=matches.reduce((sum,x)=>sum+x.count,0);
+          React.useEffect(()=>{
+            const ticket=++findToken.current;
+            if (!libraryKey || !findQ.trim() || tab!=='play') return;
+            const timer=window.setTimeout(()=>readPart('search',{query:findQ}).then(rows=>{
+              if (ticket!==findToken.current || currentKey.current!==libraryKey) return;
+              setFound({key:libraryKey,query:findQ,rows});
+              if(rows.length) jumpToHit(0,rows);
+            }).catch(e=>{if(ticket===findToken.current)setErr(msg(e));}),280);
+            return ()=>{++findToken.current;window.clearTimeout(timer);};
+          },[findQ,libraryKey,tab]);
           const [actorQuery, setActorQuery] = React.useState('');
           const [actorQueryMiss, setActorQueryMiss] = React.useState(false);
           const [actorSection, setActorSection] = React.useState('basic');
@@ -7671,7 +7855,7 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
             let timer;
             function read() {
               const sel = window.getSelection?.();
-              const value = sel?.rangeCount === 1 && !sel.isCollapsed && storySelection(bodyRef.current,sel.getRangeAt(0),state.transcript);
+              const value = sel?.rangeCount === 1 && !sel.isCollapsed && storySelection(bodyRef.current,sel.getRangeAt(0),displayed);
               setSlicePick(value ? {...value,gameId} : null);
             }
             function change() { window.clearTimeout(timer); timer = window.setTimeout(read,90); }
@@ -7685,7 +7869,9 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
             fit(); view.addEventListener('resize',fit); view.addEventListener('scroll',fit);
             return () => { view.removeEventListener('resize',fit); view.removeEventListener('scroll',fit); };
           },[!!sliceDraft]);
-          const lyricUI=LyricUI.useLyrics(React,{gameId,activeGameRef,call,tab,state,goTab,setShown,setErr,stripStorySources,bodyRef});
+          const lyricUI=LyricUI.useLyrics(React,{gameId,activeGameRef,call,tab,state,goTab,setShown,setErr,stripStorySources,bodyRef,
+            versions:loaded.versions, readSongs:libraryKey?()=>readPart('lyrics'):null,
+            jumpSource:libraryKey?(at,seq)=>{goTab('play');turnPage(at,'jump',()=>bodyRef.current?.querySelector('.sim-msg.assistant[data-seq="'+seq+'"]')?.scrollIntoView?.({block:'start'}));}:null});
           const playScrollRef = React.useRef(0); // 离开正文时读到哪儿（切回来还原用）
           const prevTabRef = React.useRef('play'); // 上一个页签（认得出「刚离开正文」）
           const lastPlayTopRef = React.useRef(0); // 在正文页时持续记下的滚动位置
@@ -7762,7 +7948,7 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
             if (el) lastPlayTopRef.current = el.scrollTop;
           });
 
-          const txLen = (state && Array.isArray(state.transcript) ? state.transcript.length : 0);
+          const txLen = state?._view?.total ?? (state && Array.isArray(state.transcript) ? state.transcript.length : 0);
           /**
            * 正文指纹：seq + 角色 + 字数 + 首中尾各 12 字。
            * 光看长度不够 —— 「重新生成」是覆盖同一轮，条数不变、内容全换，
@@ -7936,7 +8122,7 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
    if (tab !== 'play') return;
    const t = window.setTimeout(() => applyHighlight(findQ), 60);
    return () => window.clearTimeout(t);
- }, [findQ, state, shown, tab]);
+ }, [findQ, state, shown, tab, activePage]);
  
           React.useEffect(() => {
             if (tab !== 'settings' || settingPage !== '存档' || !state) return;
@@ -7983,8 +8169,8 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
               .then(([s, ps]) => {
                 if (!alive) return;
                 setState(s);
-                setDraft(JSON.parse(JSON.stringify(s)));
-                setDps(JSON.parse(JSON.stringify(s)));
+                setDraft(editorCopy(s));
+                setDps(editorCopy(s));
                 setPresets(ps || []);
                 // 有正文就回正文，没有就进创建流程（宿主已保证 play 一定有正文）
                 setTab(s.phase === 'play' ? 'play' : 'setup');
@@ -8163,10 +8349,10 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
                 if (s?.settingsReceipt === 1) applySettingsReply(s);
                 else if (isState) {
                   setState(s);
-                  setDps(JSON.parse(JSON.stringify(s)));
+                  setDps(editorCopy(s));
                   setDraft((d) => {
-                    if (!d || reload) return JSON.parse(JSON.stringify(s));
-                    const next = Object.assign({}, d);
+                    if (!d || reload) return editorCopy(s);
+                    const next = s._view?editorCopy(s):Object.assign({}, d);
                     // config 用**草稿里的**，不要用服务端那份：
                     // 用户常是"改了 BaseURL/模型 → 顺手点了别的按钮（保存密钥等）→ 还没点保存设定"，
                     // 用服务端的旧 config 覆盖会把刚打的字清掉（踩过一次）。
@@ -8401,7 +8587,7 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
             try {
               const next = await call('editStorySlice',{seq,textVersion,revision,...(undo?{undo:true}:{start,end,replacement:value})},gameId);
               if (gameId!==activeGameRef.current) return;
-              const hit=next?.transcript?.find(t=>t.role==='assistant' && Number(t.seq)===seq);
+              const hit=(next?._page||next?.transcript)?.find(t=>t.role==='assistant' && Number(t.seq)===seq);
               if (!hit || next.gameId!==gameId || !(next._revision>revision)) throw Error('未收到保存确认，请刷新核对');
               window.clearTimeout(scrollSaveRef.current);
               writeScrollPos(gameId,top,txFingerprint(next));
@@ -8417,7 +8603,7 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
           function sliceBar() {
             if (!sliceActive || sliceDraft) return null;
             const p=slicePick;
-            if (p?.gameId===gameId && state.transcript.includes(p.turn)) return h('div',{className:'sim-slice-bar'},
+            if (p?.gameId===gameId && displayed.includes(p.turn)) return h('div',{className:'sim-slice-bar'},
               p.tap ? h('span',null,'点第 '+p.turn.seq+' 轮要修改的段落') : h(React.Fragment,null,
                 sliceButton(p.whole?'编辑所涉原段':'局部编辑',()=>openSlice(p),'primary'),
                 !p.whole && sliceButton('删除选区',()=>openSlice(p,'remove'),'',!p.turn.body.slice(0,p.start).trim()&&!p.turn.body.slice(p.end).trim()),
@@ -8544,22 +8730,34 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
            * 两次平滑滚动互相打断，浏览器停在中间 —— 看到的就是「跳到了这条消息的开头」。
            * 现在直接算出命中点相对内容的高度，一次滚到那儿。
            */
-          function jumpToHit(idx) {
-            const hits = findHits(findQ);
+          function jumpToHit(idx,rows=matches) {
+            if (libraryKey) {
+              const count=rows.reduce((n,x)=>n+x.count,0);if(!count)return;
+              let n=((idx%count)+count)%count;
+              setFindAt(n);
+              for(const x of rows) {
+                if(n>=x.count){n-=x.count;continue;}
+                const show=()=>focusHit({seq:x.seq,n});
+                if(displayed.some(t=>t._at===x.at)) show();else turnPage(x.at,'jump',show);
+                return;
+              }
+              return;
+            }
+            const hits = libraryKey?[]:findHits(findQ);
             if (!hits.length) return;
             const n = ((idx % hits.length) + hits.length) % hits.length;
             setFindAt(n);
             const h = hits[n];
+            if (!bodyRef.current?.querySelector('.sim-msg.assistant[data-seq="'+h.seq+'"]')) {
+              setShown(state.transcript.length);window.setTimeout(()=>focusHit(h),80);return;
+            }
+            focusHit(h);
+          }
+          function focusHit(h) {
             const el = bodyRef.current;
             if (!el) return;
             const node = el.querySelector('.sim-msg.assistant[data-seq="' + h.seq + '"]');
-            if (!node) {
-              // 目标那一轮还没渲染出来（「加载更早」一次只显示若干轮）：
-              // 先把显示条数拉到全量，等一帧再跳
-              setShown(99999);
-              window.setTimeout(() => jumpToHit(n), 60);
-              return;
-            }
+            if (!node) return;
             // 补齐高亮（这一轮可能是刚渲染的，mark 还不存在）
             applyHighlight(findQ);
             el.querySelectorAll('mark.sim-hit.cur').forEach((m) => m.classList.remove('cur'));
@@ -11299,7 +11497,12 @@ phoneApp('🔥', '微博', () => { setPhoneView('weibo'); phoneLoadHot(false); }
                           setErr('JSON 解析失败：' + ((e && e.message) || String(e)));
                           return;
                         }
-                        run(call('editState', { path, value: v }, gameId), true).then(() => setJsonKey((n) => n + 1));
+                        if (libraryKey && ['npcs','relationships'].includes(path[0])) {
+                        const [field,index]=path, item=state[field]?.[index];
+                        if (!item||item._directory||!v||typeof v!=='object'||Array.isArray(v)) {setErr('请先读取完整人物资料');return;}
+                        const changes=[{field,index,name:item.姓名||item.名字||item.对象||'',actorId:item.actorId||'',value:v}];
+                        run(call('saveActors',{revision:state._revision,changes},gameId),true).then(()=>setJsonKey(n=>n+1));
+                      } else run(call('editState', { path, value: v }, gameId), true).then(() => setJsonKey((n) => n + 1));
                       },
                     },
                     '保存这份 JSON'
@@ -12576,9 +12779,18 @@ const applyBirth = (text) => setProtagMany({ 生日: text });
           }
 
           // ── 正文 ──
+          function renderNews(t) {
+            const news=state.simulation?.news;
+            if (!libraryKey || !news || news._source==null) return WorldNewsNotice({state,entry:t,windowKey:libraryKey?t.textVersion:null});
+            if (Number(news._source)!==Number(t.seq) || t.textVersion!==state.transcript.filter(x=>x.role==='assistant').at(-1)?.textVersion) return null;
+            if (!state._newsVersions) return h('details',{key:t.textVersion,className:'sim-world-news',onToggle:e=>{if(e.currentTarget.open)fetchPart('news','news');}},
+              h('summary',{'aria-label':'展开或收起本轮世界动态'},h('strong',null,'世界动态已更新'),h('span',{className:'sim-world-news-round'},'第'+t.seq+'轮')),'正在读取…');
+            return WorldNewsNotice({state,entry:t,windowKey:t.textVersion});
+          }
           const all = state.transcript || [];
-          const list = all.slice(-shown);
-          const more = all.length - list.length;
+          const list = libraryKey ? displayed : all.slice(-shown);
+          const more = libraryKey ? list[0]?._at||0 : all.length - list.length;
+          const later = libraryKey && list.length && list.at(-1)._at+1<state._view.total;
           const hasAssistant = all.some((t) => t.role === 'assistant');
 
           /**
@@ -12590,7 +12802,8 @@ const applyBirth = (text) => setProtagMany({ 生日: text });
            * key 由函数内部挂到最外层元素上（数组子元素需要 key）。
            */
           function EntryView({ t, av, key }) {
-            const visibleChanges = t.role === 'assistant' ? settlementRows(t.diffs, state) : [];
+            const settlement=detail(t,'diffs'), thought=detail(t,'think'), sent=detail(t,'sent'), context=detail(t,'ctx');
+            const visibleChanges = t.role === 'assistant' ? settlementRows(libraryKey?settlement.data||[]:t.diffs,state) : [];
             const notices = visibleNotices(t);
             const issueKey = notices.length && JSON.stringify([gameId,t.role,t.seq,t.textVersion,t.ts,notices]);
             const search = t.role === 'assistant' && t.textVersion && t.googleSearch?.textVersion === t.textVersion ? t.googleSearch : null;
@@ -12628,7 +12841,7 @@ const applyBirth = (text) => setProtagMany({ 生日: text });
               h(
                 'div',
                 { className: 'sim-msg-body' },
-                t.role === 'assistant' ? WorldNewsNotice({ state, entry: t }) : null,
+                t.role === 'assistant' ? renderNews(t) : null,
                 search && [search.queries,search.sources,search.ms].every(v=>Number.isSafeInteger(v)&&v>=0) ? h('div',
                   {className:'sim-hint',style:{minWidth:0,overflowWrap:'anywhere'},title:'仅统计渠道返回的不同查询和网页地址，不代表每项事实都已核实。'},
                   (search.queries || search.sources ? '🌐 Google 联网搜索 · 查询 '+search.queries+' 条 · 网页来源 '+search.sources+' 条' : '🌐 联网已启用 · 本轮未见搜索记录') +
@@ -12647,15 +12860,15 @@ const applyBirth = (text) => setProtagMany({ 生日: text });
                     )
                   : null,
                 // 思考过程放在正文最上方（折叠）
-                t.think ? h('details', { className: 'sim-think' + (thinkDrifted(t.think) ? ' sim-think-warn' : '') }, h('summary', null, '思考过程'), h('div', { className: 'sim-fold-body' }, t.think)) : null,
-                t.sent && t.sent !== t.body
-                  ? h('details', { className: 'sim-think' }, h('summary', null, '查看发送给 AI 的开局信息'), h('div', { className: 'sim-fold-body' }, t.sent))
+                t.think || t._think ? h('details', { onToggle:thought.onToggle, className: 'sim-think' + (thinkDrifted(t.think||thought.data||'') ? ' sim-think-warn' : '') }, h('summary', null, '思考过程'), h('div', { className: 'sim-fold-body' }, t.think||thought.data||'正在读取…')) : null,
+                t._sent || (t.sent && t.sent !== t.body)
+                  ? h('details', { className: 'sim-think',onToggle:sent.onToggle }, h('summary', null, '查看发送给 AI 的开局信息'), h('div', { className: 'sim-fold-body' }, t.sent||sent.data||'正在读取…'))
                   : null,
                 // 玩家这一层：这一轮 AI 实际提取/注入了哪些状态
                 t.role === 'user' && t.ctx
                   ? h(
                       'details',
-                      { className: 'sim-think' },
+                      { className: 'sim-think',onToggle:context.onToggle },
                       h(
                         'summary',
                         null,
@@ -12664,7 +12877,7 @@ const applyBirth = (text) => setProtagMany({ 生日: text });
                       h(
                         'div',
                         { className: 'sim-fold-body' },
-                        t.ctx.archived ? '（这一轮的注入详情已归档，只留条数）' : t.ctx.text || '（本轮没有注入额外状态）'
+                        t.ctx.archived ? '（这一轮的注入详情已归档，只留条数）' : (libraryKey ? (context.data??'正在读取…') : t.ctx.text) || '（本轮没有注入额外状态）'
                       )
                     )
                   : null,
@@ -12708,14 +12921,14 @@ const applyBirth = (text) => setProtagMany({ 生日: text });
                       ),
                       h(
                         'details',
-                        { className: 'sim-fact' },
+                        { className: 'sim-fact', onToggle:t._settled?settlement.onToggle:undefined },
                         h('summary', null, '结算详情' + (visibleChanges.length ? '（' + visibleChanges.length + ' 项）' : '')),
                         h(
                           'div',
                           { className: 'sim-fact-b' },
                           visibleChanges.length
                             ? SettleDetail(visibleChanges)
-                            : '（本轮无可见变化）'
+                            : t._settled && !settlement.data ? '正在读取…' : '（本轮无可见变化）'
                         )
                       )
                     )
@@ -12727,10 +12940,12 @@ const applyBirth = (text) => setProtagMany({ 生日: text });
           const playView = h(
             'div',
             null,
-            more > 0 ? h('div', { style: { marginBottom: 8 } }, h(Btn, { onClick: () => setShown(shown + 14) }, '加载更早（还有 ' + more + ' 段）')) : null,
+            more > 0 ? h('div', { style: { marginBottom: 8 } }, h(Btn, { disabled:pageBusy,onClick: () => libraryKey?turnPage(more,'earlier'):setShown(shown+14) }, '加载更早（还有 ' + more + ' 段）')) : null,
             list.length === 0
               ? h('div', { className: 'sim-card' }, '正文从这里开始。在下方输入你的行动，或点击行动选项。')
               : list.map((t) => EntryView({ key: t.seq + '-' + t.role, t: t, av: avatarsMap() })),
+            later ? h('div', {className:'sim-acts'},h(Btn,{disabled:pageBusy,onClick:()=>turnPage(list.at(-1)._at+1,'later')},'加载后文'),
+              h(Btn,{disabled:pageBusy,onClick:()=>turnPage(0,'latest',()=>{const el=bodyRef.current;if(el)el.scrollTop=el.scrollHeight;})},'回到最新')) : null,
             hasAssistant
   ? h(
       'div',
@@ -12823,7 +13038,7 @@ const applyBirth = (text) => setProtagMany({ 生日: text });
                         h('button', { className: 'sim-modal-x', onClick: function () { setSumView(-1); } }, '✕')
                       ),
                       h('div', { className: 'sim-modal-b' },
-                        h('div', { className: 'sim-sum-b' }, String(list[sumView].content || ''))
+                        h('div', { className: 'sim-sum-b' }, libraryKey ? loaded['summary:'+sumView]??'正在读取…' : String(list[sumView].content || ''))
                       )
                     )
                   )
@@ -12905,12 +13120,32 @@ const applyBirth = (text) => setProtagMany({ 生日: text });
           }
 
           function editKey(key, value) {
-            setDps(Object.assign({}, dps, { [key]: value }));
+            if (!libraryKey) return setDps(Object.assign({},dps,{[key]:value}));
+            const changes={};
+            value.forEach((x,i)=>{if (!x?._directory && JSON.stringify(x)!==JSON.stringify(state[key]?.[i])) changes[i]=x;});
+            setDps({...editStateCopy,_edits:{...editStateCopy._edits,[key]:changes}});
           }
           function saveFields(patch) {
+            if (libraryKey && (patch.npcs||patch.relationships)) {
+              const changes=[];
+              for (const field of ['npcs','relationships']) if (patch[field]) {
+                const before=state[field]||[],after=patch[field];
+                const remove=field==='npcs' && after.length===before.length-1;
+                if (!before || (!remove && after.length!==before.length)) {setErr('请先读取完整人物资料');return Promise.resolve();}
+                for(let i=0;i<before.length;i++) {
+                  const old=before[i];
+                  if (!old || old===after[i] || JSON.stringify(old)===JSON.stringify(after[i])) continue;
+                  if (old._directory || after[i]?._directory && !remove) {setErr('人物资料还没有加载');return Promise.resolve();}
+                  changes.push({field,index:i,name:old.姓名||old.名字||old.对象||'',actorId:old.actorId||'',value:remove?null:after[i]});
+                  if(remove)break;
+                }
+              }
+              return changes.length ? run(call('saveActors',{revision:state._revision,changes},gameId),true) : Promise.resolve();
+            }
             return run(call('saveFields', { patch }, gameId), true);
           }
           function saveDraftAll() {
+            if (libraryKey) return run(call('saveDraft',{protagonist:draft.protagonist},gameId),true);
             return run(call('saveDraft', { world: draft.world, protagonist: draft.protagonist, extraInfo: draft.extraInfo,npcs:draft.npcs,relationships:draft.relationships,skillsItems:draft.skills_items,simulationOptions:draft.simulation }, gameId), true);
           }
           /** 组标题（比 sim-sub 醒目） */
@@ -14596,22 +14831,29 @@ function createWearHistoryPanel(React, { foldProps, historyStore = createWearHis
       h('div', { className: 'sim-wear-fields' }, event.changes.map(field => h('span', { className: 'sim-wear-field', key: field }, field)))),
     h('div', { className: 'sim-wear-compare' }, snapshot('之前', event.before, 'before'), snapshot('之后', event.after, 'after')));
   const timings = new Map();
-  function WearHistoryPanel({ state, actor, gameId }) {
+  function WearHistoryPanel({ state, actor, gameId, readHistory }) {
     const id = whText(actor?.actorId || actor?.姓名), revision = Number(state?._revision) || 0;
     const folds = foldProps(gameId, 'actor:' + id + ':wear-history', false);
-    const [cache, setCache] = React.useState(null);
+    const [saved, setCache] = React.useState(null);
+    const cache=saved?.id===id && saved.revision===revision ? saved : null;
     const load = () => {
-      if (cache && cache.revision === revision) return;
+      if (cache && !cache.error) return;
+      if (readHistory) {
+        const ticket={id,revision,pending:true};setCache(ticket);
+        readHistory().then(result=>setCache(old=>old===ticket?{id,revision,...result}:old))
+          .catch(e=>setCache(old=>old===ticket?{id,revision,error:e.message||String(e)}:old));
+        return;
+      }
       const result = historyStore.get(state, actor);
       timings.set(String(gameId || ''), { stage: '穿着历史', ms: result.durationMs, outcome: 'ok', at: Date.now(), count: result.events.length });
-      setCache({ revision, events: result.events, truncated: result.truncated });
+      setCache({ id, revision, events: result.events, truncated: result.truncated });
     };
     React.useEffect(() => { if (folds.open) load(); }, [folds.open, revision, id]);
     const events = cache?.events || [];
     return h('details', { className: 'sim-wear-history', 'data-actor-section': 'wear-history', ...folds, onToggle: event => { folds.onToggle(event); if (event.currentTarget.open) load(); } },
       h('summary', null, '穿着变化', h('span', { className: 'sim-wear-history-count' }, cache ? events.length + '条' : '展开查看')),
       h('style', null, css),
-      cache ? h('div', { className: 'sim-wear-timeline' },
+      cache?.pending ? '正在读取…' : cache?.error ? cache.error : cache ? h('div', { className: 'sim-wear-timeline' },
         events.length ? events.slice(0, 5).map((event, index) => eventNode(event, 'recent:' + index)) : h('div', { className: 'sim-wear-note' }, '还没有可对比的穿着变化。'),
         events.length > 5 ? h('details', { className: 'sim-wear-older' }, h('summary', null, '更早 ' + (events.length - 5) + ' 条'), events.slice(5).map((event, index) => eventNode(event, 'older:' + index))) : null,
         cache.truncated ? h('div', { className: 'sim-wear-note' }, '仅显示最近60条变化。') : null) : null);
@@ -15214,7 +15456,7 @@ function starPanel(n) {
               upd({ npcs: arr });
               return Promise.resolve();
             }
-            editKey('npcs', arr);
+            if(!libraryKey) editKey('npcs',arr);
             return saveFields({ npcs: arr });
           }
           function toggleImportant(npc) {
@@ -15351,8 +15593,8 @@ function toggleFans(npc) {
            *   npcs[].与主角关系                             父亲/母亲/妹妹这类
            * 同名只留带有关系备注的那份。
            */
-          const relationsView = tab === 'relations' ? RelationsPanel({
-            state, round: relRound, onRoundChange: setRelRound,
+          const relationsView = tab === 'relations' && (!libraryKey||loaded[relationKey]) ? RelationsPanel({
+            state:libraryKey?{...state,_relationFrame:loaded[relationKey]}:state, round: relRound, onRoundChange: setRelRound,
             selectedId: relSelected && relSelected.gameId === gameId ? relSelected.id : '',
             onSelect: id => setRelSelected({gameId, id}), zoom: relZoom, onZoom: setRelZoom,
             onOpenCurrent: node => {
@@ -15452,6 +15694,7 @@ function toggleFans(npc) {
           // ── 角色详情弹窗（点卡片打开）──
           function npcModalView() {
             if (!npcOpen) return null;
+            if(libraryKey && !loaded.roster && !loaded[actorSectionKey]) return h('div',{className:'sim-mask',onClick:()=>setNpcOpen(null)},h('div',{className:'sim-card'},err||'正在读取人物资料…'));
             const kind = npcOpen.kind;
             /**
              * 这个弹窗两处都用：游玩阶段（读存档投影 dps）和创角阶段（读还没落盘的草稿 draft）。
@@ -15980,7 +16223,7 @@ function toggleFans(npc) {
                         : h('div', { className: 'sim-hint' }, '这个角色还没有物品。')
                     );
                   })(),
-                  phase === 'play' && kind === 'npc' && npc ? h(WearHistoryPanel, { state: dps, actor: npc, gameId, key: 'wear-history:' + (npc.actorId || nm) }) : null,
+                  phase === 'play' && kind === 'npc' && npc ? h(WearHistoryPanel, { state: dps, actor: npc, gameId, readHistory:libraryKey?()=>readPart('wear',{actorId:npc.actorId,name:nm}):null, key: 'wear-history:' + (npc.actorId || nm) }) : null,
                   actorFold('skills', '✨ ' + (state.simulation?.profile?.skillLabel || '技能'), h('div', { className: 'sim-panel sim-npc-skills' }, actorSkillView(npc, npc?.actorId || '')), { when: !!(npc?.技能?.length || (state.simulation?.skills || []).some(skill => skill?.actorId && skill.actorId === npc?.actorId)), count: Array.isArray(npc?.技能) ? npc.技能.length : null }),
                   actorFold('relations', '🕸 关系数据', h(
                     'div',
@@ -17679,8 +17922,8 @@ function thinkDrifted(t) {
                               setPendingRules({}); setQualityReport(null); setMaintenanceNote('');
                             if (s && typeof s === 'object') {
                               setState(s);
-                              setDps(JSON.parse(JSON.stringify(s)));
-                              setDraft(JSON.parse(JSON.stringify(s)));
+                              setDps(editorCopy(s));
+                              setDraft(editorCopy(s));
                               // 导入进来的那一局，主角名可能和当前侧栏标题对不上 —— 顺手改一次。
                               // 不改的话「游玩历史」里还是新档那个占位的名字。
                               renamePlayTitle(s.protagonist);
@@ -17808,7 +18051,8 @@ sysMeta ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, sysMeta) 
 
           // ── 选页 ──
           let view = null;
-          if (tab === 'presets') view = presetsView;
+          if (awaitingTab) view=h('div',{className:'sim-card'},err||'正在读取资料…',err?h(Btn,{onClick:()=>sections.forEach(part=>fetchPart(...part))},'重试'):null);
+          else if (tab === 'presets') view = presetsView;
           else if (tab === 'settings') view = settingsView;
           else if (phase === 'world') view = worldForm;
           else if (phase === 'character') view = charFormView();
@@ -18308,7 +18552,7 @@ sysMeta ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, sysMeta) 
                       onChange: (e) => {
                         setFindQ(e.target.value);
                         setFindAt(0);
-                        if (e.target.value.trim()) window.setTimeout(() => jumpToHit(0), 30);
+                        if (!libraryKey && e.target.value.trim()) window.setTimeout(() => jumpToHit(0), 30);
                       },
                       onKeyDown: (e) => {
                         if (e.key === 'Enter') { e.preventDefault(); jumpToHit(findAt + (e.shiftKey ? -1 : 1)); }
@@ -18317,8 +18561,9 @@ sysMeta ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, sysMeta) 
                     }),
                     findQ.trim()
                       ? h('span', { className: 'sim-find-n' }, (function () {
-                          const hits = findHits(findQ);
-                          return hits.length ? (findAt + 1) + '/' + hits.length : '0';
+                          const hits = libraryKey?[]:findHits(findQ);
+                          const count=libraryKey ? matchCount : hits.length;
+                          return count ? (findAt + 1) + '/' + count : '0';
                         })())
                       : null,
                     findQ.trim() ? h('button', { className: 'sim-find-b', title: '上一个', onClick: () => jumpToHit(findAt - 1) }, '↑') : null,
@@ -18781,7 +19026,7 @@ sysMeta ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, sysMeta) 
             const why = (r) => String((r && r.reason && r.reason.message) || (r && r.reason) || '');
             Promise.allSettled([
               call('ping', {}, gameId),
-              call('getState', {}, gameId),
+              call('getState', {reader:'panel'}, gameId),
               call('listPresets', {}, gameId),
             ]).then(([p, g, l]) => {
               if (!alive) return;
@@ -18821,7 +19066,7 @@ sysMeta ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, sysMeta) 
                   h('div', null, '阶段：' + (s.phase === 'play' ? '正文中' : s.phase === 'character' ? '创建主角' : '设定世界观')),
                   h('div', null, '主角：' + (s.protagonist.姓名 || '未命名')),
                   h('div', null, '时间：' + (s.world['当前日期时间'] || '—')),
-                  h('div', null, '正文：' + (s.transcript || []).length + ' 段')
+                  h('div', null, '正文：' + (s.messageCount ?? (s.transcript || []).length) + ' 段')
                 )
               : h('div', { className: 'sim-hint' }, '尚未读到状态'),
             probe

@@ -40,7 +40,7 @@ export function createGenericViews(React) {
   function newsReader(state){
     const sim=state?.simulation||{},profile=sim.profile||{},news=sim.news||{};
     const key=JSON.stringify([state.world?.['世界观类型']||'',state.world?.['时代与年份']||'',profile.id||'',profile.description||'']);
-    const versions=new Map(list(state.transcript).filter(t=>t?.role==='assistant').map(t=>[Number(t.seq),t.textVersion]));
+    const versions=new Map(state._newsVersions||list(state.transcript).filter(t=>t?.role==='assistant').map(t=>[Number(t.seq),t.textVersion]));
     const valid=(seq,version)=>seq==null?!version:versions.has(Number(seq))&&(!version||versions.get(Number(seq))===version);
     const filter=rows=>list(rows).filter(x=>(x?.origin==='real'||(x?.origin==='story'&&Number.isSafeInteger(x.evidenceSeq)))&&(!x.worldKey||x.worldKey===key)&&valid(x.sourceSeq,x.sourceTextVersion)&&valid(x.evidenceSeq,x.evidenceVersion));
     const current=filter(news.items);
@@ -64,7 +64,7 @@ export function createGenericViews(React) {
   }
   const cleanNewsDisplayText=value=>String(value||'').split(/(?<=[。！？；\n])/u).map(part=>part.split(/(?<=[，,])/u).filter(c=>!/此(?:消息|说法|传闻)不构成(?:合同|排期|收入)/u.test(c)).join('')).join('').replace(/^[，,。\s]+/u,'').replace(/[，,](?=[。！？；]|$)/gu,'');
   // 纯展示，不产生刷新请求，也不把旧版本/旧世界的新闻猜成本轮更新。
-  function WorldNewsNotice({state,entry}) {
+  function WorldNewsNotice({state,entry,windowKey}) {
     if(!state?.simulation?.enabled||entry?.role!=='assistant')return null;
     const latest=list(state.transcript).filter(item=>item.role==='assistant').at(-1);
     if(!latest||Number(entry.seq)!==Number(latest.seq)||entry.textVersion!==latest.textVersion)return null;
@@ -78,7 +78,7 @@ export function createGenericViews(React) {
       const entries=items.filter(item=>item.kind===kind);
       return h('section',{className:'sim-world-news-column','aria-label':label},h('h3',null,label),entries.length?h('ol',null,entries.map((item,index)=>h('li',{key:(item.id||'news')+':'+index},newsCopy(item,index,links,true)))):h('p',{className:'sim-world-news-empty'},kind==='event'?'没有大事记录。':'没有传闻记录。'));
     };
-    return h('details',{key:editionKey,className:'sim-world-news','data-news-seq':Number(entry.seq)},
+    return h('details',{key:windowKey||editionKey,className:'sim-world-news','data-news-seq':Number(entry.seq)},
       h('summary',{'aria-label':'展开或收起本轮世界动态'},h('strong',null,'世界动态已更新'),h('span',{className:'sim-world-news-round'},'第'+Number(entry.seq)+'轮'),h('span',{className:'sim-world-news-toggle','aria-hidden':true})),
       h('style',null,NEWSPAPER_CSS+HOT_CSS),
       h('article',{className:'sim-world-news-paper','aria-label':'世界动态报纸'},h('header',{className:'sim-world-news-masthead'},h('span',{className:'sim-world-news-kicker'},news.number?'第'+news.number+'期':'本期纪事'),h('h2',null,'世界动态'),h('p',null,['第'+Number(entry.seq)+'轮',text(news.date||state.world?.['当前日期时间'])].filter(Boolean).join(' · '))),h('div',{className:'sim-world-news-columns'},column('rumor','娱乐热榜 · 传闻'),column('event','世界大事'))));

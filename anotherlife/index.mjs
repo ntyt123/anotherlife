@@ -1,5 +1,6 @@
 import {createHistoryStorage} from './lib/history-storage.mjs';
 import {captureTurnBase, turnReply} from './lib/state-transfer.mjs';
+import {createViewStore, readPage, readSection, checkRevision, saveActorRows} from './lib/state-view.mjs';
 import { storyLengthInstruction, storyLengthUserLine, storyLengthSubmitTool, neutralizeLegacyWordPlaceholder } from './lib/story-length.mjs';
 import { resolveSmsPeer, smsThreadId, smsThreadName, smsDisplayMessages } from './lib/phone-identity.mjs';
 import { PHONE_EVENTS_SCHEMA, STORY_PHONE_RULES, planStoryPhone, applyStoryPhoneDiff, rollbackStoryPhoneDiff, deletedStoryPhoneIds, previewStoryPhone, storyPhoneBodyHash } from './lib/story-phone.mjs';
@@ -97,7 +98,7 @@ const REV = (() => {
   try {
     const version = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version;
     const hash = createHash('sha256');
-    for (const name of ['index.mjs', 'lib/prompt-defaults.mjs', 'lib/writing-contract.mjs', 'lib/expense-evidence.mjs', 'lib/letter-boundary.mjs', 'lib/item-updates.mjs', 'lib/scene-presence.mjs', 'lib/data-quality.mjs', 'lib/lyrics.mjs', 'lib/planning.mjs', 'lib/director-notebook.mjs', 'lib/message-actions.mjs', 'lib/oracle-context.mjs', 'lib/save-care.mjs', 'lib/story-profiles.mjs', 'lib/relationship-fields.mjs', 'lib/feeling-evidence.mjs', 'lib/shared-history.mjs', 'lib/runtime-core.mjs', 'lib/story-parser.mjs', 'lib/weibo-core.mjs', 'lib/state-transactions.mjs', 'lib/data-integrity.mjs', 'lib/phone-core.mjs', 'lib/initial-data.mjs', 'lib/feed-core.mjs', 'lib/wardrobe-repair.mjs', 'lib/writing-style-core.mjs', 'lib/writing-style-host.mjs', 'lib/scent-text-sync.mjs']) hash.update(readFileSync(new URL('./' + name, import.meta.url), 'utf8').replace(/\r\n/g, '\n'));
+    for (const name of ['index.mjs', 'lib/state-view.mjs', 'lib/prompt-defaults.mjs', 'lib/writing-contract.mjs', 'lib/expense-evidence.mjs', 'lib/letter-boundary.mjs', 'lib/item-updates.mjs', 'lib/scene-presence.mjs', 'lib/data-quality.mjs', 'lib/lyrics.mjs', 'lib/planning.mjs', 'lib/director-notebook.mjs', 'lib/message-actions.mjs', 'lib/oracle-context.mjs', 'lib/save-care.mjs', 'lib/story-profiles.mjs', 'lib/relationship-fields.mjs', 'lib/feeling-evidence.mjs', 'lib/shared-history.mjs', 'lib/runtime-core.mjs', 'lib/story-parser.mjs', 'lib/weibo-core.mjs', 'lib/state-transactions.mjs', 'lib/data-integrity.mjs', 'lib/phone-core.mjs', 'lib/initial-data.mjs', 'lib/feed-core.mjs', 'lib/wardrobe-repair.mjs', 'lib/writing-style-core.mjs', 'lib/writing-style-host.mjs', 'lib/scent-text-sync.mjs']) hash.update(readFileSync(new URL('./' + name, import.meta.url), 'utf8').replace(/\r\n/g, '\n'));
     return 'host-v71-' + version + '-' + hash.digest('hex').slice(0, 12);
   } catch { return 'host-v71-source-unavailable'; }
 })();
@@ -190,12 +191,13 @@ export function apply(ctx) {
   const logSerial = createSerialQueue();
   const replies = createReplyStore();
   const historyStorage = createHistoryStorage({read: file => readJsonFile(fs, [file, relOf(file)]), write: writeJson, directory: STORE_DIR});
-  ctx.effect(() => () => historyStorage.clear());
+  const views=createViewStore(), partialStates=new WeakMap();
+  ctx.effect(() => () => {historyStorage.clear();views.clear();});
   const stagedExtras = new WeakMap();
   const revisions = new Map();
   const requestContext = new AsyncLocalStorage();
   const transactions = createAuxiliaryTransactions({ readJson, writeJson, statePath, readExtras: readBundleExtras, writeExtras: writeBundleExtras, warn: (message) => turnLog(message) });
-  const readonlyHandles = new Set(['ping', 'lyricIndex', 'getState', 'turnProgress', 'stopGenerate', 'replyChunk', 'releaseReply', 'mainModel', 'modelChoices', 'modelsOf', 'readLogs', 'stateInfo', 'performanceStats', 'dataQualityReport', 'reasoningOptions', 'cardName', 'previewStoryPhone', 'directorGet']);
+  const readonlyHandles = new Set(['ping', 'lyricIndex', 'readSection', 'getState', 'turnProgress', 'stopGenerate', 'replyChunk', 'releaseReply', 'mainModel', 'modelChoices', 'modelsOf', 'readLogs', 'stateInfo', 'performanceStats', 'dataQualityReport', 'reasoningOptions', 'cardName', 'previewStoryPhone', 'directorGet']);
   const sharedHandles = new Set(['writingStyleDelete', 'saveWritingPrefs', 'saveJailbreak', 'savePerson', 'saveWritingSkill', 'applyPreset', 'saveOracleAgent', 'setKey', 'setSkin', 'saveConfig', 'saveReasoning', 'saveTokens', 'listPresets', 'savePreset', 'deletePreset', 'setRepoDir', 'gitStatus', 'checkUpdate', 'pullUpdate', 'commitPush', 'cloneRepo', 'galleryList', 'galleryGet', 'galleryAdd', 'galleryRename', 'galleryRemove']);
   ctx.effect(() => () => replies.clear());
 
@@ -1024,7 +1026,8 @@ async function activeWritingSkill() {
 }
 
 
-  async function loadStateRecord(gameId) {
+  async function loadStateRecord(gameId, preview=false) {
+    let partialCount;
     // 气味词库要先加载：下面 ensureWear / migrateScentText 都可能用到 scentTextOf，
     // 而它读的是这两个全局变量。懒加载，进程内只读一次文件。
     // 之前一直没有调用点 —— scent-lines.json 那 408KB、六档五千句从来没被用过，
@@ -1040,7 +1043,11 @@ async function activeWritingSkill() {
       const path = statePath(gameId);
       const missing = Symbol('missing');
       const primary = await readJsonFile(fs, [path, relOf(path)], missing);
-      raw = primary === missing ? undefined : await historyStorage.hydrate(primary);
+      // 仅显示时跳过冷历史。写入、剧情计算、快照、导出仍先做完整历史校验。
+      if (preview && primary?.phase==='play' && primary._historyArchive && primary.transcript?.length>=14) {
+        partialCount=historyStorage.size(primary);
+        raw={...primary};delete raw._historyArchive;
+      } else raw = primary === missing ? undefined : await historyStorage.hydrate(primary);
       if (raw != null) {
         if (typeof raw !== 'object' || Array.isArray(raw)) throw new Error('存档结构无效');
         validateImportState(Object.assign({ transcript: [] }, raw));
@@ -1051,6 +1058,7 @@ async function activeWritingSkill() {
       if (!backup || typeof backup !== 'object' || Array.isArray(backup)) throw error;
       validateImportState(Object.assign({ transcript: [] }, backup));
       raw = backup;
+      partialCount=undefined;
       recoveryInfo = { source: 'backup', message: '主存档损坏，已读取备份' };
     }
     if (raw === undefined) {
@@ -1126,7 +1134,8 @@ async function activeWritingSkill() {
     });
     s.transcript = Array.isArray(src.transcript) ? src.transcript : [];
     s.summaries = Array.isArray(src.summaries) ? src.summaries : [];
-    coverage(s);
+    if (partialCount===undefined) coverage(s); // 历史排除情况不能靠近页重算
+    else partialStates.set(s,partialCount);
     s.starting = src.starting && typeof src.starting === 'object' ? src.starting : null;
     s.gameId = gameId;
     s._revision = Number.isSafeInteger(Number(s._revision)) && Number(s._revision) >= 0 ? Number(s._revision) : 0;
@@ -1200,6 +1209,7 @@ async function activeWritingSkill() {
    * 写这一局的状态。
    */
   async function saveStateRecord(s) {
+    if (partialStates.has(s) || s._view) throw Error('不能把阅读窗口写入存档');
     if (s.simulation?.enabled) {
       const identities = planActorIdentities(s);
       const changes = identities.diffs;
@@ -8252,7 +8262,8 @@ if (微博新条.length) {
     }
     if (cpFrame.enabled && cpSettlementOK && !cutStory && !(opts.shouldStop && opts.shouldStop())) {
       try {
-        const live = await readJson(statePath(gid));
+        const path=statePath(gid);
+        const live = await readJsonFile(fs,[path,relOf(path)]); // 仅比较当前 CP 开关与 epoch
         const epochMatches = !live || (live.protagonist?.cpEpoch || 0) === cpFrame.epoch;
         if (live && (!epochMatches || live.protagonist?.是否艺人 !== true)) {
           s.protagonist.是否艺人 = live.protagonist?.是否艺人 === true;
@@ -8833,7 +8844,9 @@ if (微博新条.length) {
     const api = P + toApi(handleName);
     try {
       ctx.tavern.handle(api, async (input) => {
-        const args = input && typeof input === 'object' ? input : {};
+        const args = input && typeof input === 'object' ? {...input} : {};
+        const windowed=args.reader==='window'||(handleName==='getState' && args.reader==='panel');
+        if (windowed) delete args.syncBasis; // 旧同步协议要求完整历史，不能把首屏当作完整基线。
         if (['resetAll', 'importSession', 'importCommit', 'snapRestore', 'deleteFrom', 'regenFrom'].includes(handleName)) {
           const active = RUNNING.get(String(args.gameId || ''));
           if (active) active.stop = true;
@@ -8846,7 +8859,8 @@ if (微博新条.length) {
         catch (error) { perfOutcome = 'error'; throw error; }
         finally { if (PERFORMANCE_STAGES[handleName]) recordPerformance(args.gameId, PERFORMANCE_STAGES[handleName], Date.now() - perfStarted, perfOutcome); }
         if (['getHotsearch', 'refreshHotsearch', 'moreWeibo', 'getMyWeibo'].includes(handleName)) normalizeWeiboCache(result);
-        return replies.pack(result, args.gameId, { compress: args.replyEncoding === 'gzip-base64' });
+        if (windowed) result=views.pack(result,args,partialStates);
+        return replies.pack(result, args.gameId, { compress: args.replyEncoding === 'gzip-base64', inline:windowed });
       });
       registered.push(api);
     } catch (e) {
@@ -8914,6 +8928,7 @@ if (微博新条.length) {
     ok: true,
     resetBackup: true,
     tokenReceipt: 1,
+    stateReader: 1,
     settingsReceipt: 1,
     sensoryPrefsVersion: 2,
     directorSync: 1,
@@ -9034,12 +9049,15 @@ if (微博新条.length) {
     return s;
   }
 
-  reg('getState', async ({ gameId }) => {
-    const s = await loadState(gameId);
+  reg('getState', async ({ gameId, reader }) => {
+    const preview=reader==='window'||reader==='panel';
+    let s = preview ? await loadStateRecord(gameId,true) : await loadState(gameId);
+    if (reader==='panel') return s;
     // 清掉旧版本拼出来的三段式袜子气味（「…。…。…。」那种）。
     // 挂着而不是放 runTurn：玩家光打开界面看、不推进剧情时，那个迁移永远不触发。
     // 之前因为「byAI is not defined」被误判成元凶而摘掉过，现在 byAI 已经定义好了。
-    const ds = purgeOldScent(s);
+    let ds = purgeOldScent(s);
+    if (ds.length && partialStates.has(s)) { s=await loadState(gameId); ds=purgeOldScent(s); }
     if (ds.length) {
       applyDiffs(s, ds);
       await saveState(s);
@@ -9048,9 +9066,37 @@ if (微博新条.length) {
     return withKeyStatus(s);
   });
 
+  reg('readSection', async a=>{
+    const {gameId,kind,revision}=a;
+    const wrap=data=>({gameId,kind,revision,data});
+    if (['page','ctx','think','sent','diffs'].includes(kind)) {
+      await transactions.recover(gameId);
+      const file=statePath(gameId);
+      if (!a.backup) {
+        const raw=await readJsonFile(fs,[file,relOf(file)]);
+        if (raw && Array.isArray(raw.transcript)) return wrap(await readPage(raw,historyStorage.size(raw),
+          (from,to)=>historyStorage.readWindow(raw,from,to),a));
+      }
+      const full=await loadState(gameId);
+      return wrap(await readPage(full,full.transcript.length,(from,to)=>full.transcript.slice(from,to),a));
+    }
+    const current=['actor','roster','preset','assets','summary'].includes(kind);
+    return wrap(readSection(await loadStateRecord(gameId,current),a));
+  });
+
+  reg('saveActors', async ({gameId,revision,changes})=>{
+    const s=await loadState(gameId);
+    saveActorRows(s,revision,assertSafeValue(changes));
+    await saveState(s);return withKeyStatus(s);
+  });
+
   /** 一次写入多个顶层字段（面板表单保存用） */
-  reg('saveFields', async ({ gameId, patch }) => {
+  reg('saveFields', async ({ gameId, patch, reader, readRevision }) => {
     const s = await loadState(gameId);
+    if (reader==='window' && s.phase==='play') {
+      checkRevision(s,readRevision);
+      if (Object.keys(patch||{}).some(k=>!['world','protagonist','extraInfo','skills_items','实体资产','虚拟资产'].includes(k))) throw Error('不能用阅读目录覆盖完整存档');
+    }
     Object.keys(patch || {}).forEach((k) => {
       if (k !== 'ggStorySearch') setByPath(s, [k], patch[k]);
     });
@@ -9058,11 +9104,12 @@ if (微博新条.length) {
     return withKeyStatus(s);
   });
 
-  reg('setTurnContext', async ({ gameId, seq, includeInContext }) => {
+  reg('setTurnContext', async ({ reader, readRevision, gameId, seq, includeInContext }) => {
     const gid = String(gameId || '');
     if (RUNNING.has(gid)) throw new Error('请等待当前生成结束再调整前文开关');
     if (typeof includeInContext !== 'boolean') throw new Error('前文开关参数无效');
     const s = await loadState(gameId);
+    if (reader==='window') checkRevision(s,readRevision);
     const entry = (s.transcript || []).find(t => t && t.role === 'assistant' && Number(t.seq) === Number(seq));
     if (!entry) throw new Error('没有找到这条 AI 回复');
     if (includeInContext) delete entry.excludeFromContext;
@@ -9673,8 +9720,12 @@ reg('saveOracleAgent', async (args) => {
     return { ok: false, error: lastErr || '获取失败', tried };
   });
 
-  reg('saveDraft', async ({ gameId, world, protagonist, extraInfo, npcs, skillsItems, simulationOptions, relationships, 实体资产, 虚拟资产 }) => {
+  reg('saveDraft', async ({ gameId, world, protagonist, extraInfo, npcs, skillsItems, simulationOptions, relationships, 实体资产, 虚拟资产, reader, readRevision }) => {
     const s = await loadState(gameId);
+    if (reader==='window' && s.phase==='play') {
+      checkRevision(s,readRevision);
+      if ([npcs,relationships,skillsItems,simulationOptions,实体资产,虚拟资产].some(v=>v!==undefined)) throw Error('请分项保存已加载的资料');
+    }
     const previousChecklist = readCreationChecklist(s);
     if (world) s.world = Object.assign(EMPTY_WORLD(), world);
     if (protagonist) s.protagonist = normProtag(normalizeCreationCareer(protagonist));
@@ -9777,7 +9828,14 @@ reg('saveOracleAgent', async (args) => {
     }));
   });
 
-  reg('savePreset', async ({ id, name, world, protagonist, extraInfo, npcs, skillsItems, simulation, realAssets, virtualAssets, parseInput, relationships }) => {
+  reg('savePreset', async ({ id, name, world, protagonist, extraInfo, npcs, skillsItems, simulation, realAssets, virtualAssets, parseInput, relationships, gameId, fromOpening, readRevision }) => {
+    if (fromOpening===true) {
+      const current=await loadStateRecord(gameId,true);
+      checkRevision(current,readRevision);
+      const opening=readSection(current,{kind:'preset',revision:readRevision});
+      ({world,protagonist,extraInfo='',npcs,skills_items:skillsItems,simulation,实体资产:realAssets,虚拟资产:virtualAssets,relationships}=opening);
+      parseInput=current.parseInput;
+    }
     const list = await readPresets();
     const patch = {};
     for(const [key,value]of Object.entries({npcs,skillsItems,simulation,realAssets,virtualAssets,parseInput,relationships}))if(value!==undefined)patch[key]=JSON.parse(JSON.stringify(value));
@@ -10433,8 +10491,9 @@ reg('parseRealPerson', async ({ gameId, name, fields }) => {
 
 
   // ── 生成与结算 ──
-  reg('generateStory', async ({ gameId, input, simulationActions, syncBasis }) => {
+  reg('generateStory', async ({ gameId, input, simulationActions, syncBasis, reader, readRevision }) => {
     const s = await loadState(gameId);
+    if (reader==='window' && readRevision!=null) checkRevision(s,readRevision);
     const transferBase = captureTurnBase(s, syncBasis);
     const userText = String(input || '').trim();
     if (!userText) throw new Error('请输入你的行动');
@@ -12475,8 +12534,9 @@ reg('rebuildSummaries', async ({ gameId }) => {
       return { ok: true, total: next.length };
   });
 
-  reg('deleteFrom', async ({ gameId, seq }) => {
+  reg('deleteFrom', async ({ reader, readRevision, gameId, seq }) => {
     const s = await loadState(gameId);
+    if (reader==='window') checkRevision(s,readRevision);
     await truncateFrom(s, seq);
     await saveState(s);
     return withKeyStatus(s);
@@ -12528,8 +12588,9 @@ reg('rebuildSummaries', async ({ gameId }) => {
   });
 
   /** 改某一段的文字（编辑）。用户那层连「发给模型的文本」一起改。 */
-  reg('editTurnBody', async ({ gameId, seq, role, body }) => {
+  reg('editTurnBody', async ({ reader, readRevision, gameId, seq, role, body }) => {
     const s = await loadState(gameId);
+    if (reader==='window') checkRevision(s,readRevision);
     const hit = (s.transcript || []).find((t) => Number(t.seq) === Number(seq) && t.role === role);
     if (!hit) throw new Error('找不到这一段（可能已被删除或重算）');
     hit.body = String(body == null ? '' : body);
@@ -12590,10 +12651,11 @@ reg('rebuildSummaries', async ({ gameId }) => {
     return withKeyStatus(s);
   }
 
-  reg('regenFrom', async ({ gameId, seq, rewrite, syncBasis }) => {
+  reg('regenFrom', async ({ reader, readRevision, gameId, seq, rewrite, syncBasis }) => {
     const rn = beginRun(gameId);
     try {
     const s = await loadState(gameId);
+    if (reader==='window') checkRevision(s,readRevision);
     const n = Number(seq);
     const userEntry = (s.transcript || []).find((t) => Number(t.seq) === n && t.role === 'user');
     // 截断或改写前捕获原版，旧客户端或过期基线仍收全档。只改变回传，不重做业务。
@@ -12870,8 +12932,9 @@ reg('rebuildSummaries', async ({ gameId }) => {
     }
   }
 
-  reg('regenerateLatestVars', async ({ gameId }) => {
+  reg('regenerateLatestVars', async ({ reader, readRevision, gameId }) => {
     const s = await loadState(gameId);
+    if (reader==='window') checkRevision(s,readRevision);
     const latest = s.transcript.slice().reverse().find((t) => t.role === 'assistant');
     if (!latest) throw new Error('没有可重算的对话');
     const cfg = (s.config && s.config.settle) || {};
@@ -13099,8 +13162,10 @@ reg('rebuildSummaries', async ({ gameId }) => {
     return withKeyStatus(s);
   });
 
-  reg('editState', async ({ gameId, path, value }) => {
+  reg('editState', async ({ reader, readRevision, gameId, path, value }) => {
     const s = await loadState(gameId);
+    if (reader==='window') checkRevision(s,readRevision);
+    if (reader==='window' && ['npcs','relationships','transcript','summaries','手机','_view','_historyArchive'].includes(path?.[0])) throw Error('不能用阅读目录覆盖完整存档');
     if (path?.[0] === 'ggStorySearch') throw Error('请在本局模型设置修改正文联网');
     setByPath(s, path || [], value);
     await saveState(s);
@@ -14000,7 +14065,7 @@ const IMPORT_BUF = new Map();
 function validateImportState(state) {
   assertSafeValue(state);
   if(state?.simulation)normalizeSimulation(state.simulation);
-  if (!state || typeof state !== 'object' || Array.isArray(state) || !Array.isArray(state.transcript)) throw new Error('这不是模拟器存档');
+  if (!state || typeof state !== 'object' || Array.isArray(state) || !Array.isArray(state.transcript) || state._view || (Array.isArray(state.npcs)&&state.npcs.some(n=>n?._directory))) throw new Error('这不是模拟器存档');
   for (const name of ['npcs', 'relationships', 'summaries']) if (state[name] != null && !Array.isArray(state[name])) throw new Error('存档字段格式错误：' + name);
   for (const name of ['world', 'protagonist', 'config', 'story']) if (state[name] != null && (typeof state[name] !== 'object' || Array.isArray(state[name]))) throw new Error('存档字段格式错误：' + name);
   for (const turn of state.transcript) if (!turn || typeof turn !== 'object' || !['user', 'assistant'].includes(turn.role) || !Number.isFinite(Number(turn.seq)) || Number(turn.seq) < 0 || (turn.body != null && typeof turn.body !== 'string')) throw new Error('正文记录格式错误');
@@ -14258,8 +14323,9 @@ reg('importCommit', async ({ gameId }) => {
    * 得能把它扔掉 —— 否则它会一直夹在前情里被注入正文。
    * 删完重算 summarised_through，不然那一段会被当成「已经总结过」。
    */
-  reg('summaryDelete', async ({ gameId, index }) => {
+  reg('summaryDelete', async ({ reader, readRevision, gameId, index }) => {
     const s = await loadState(gameId);
+    if (reader==='window') checkRevision(s,readRevision);
     const list = Array.isArray(s.summaries) ? s.summaries.slice() : [];
     const i2 = Number(index);
     if (!isFinite(i2) || i2 < 0 || i2 >= list.length) throw new Error('没有这一段');
@@ -14272,8 +14338,9 @@ reg('importCommit', async ({ gameId }) => {
     return withKeyStatus(s);
   });
 
-  reg('summaryRedo', async ({ gameId, index }) => {
+  reg('summaryRedo', async ({ reader, readRevision, gameId, index }) => {
     const s0 = await loadState(gameId);
+    if (reader==='window') checkRevision(s0,readRevision);
     const list = Array.isArray(s0.summaries) ? s0.summaries : [];
     const i2 = Number(index);
     if (!isFinite(i2) || i2 < 0 || i2 >= list.length) throw new Error('没有这一段');

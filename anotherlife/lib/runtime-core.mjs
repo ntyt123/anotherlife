@@ -76,10 +76,15 @@ export function createReplyStore({ limitBytes = 2 * 1024 * 1024, chunkChars = 19
     for (const [id, value] of replies) if (value.expires <= now) replies.delete(id);
   };
   return {
-    pack(value, gameId, { compress = false } = {}) {
+    pack(value, gameId, { compress = false, inline = false } = {}) {
       if (value === undefined) return value;
       const json = JSON.stringify(value);
-      if (Buffer.byteLength(json, 'utf8') <= limitBytes) return value;
+      const bytes=Buffer.byteLength(json, 'utf8');
+      if (inline && compress && bytes>16384 && bytes<=limitBytes) {
+        const data=gzipSync(json).toString('base64');
+        if(data.length+64 < bytes) return {__windowGzip:data};
+      }
+      if (bytes <= limitBytes) return value;
       prune();
       while (replies.size >= maxEntries) replies.delete(replies.keys().next().value);
       const id = randomUUID(), data = compress ? gzipSync(Buffer.from(json, 'utf8')).toString('base64') : json, activeChunkChars = compress ? compressedChunkChars : chunkChars;

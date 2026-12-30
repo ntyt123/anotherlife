@@ -145,12 +145,13 @@ export function createLyricViews(React){
  }
  return {Fields,Card,Collect};
 }
-export function useLyrics(React,{gameId,activeGameRef,call,tab,state,goTab,setShown,setErr,stripStorySources,bodyRef}){
+export function useLyrics(React,{gameId,activeGameRef,call,tab,state,goTab,setShown,setErr,stripStorySources,bodyRef,versions,readSongs,jumpSource}){
  const [sheet,setSheet]=React.useState(null),[index,setIndex]=React.useState(null);
  const [target,setTarget]=React.useState(null),[notice,setNotice]=React.useState('');
  const selection=React.useRef(null),jump=React.useRef(null),request=React.useRef(0),cache=React.useRef(new WeakMap());
  const saved=React.useMemo(()=>new Map((index&&index.gid===gameId?index.songs:[]).map(x=>[x.mark,x])),[index,gameId]);
  const turns=state?.transcript||[];
+ const sourceTurns=versions?versions.map(([seq,textVersion])=>({role:'assistant',seq,textVersion})):turns;
  function rows(t){
   const old=cache.current.get(t);
   if(old&&old.body===t.body&&old.version===t.textVersion)return old.rows;
@@ -203,11 +204,12 @@ export function useLyrics(React,{gameId,activeGameRef,call,tab,state,goTab,setSh
   else if(tab==='notes')setTarget({gid:gameId,bookId:results[0].item.bookId});
  }
  function back(item){
-  if(!lyricMatches(item,turns)){setErr('原文已变更，不能定位');return;}
+  if(!lyricMatches(item,sourceTurns)){setErr('原文已变更，不能定位');return;}
+  if(jumpSource){setTarget(null);jumpSource(versions.find(([seq,v])=>seq===item.source.seq&&v===item.source.version)[2],item.source.seq);return;}
   const seq=item.source.seq;setTarget(null);setShown(v=>Math.max(v,turns.length-turns.findIndex(t=>t.role==='assistant'&&t.seq===seq)));
   jump.current=seq;goTab('play');
  }
  return {pick,notice,dialog:sheet&&sheet.gid===gameId?{draft:sheet,index:sheet.index,close:()=>setSheet(null),view,save}:null,
   story:t=>t.role==='assistant'?{rows:rows(t),version:t.textVersion,saved,view,collect}:null,
-  notes:{target:target&&target.gid===gameId?target:null,clearTarget:()=>setTarget(null),scan:()=>collect(turns.filter(t=>t.role==='assistant').flatMap(rows),true),search:query=>call('lyricIndex',{query},gameId),canJump:item=>lyricMatches(item,turns),jump:back}};
+  notes:{target:target&&target.gid===gameId?target:null,clearTarget:()=>setTarget(null),scan:()=>readSongs?readSongs().then(rows=>{if(gameId===activeGameRef.current)return collect(rows,true);}).catch(e=>setErr(e.message||String(e))):collect(turns.filter(t=>t.role==='assistant').flatMap(rows),true),search:query=>call('lyricIndex',{query},gameId),canJump:item=>lyricMatches(item,sourceTurns),jump:back}};
 }
