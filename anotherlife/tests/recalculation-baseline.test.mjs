@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHarness, clone } from './harness.mjs';
 import { createSimulation } from '../lib/generic-simulation.mjs';
+import {checkExpenses} from '../lib/expense-evidence.mjs';
+import {storyPhoneBodyHash} from '../lib/story-phone.mjs';
 
 const date = time => '2012年8月25日 星期六 ' + time + ':00 晴';
 const args = { gameId: 'test' };
@@ -207,4 +209,93 @@ test('首轮未留下任何结算差分可以直接重算，空容器与错误�
   await run(update('20:00','正常结果'));const out=e.getState('test');
   assert.equal(out.world.当前日期时间,date('20:00'));assert.equal(out.transcript.at(-1).diffs.filter(clock).length,1);
   assert.ok(!out.transcript.at(-1).issues?.some(x=>x.step==='settle'));
+});
+
+const payQuote='样本甲起身去柜台把三十四块钱的账结了',payment={付款人:'样本甲',金额:34,原文:payQuote};
+const paidBody='外面下起了雨。'+payQuote+'——主食二十四，其他十元，朋友没跟他抢。';
+const cashRow=d=>d.path.join('.')==='protagonist.金钱';
+test('主角日常实付只凭当轮真实、唯一、完整的收据；金额与原文逐笔核，重复和不明不猜',()=>{
+  const s={protagonist:{姓名:'样本甲',货币名:'人民币',金钱:100.06}};
+  const check=(v=payment,b=paidBody,more=[],opts={})=>checkExpenses(s,b,[v,...more],[],opts);
+  assert.equal(check().next,66.06);
+  const another={付款人:'样本甲',金额:12.35,原文:'样本甲扫码付了12.35元'};
+  assert.equal(check(payment,paidBody+'\n'+another.原文+'。',[another]).next,53.71);
+  assert.equal(checkExpenses(s,paidBody,undefined,[]).next,undefined);
+  for(const entry of [{金额:35},{付款人:'同伴甲'},{金额:'34'},{金额:-34},{金额:1.005},{原文:'样本甲花了三十四元'},null])
+    assert.match(check(entry?{...payment,...entry}:null).why,/未另扣/);
+  assert.match(check(payment,paidBody,[payment]).why,/重复/);
+  const repeated={...payment,原文:'样本甲付了34元'};
+  assert.match(check(payment,paidBody+'\n'+repeated.原文+'。',[repeated]).why,/重复/);
+  for(const body of ['「'+payQuote+'。」','上次'+payQuote,'如果'+payQuote,'<think>\n'+paidBody+'\n</think>',':::wechat\n'+paidBody+'\n:::',paidBody+'\n'+paidBody,payQuote+'吗？'])
+    assert.match(check(payment,body).why,/未另扣/);
+  for(const 原文 of ['样本甲想支付34元','样本甲并没有支付34元','样本甲看着同伴甲付了34元','样本甲的朋友付了34元','样本甲说她付了34元','样本甲付了34元5角','样本甲付了34元或更多','样本甲付了34美元','样本甲付了三十四万块钱'])
+    assert.match(check({...payment,原文},原文+'。').why,/未另扣/,原文);
+  assert.match(check(payment,paidBody,[],{blocked:true}).why,/不完整/);
+  s.protagonist.货币名='美元';assert.match(check().why,/本币/);
+  s.protagonist.货币名='人民币';s.protagonist.金钱=2;assert.match(check().why,/余额不足/);
+});
+async function paidFixture(t,modern=true){
+  const {e,run}=await fixture(t,modern),s=e.getState('test'),a=s.transcript.at(-1);
+  Object.assign(s.protagonist,{货币名:'人民币',金钱:100,收支:{月收入:100,月支出:20}});
+  s.starting={protagonist:{金钱:100}};s._收支结算月=aug;
+  Object.assign(a,{body:paidBody,phoneEventsBodyHash:storyPhoneBodyHash(paidBody),simulationTurnComplete:true});
+  a.diffs=a.diffs.filter(d=>!cashRow(d));e.seed('test',s);
+  const recalc=async (opts={})=>{await run({summary:'结清。',paidExpenses:[payment],world:{当前日期时间:sept},...opts});return e.getState('test');};
+  return {e,run,recalc};
+}
+for (const modern of [false,true])test('日常付款与月结独立，反复重算与回退不重复 '+modern,async t=>{
+  const {e,recalc}=await paidFixture(t,modern);
+  for(let i=0;i<3;i++){
+    const s=await recalc(modern?{protagonist:{金钱:666}}:{}),a=s.transcript.at(-1);
+    assert.equal(s.protagonist.金钱,146);assert.equal(a.diffs.filter(cashRow).length,2);
+    assert.equal(a.diffs.filter(d=>d.by==='paidExpense').length,1);assert.equal(monthlyRows(s).length,1);
+    assert.equal(a.expenseCheck.state,modern && i?'已有资金差分':'凭据补差');
+    assert.equal(a.expenseCheck.submitted,1);assert.doesNotMatch(JSON.stringify(a.expenseCheck),/三十四/);
+    assert.ok(!a.issues?.some(x=>x.why.startsWith('日常实付')));
+    await e.api.truncateFrom(s,3);assert.equal(s.protagonist.金钱,100);assert.equal(s._收支结算月,aug);
+  }
+  assert.equal(e.requests.length,3);assert.match(e.requests[0].system,/paidExpenses.*只列总额/);
+  assert.ok(e.requests[0].tools.some(x=>x.parameters.required.includes('paidExpenses')));
+});
+test('旧档模拟重算只补月结之外的实付；缺凭据、已扣、其他已提交资金及坏回包保持安全',async t=>{
+  const {e,recalc,run}=await paidFixture(t);const m=await recalc({paidExpenses:undefined});
+  assert.equal(m.protagonist.金钱,180);assert.equal(m.transcript.at(-1).expenseCheck.state,'未提交');
+  const first=await recalc(),second=await recalc();assert.equal(first.protagonist.金钱,146);assert.equal(second.protagonist.金钱,146);
+  assert.deepEqual(second.transcript.at(-1).diffs.filter(cashRow).map(d=>[d._prev,d.to,d.by]),[[100,180,'monthly'],[180,146,'paidExpense']]);
+  await assert.rejects(run({summary:'截断',paidExpenses:[payment]},'length'));assert.deepEqual(e.getState('test'),second);
+  for(const value of [146,173]){
+    const st=clone(m);st.protagonist.金钱=value;st.transcript.at(-1).diffs.push({path:['protagonist','金钱'],_had:true,_prev:180,to:value});e.seed('test',st);
+    const checked=await recalc();assert.equal(checked.protagonist.金钱,value);assert.equal(checked.transcript.at(-1).diffs.filter(cashRow).length,2);
+    if(value===173)assert.equal(checked.transcript.at(-1).expenseCheck.state,'待核');
+  }
+});
+test('重算不能把手工余额、正文被改、旧差分不连续、币种不明当作漏扣；反复核对不洗白证据',async t=>{
+  const {e,recalc}=await paidFixture(t);const m=await recalc({paidExpenses:[]});
+  for(const edit of [(s,a)=>s.protagonist.金钱=181,(s,a)=>a.phoneEventsBodyHash='other',(s,a)=>a.textVersion='other',
+    (s,a)=>a.simulationTurnComplete=false,(s,a)=>a.diffs.find(cashRow)._prev=101,(s,a)=>s.protagonist.货币名='外币']){
+    const st=clone(m);edit(st,st.transcript.at(-1));e.seed('test',st);
+    for(let i=0;i<2;i++){
+      const s=await recalc();assert.equal(s.protagonist.金钱,st.protagonist.金钱);
+      const a=s.transcript.at(-1);assert.equal(a.expenseCheck.state,'待核');assert.equal(a.issues.filter(x=>x.why.startsWith('日常实付')).length,1);
+    }
+  }
+});
+test('首算实际请求支持独立凭据，模型已扣、只给凭据、重复凭据与跨月分别结算',async t=>{
+  let response;
+  const e=await createHarness({fetchImpl(){throw Error('offline')},stream:async function*(r){
+    const reply=r.system.includes('上下文筛选器')?{ids:['p.姓名']}:r.system.includes('后台变量结算器')?response:paidBody;
+    yield {type:'text-delta',index:0,text:typeof reply==='string'?reply:JSON.stringify(reply)};
+    yield {type:'finish',reason:{kind:'stop'}};
+  }});t.after(e.cleanup);
+  for(const [amount,rows,expected,status] of [[66,[payment],146,'已有资金差分'],[undefined,[payment],146,'凭据补差'],[undefined,[payment,payment],180,'待核'],[undefined,undefined,180,'未提交'],[74,[payment],154,'待核']]){
+    const s=e.api.defaultState();Object.assign(s,args,{phase:'play',simulation:{enabled:false}});
+    Object.assign(s.protagonist,{姓名:'样本甲',金钱:100,货币名:'人民币',收支:{月收入:100,月支出:20}});
+    s.world.当前日期时间=date('19:45');s._收支结算月=aug;
+    Object.assign(s.config,{settle:{provider:'test',model:'s'},retrieve:{provider:'test',model:'r'},toolMode:false,scentByAI:false});
+    response={world:{当前日期时间:sept},summary:'结清账单。',...(amount!=null?{protagonist:{金钱:amount}}:{}),paidExpenses:rows};
+    await e.api.runTurn(s,'结账。','结账。',args);const a=s.transcript.at(-1);
+    assert.equal(a.expenseCheck.state,status);assert.equal(s.protagonist.金钱,expected);assert.equal(monthlyRows(s).length,1);
+    assert.equal(s.protagonist.paidExpenses,undefined);assert.equal(s.paidExpenses,undefined);
+    await e.api.truncateFrom(s,a.seq);assert.equal(s.protagonist.金钱,100);
+  }
 });

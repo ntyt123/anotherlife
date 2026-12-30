@@ -53,6 +53,7 @@ import {plainStoryFallback} from './lib/story-fallback.mjs';
 import {mergeActorGroup,isProtagonistEntry} from './lib/roster-tools.mjs';
 import {withoutMetrics, relationDetail} from './lib/relationship-fields.mjs';
 import {SCENE_RULE, SCENE_SCHEMA, sceneNames, nameMention} from './lib/scene-presence.mjs';
+import {EXPENSE_RULE, EXPENSE_SCHEMA, checkExpenses} from './lib/expense-evidence.mjs';
 import {SHARED_RULE, SHARED_SCHEMA, SHARED_PICK, recordShared, sharedRecall} from './lib/shared-history.mjs';
 import {FEELING_SCHEMA, FEELING_RULE, recordFeelings, selectedFeelings, playerSource} from './lib/feeling-evidence.mjs';
 import {metricPath,promptState,settlementRoster,routeFields,carePlan} from './lib/save-care.mjs';
@@ -4766,6 +4767,15 @@ function guessSockStrength(txt, scent, seed) {
   }
 
   // 首算和重算共用。模拟局的余额与游标保留已确认账（含手动月结、经营及奖励），
+  // 已有主角资金差分优先；凭据只补可核实且独立的一笔净支出，连同月结分别可退。
+  function expenseCheck(s, body, rows, changes, {turn,blocked,warnings,version}) {
+    const {next,why}=checkExpenses(s,body,rows,changes,{turn,blocked});
+    if (next!==undefined) changes.push(engineDiff(['protagonist','金钱'],s.protagonist.金钱,next,'paidExpense'));
+    if (why) warnings.push({step:'账务',why});
+    const state=why?'待核':next!==undefined?'凭据补差':!Array.isArray(rows)?'未提交':!rows.length?'明确为空':'已有资金差分';
+    return {version,state,submitted:Array.isArray(rows)?rows.length:0};
+  }
+
   // 只补到新落点尚未结过的月份。游标交给 recordSettlementTimers 记同轮逆向差分。
   function applyMonthly(s, update, diffs) {
     if (s.simulation?.enabled) {
@@ -5072,7 +5082,7 @@ const TURN_SUMMARY = '本轮小结，严格三段式，总共 200~300 字：\n·
  */
 const SETTLE_TOOL = {
   name: 'emit_state_update',
-  description: '提交这一轮的全部变量变化与三段式小总结（时间／地点／发生的事）。只写变化的字段（值写新值），没变的字段不要写；没有任何变化时也要调用，提交 summary 和 sharedEvents（无事件写 []）。',
+  description: '提交这一轮的全部变量变化与三段式小总结（时间／地点／发生的事）。只写变化的字段（值写新值），没变的字段不要写；没有任何变化时也要调用，提交 summary、sharedEvents、paidExpenses（无事件写 []）。',
   parameters: {
     type: 'object',
     properties: {
@@ -5085,6 +5095,7 @@ const SETTLE_TOOL = {
       sceneNpcs: SCENE_SCHEMA,
       feelingEvidence: FEELING_SCHEMA,
       sharedEvents: SHARED_SCHEMA,
+      paidExpenses: EXPENSE_SCHEMA,
       phoneEvents: PHONE_EVENTS_SCHEMA,
       skills_items: { type: 'object', additionalProperties: true },
       world: { type: 'object', description: '世界状态字段级变化。移动或切镜后的落点写当前地点，起始地点只记录开局。', properties: { 当前地点: { type: 'string', description: '本轮正文结束时实际场景的位置，按已发生的结尾落点填写，不写计划目的地或所有途经地点。' } }, additionalProperties: true },
@@ -5101,7 +5112,7 @@ const SETTLE_TOOL = {
       },
       summary: { type: 'string', description: TURN_SUMMARY },
     },
-    required: ['summary', 'sharedEvents'],
+    required: ['summary', 'sharedEvents', 'paidExpenses'],
     additionalProperties: true,
   },
 };
@@ -6126,8 +6137,10 @@ const STYLE_NOTES_DEFAULT = [
 /** 上一次 aiPick 为什么没成（给进度条用）：空串表示成功或还没跑 */
 let aiPickFail = '';
 
-  async function aiPick(s, E, input, visible, directory) {
+  async function aiPick(s, E, input, visible, recall) {
     if (!E.length) return { picked: [], via: 'main' };
+    const directory=recall?.directory(), sources=recall?.sources();
+    const historyOn=directory || sources || recall?.near;
     const cfg = (s.config && s.config.retrieve) || {};
     // 只判 model：走 DSH 凭据那套时 baseURL 本来就是空的（老写法会让人永远用不了槽位）
     const useMain = !cfg.model;
@@ -6138,7 +6151,7 @@ let aiPickFail = '';
       .join('\n');
     const recent = visible
       .slice(-6)
-      .map((t) => (t.role === 'user' ? '玩家：' : '叙事：') + (t.body || ''))
+      .map((t) => (historyOn && Number.isSafeInteger(t.seq) ? '第'+t.seq+'轮·' : '') + (t.role === 'user' ? '玩家：' : '叙事：') + (t.body || ''))
       .join('\n');
     // 破限词：这条也是要读正文的，少了它会漏挑与身体、情事相关的条目
     const jbP = await activeJailbreak();
@@ -6158,10 +6171,12 @@ let aiPickFail = '';
       '6) 涉及具体人物互动时优先选当事人的NPC条目，唯一对应的主角关系已随人物提供，不重复选；独立关系按需选择。',
       '7) tiers 只给 ids 中的 npc 编号分配资料范围，判断整轮而非只看开头。现场＝在任一场景实际出场、独立分镜或需看见本人的情形；远程＝只隔空交流；提及＝只作为背景被谈到。先联系后见面算现场，无法确定时保留现场档案。不要因上一轮在场就判本轮在场。',
       '8) contacts 只列本轮明确要核对或写出具体号码、账号的已选 NPC 编号，普通联络不用给号码。没有要选的条目时输出 {"ids":[]}。',
-      ...(directory ? [SHARED_PICK] : []),
+      ...(historyOn ? [SHARED_PICK] : []),
     ].join('\n');
     const usr = '【最近剧情】\n' + recent + '\n\n【玩家本轮输入】\n' + input + '\n\n【候选条目（id | 说明）】\n' + cat +
-      (directory ? '\n\n【人物往事目录·仅供选材】\n' + directory + '\n\n只输出 JSON：ids、tiers、contacts、memories。' : '\n\n只输出 JSON：ids、tiers、contacts。');
+      (directory ? '\n\n【人物往事目录·仅供选材】\n' + directory : '') +
+      (sources ? '\n\n【待判原文·先读对答再选材】hero 为主角。# 为同轮非空段序，有跳号即有省略；日期为轮内范围。同一段 m、r 只取一次，优先选有完整上下文的 r。\n' + sources : '') +
+      (historyOn ? '\n\n只输出 JSON：ids、tiers、contacts、memories，可选 boundary。' : '\n\n只输出 JSON：ids、tiers、contacts。');
     let raw = '';
     if (useMain) {
       const r = await callMainModel([{ role: 'system', content: sys }, { role: 'user', content: usr }], { temperature: 0, maxTokens: tokOf(s, 'retrieve'), purpose: '检索' });
@@ -6190,7 +6205,7 @@ let aiPickFail = '';
       if (picked.length >= maxN) break;
     }
     aiPickFail = '';
-    return { picked, memories:choice.memories, via: useMain ? 'main' : 'retrieve' };
+    return { picked, memories:choice.memories, boundary:choice.boundary, via: useMain ? 'main' : 'retrieve' };
   }
 
   async function buildStoryContext(s, input, opts) {
@@ -6209,7 +6224,7 @@ let aiPickFail = '';
     const recall = storyToolsOn(s) ? sharedRecall(s, input, history, opts.phoneBridge || buildPhoneStoryBridge(s)) : null;
     let res = null;
     try {
-      res = await aiPick(s, E, input, history.recent, recall?.directory());
+      res = await aiPick(s, E, input, history.recent, recall);
     } catch (e) {
       aiPickFail = '调用检索模型时出错：' + String((e && e.message) || e).slice(0, 110);
       res = null;
@@ -6241,7 +6256,7 @@ let aiPickFail = '';
       fail: res ? '' : aiPickFail,
       via,
       ids: merged.map((e) => e.id),
-      text: (mem ? mem + '\n\n' : '') + assembleContext(s, merged, opts.skills, recall?.project(merged, res?.memories), recall?.cues(merged)),
+      text: (mem ? mem + '\n\n' : '') + assembleContext(s, merged, opts.skills, recall?.project(merged, res?.memories), recall?.cues(merged, res?.boundary)),
     };
   }
 
@@ -6453,7 +6468,7 @@ let aiPickFail = '';
     // 原来的要求只管「具体」，没管「跟正文一致」，模型换个名词也不违规。
     '**选项必须接着正文的事实走。** 人名、地点、物件和事项沿用正文所指，从收尾状态往下走。已付款、已交付的事，不再列作前置动作。',
     '如果某条选项确实要引入正文没提过的东西，那是「提案」，写法上要露出来（「提议去…」「拐去…」「要不要试试…」），不能写成既成事实。',
-    '已完成的内容不要重复，未决定的仍由玩家选。',
+    '已完成的内容不要重复，未决定的仍由玩家选。别人以为主角答应了，不是各路线的共同前提；把答不答应留在可选行动里。',
     '路线提供不同的可选行动，不因文风预设人物态度、他人回应或关系进展。',
   ].join('\n');
 
@@ -6589,7 +6604,7 @@ let aiPickFail = '';
   // 只随正文请求发送，不并入玩家原话、重发记录或后台任务。
   const STORY_TURN_REMINDER = [
     '【落笔前，回到人物本身】让场景自然连贯，写好玩家这次想看的事。承接旧事的影响，不必再演一遍。话说给对方听，顺着眼前的事和各人的兴致往下写。',
-    '让各人有自己的判断。尊重玩家明确的安排，不为纠偏刻意制造失误、冷淡或冲突。按既定格式交定稿，旁白不留勘误痕迹。',
+    '让各人有自己的判断。重大选择认玩家明确表态；旁人的理解、玩笑和有条件的回应不能替玩家定案。尊重玩家明确的安排，不为纠偏刻意制造失误、冷淡或冲突。按既定格式交定稿，旁白不留勘误痕迹。',
   ].join('\n');
 
   async function storySystemPrompt(s, input, opts) {
@@ -6614,7 +6629,7 @@ let aiPickFail = '';
       NARRATIVE_RULES,
       CURRENT_LOCATION_RULES,
       '【承接与取景】熟悉的场所再出现，写这次有意思的变化。感官细节跟着此刻的兴趣走；同一处再细看，写动作、触感或视角的变化，不从头重列衣着和外形。熟人能接半句话，不用轮流交代近况或给彼此讲常识。',
-      '回忆须对得上同一次经历的人、物、地点和日期，不确定就少说一层。分清本人决定、家人意见和谁去办。并列的事逐件接续，一件已定不代表另一件也定了；后文说到「都、两件」先对照分项，除非另有进展。',
+      '回忆先认准是哪一次，再核对谁做、谁看见、原话给了谁；同地不同次不能互借物件和动作。记不清就少说一层。分清本人决定、家人意见和谁去办。并列的事逐件接续，一件已定不代表另一件也定了；后文说到「都、两件」先对照分项，除非另有进展。',
       '严格跟随世界观设定（时代、时间地点、社会规则、势力、风俗、叙事基调）。现实题材中出现的真实人物，其个人信息、性格、外貌须与现实一致。',
       '【能力与世界事实】能力表现以已确认的世界机制、经历、训练和资源为依据，不因主角身份自动全能，也不无视已明确的超凡设定或特殊能力。',
       '不要给院校、公司或行业虚构禁令制造冲突。规矩以当时的世界设定和事实为准，不能靠人物反复转述就坐实。',
@@ -6679,7 +6694,7 @@ let aiPickFail = '';
     // 在历史之后区分事实与本轮任务。
     if (history.text || history.memory) {
       head.push('【前文怎么用】前文接续事实，不是写作模板。保留关系、约定、后果、持续设定与玩家更正。愿望不等于结果，临时视角、演法、篇幅不自动续用。接着写就接上正在发生的事。');
-      head.push('最近原文也只是作者所见。人物知情看亲历、收到的原话或明确转告；别处的私事和玩笑不能顺口说中。称呼先辨谁的家人、同事。同一件事只算一次，出现次数不代表重要性；见过不等于有约，核对双方、事项、约期和改动。');
+      head.push('最近原文也只是作者所见。人物知情看亲历、收到的原话或明确转告；别处的私事和玩笑不能顺口说中。转发者、原作者、收件人分开，收到图片不等于听见画外的对话。称呼先辨谁的家人、同事。同一件事只算一次，出现次数不代表重要性；见过不等于有约，核对双方、事项、约期和改动。');
       head.push('旧事可以只影响眼下的选择。熟悉对方的习惯，照应就会不同。人物的笑话，旁白不必抢先说。玩家点题、触景生情或旧事有了新意味，回忆也可写足。');
       head.push('熟悉的物件和习惯可以再现。换个人说同一个笑点、换件道具证明同一种反差、换词重下同一评语，仍是重演。人物刚知道读者看过的事，写此刻的反应或后果。');
     }
@@ -6689,12 +6704,13 @@ let aiPickFail = '';
     head.push('【展开玩家输入】区分作者指定的事实和结果与角色的行动意图。按整句分清背景、要演的部分和停点，转场指令不写成角色的念头或台词。');
     head.push('「快进到」说的是本轮要抵达的时间或场景，不等于指定开场。可以直接切入，也可以从稍早的生活片段自然过渡，详略随人物、情境和文风而定。玩家明确指定从哪里写起、略过什么，就照办；「写到……为止」则写到那里再停。');
     head.push('若玩家要看的正是过程，就把它写足。把给定的言行和心理写活，不照抄指令。可以自然接续回应和有因果的意外，不擅自另起剧情或替玩家做重大决定。');
+    head.push('事业方向、重大责任、利益取舍和关系承诺，玩家未表态时，别人尽可争取、误会或自行行动；不替主角接受、拒绝、许诺、提出决定性反方案，旁白也不替他在心里选定。即使旧摘要或关系备注已下结论，仍先核对玩家原话和前提。');
     head.push('慢写可以细看熟手如何找乐子、独处时手里的事怎样牵动念头，或感受怎样变化。动作已让人会意，不必再逐句解释心情；不靠添事、换场或拆碎惯常动作凑篇幅。');
     head.push('空档里人物照常生活，近况可以是今天才带来的消息。说到共同往事、旧话原句或主角已作的承诺，要有前文或玩家设定为据。熟人的默契也能从眼前的接话和照应里看出来。');
-    head.push('现实背景按当地日期和当时消息写，尊重设定分歧。赛果、路线和数字有把握才写，旧文重复也未必准确。按钟面和消息时间算间隔；拿不准路线或耗时，就写亲历而不报细数。');
+    head.push('现实背景按当地日期和当时消息写，尊重设定分歧。赛果、路线和数字有把握才写，旧文重复也未必准确。抵达、发消息、碰面是不同时间，按钟面和消息时间算间隔；拿不准路线或耗时，就写亲历而不报细数。');
     head.push('接住物件的去向、余量、方位和已经做完的动作；下文与选项都从变化后起步。一句话只留定稿，人物自己记错、改口除外。副词用在真有分别处，动作已有轻重快慢就让读者自己看。');
     head.push('【现场与对白】有对白时，看说话人此刻想从对方那里得到什么、以为对方知道多少。双方都懂的事，说到一半对方就能接，直接谈新变化、追问或分歧，不为读者报齐旧经过。要解释、核对细节或一吐为快，长话照说。玩家指定逐字保留的原话照录。');
-    head.push('有人随口一提，听的人凭自己的经历偏偏听出了门道。顺着这份回应，看对方下一句想接什么。兴致正浓，小事也值得聊下去，不必急着翻出旧话题；没人想接也不硬凑问答。认真话说到一半，留给人物自己听、想、岔开或说下去，不用旁白忙着打圆场。人物真要商量就商量，结尾不替行动选项报路，也可以停在事中。');
+    head.push('熟人已听过答案，就从后来变了什么接话。两人都想劝同一件事，各从自己的亲历和利害开口，不借另一人的论据、行话或口头禅。有人随口一提，听的人凭自己的经历偏偏听出了门道。顺着这份回应，看对方下一句想接什么。兴致正浓，小事也值得聊下去，不必急着翻出旧话题；没人想接也不硬凑问答。认真话说到一半，留给人物自己听、想、岔开或说下去，不用旁白忙着打圆场。人物真要商量就商量，结尾不替行动选项报路，也可以停在事中。');
     head.push('');
     const toolMode = toolModeOf(s);
     head.push(storyOutputFormat(toolMode ? 'tool' : 'text'));
@@ -6883,7 +6899,7 @@ async function settleSystemPrompt(s, gameId, body, phoneBridge) {
       '④ 跳过声明：哪些字段没动、为什么（例如“本轮没有金钱往来”）。',
       '',
       '【第二步：输出 JSON】检查清单之后，再输出**一个 JSON 对象**（不要 markdown 围栏，后面不要再写解释）：',
-      '{"world":{"当前日期时间":"…"},"protagonist":{"金钱":900,"当前状态":"…"},"chars":[{"姓名":"李姐","当前状态":"…","当前想法":"…","穿着":{"上衣":{"物品":"蓝色工装外套","稀有度":"N","状态":"","气味":"","简介":"台里发的工装，肩膀处洗得发白"}}}],"relationships":[{"对象":"小周","关系":"工作同事","备注":"…"}],"other":[{"path":["skills_items","技能"],"value":[…]}],"summary":"· 时间：…\\n· 地点：…\\n· 发生的事：…","options":[]}',
+      '{"world":{"当前日期时间":"…"},"paidExpenses":[],"protagonist":{"当前状态":"…"},"chars":[{"姓名":"李姐","当前状态":"…","当前想法":"…","穿着":{"上衣":{"物品":"蓝色工装外套","稀有度":"N","状态":"","气味":"","简介":"台里发的工装，肩膀处洗得发白"}}}],"relationships":[{"对象":"小周","关系":"工作同事","备注":"…"}],"other":[{"path":["skills_items","技能"],"value":[…]}],"summary":"· 时间：…\\n· 地点：…\\n· 发生的事：…","options":[]}',
       '',
       '【怎么写】',
       '- 只写**这一轮真的变了**的东西，值一律写新值。**不要写旧值（没有 from）**，也不要复述没变的字段——省下来的长度用来把变化写全。',
@@ -7058,6 +7074,7 @@ async function settleSystemPrompt(s, gameId, body, phoneBridge) {
       SCENE_RULE,
       FEELING_RULE,
       SHARED_RULE,
+      EXPENSE_RULE,
       DECISION_MEMORY,
       '关系备注（relationships.备注）只记确实影响今后相处的变化。约定写清双方、事项与时间，改期或兑现要更新原约，不混用别件事的时间。只是又聊起旧事，不为此重写备注；若有后果，记后果而不是重抄笑话。不把一方的心声当作双方共识，不同步抄进 chars 的关系备注或背景。一次互动里不同的信息可以分开记：仍在等车是状态，怕赶不上面试是想法，约好明天轮流接送才是约定。',
       '- **疾病与伤病是数组**（主角和角色）：以已确认的设定和实际变化为准，不按年龄、职业或生活方式推定伤病，暂时疲劳不等于患病。新建无已知伤病填 []，既有无变化省略此字段；更新时保留未痊愈的旧项。每条只写「程度 + 病名」，6~10 字，不写成因、症状或「无」「健康」。',
@@ -8037,7 +8054,7 @@ if (微博新条.length) {
     let cpSubmitted = null, cpSettlementOK = false;
     let settledPhoneEvents = [];
     let diffs = [];
-    let feelingEvidence, sharedEvents, sharedCast, present, sharedSkipped=true;
+    let feelingEvidence, sharedEvents, sharedCast, present, expenseAudit, sharedSkipped=true;
     let summary = '';
     let settleOptions = [];
     const settleCfg = (s.config && s.config.settle) || {};
@@ -8101,6 +8118,12 @@ if (微博新条.length) {
           }
           summary = String(sj.summary || '');
           settleOptions = Array.isArray(sj.options) ? sj.options : [];
+          const finish=settleRes?.finish;
+          const incomplete=cutStory || sharedSkipped || opts.shouldStop?.() || !summary.trim() ||
+            /length|max.?tokens|truncat|incomplete|cancel|error|abort/i.test(String(finish?.kind || finish?.reason || finish?.type || finish || ''));
+          expenseAudit=expenseCheck(s,sp.body,originalSettlement.paidExpenses,diffs,{
+            blocked:incomplete || diagnostics.some(x=>x.path?.includes('金钱')),
+            warnings:dataWarnings,version:cpTextVersion});
           applyDiffs(s, diffs);
           phoneSettled=diagnostics.length===0&&(diffs.length>0||!!String(sj.summary||'').trim());
           present = sceneNames(s,sp.body,isTruncated(settleRes?.finish) ? undefined : originalSettlement.sceneNpcs);
@@ -8237,6 +8260,7 @@ if (微博新条.length) {
       role: 'assistant',
       ...(genericPlan ? { simulationTurnComplete: !r.stopped && !cutStory && !(opts.shouldStop && opts.shouldStop()), simulationActionResults: genericPlan.outcomes || [], simulationConsumedActionIds: genericPlan.consumedIds || [] } : {}),
       textVersion: cpTextVersion,
+      ...(expenseAudit?{expenseCheck:expenseAudit}:{}),
       ...(r.grounding ? {googleSearch:{...r.grounding,textVersion:cpTextVersion}} : {}),
       phoneEvents: savedPhoneEvents, phoneEventsBodyHash: storyPhoneBodyHash(sp.body),
       think: sp.think,
@@ -8349,7 +8373,7 @@ if (微博新条.length) {
    * 要身体感受，并且明确禁止用概括词代替。模型不缺字数预算，
    * 缺的是这条禁令。
    */
-  const DECISION_MEMORY = '重要取舍记谁自己作了什么决定、缘由或代价、告诉过谁；未告知的只属本人。别把支持者当决策者。计划、执行、完成各对其日期。逐项保留已定与待定；具体交代与合称冲突，未明确改口以分项为准。旧约重提不算新约，玩笑不替第三人答应。';
+  const DECISION_MEMORY = '重要取舍记谁自己作了什么决定、缘由或代价、告诉过谁；未告知的只属本人。别把支持者当决策者。计划、执行、完成各对其日期。逐项保留已定与待定；具体交代与合称冲突，未明确改口以分项为准。旧约重提不算新约，玩笑不替第三人答应。涉及玩家重大选择，小结、当前状态和关系备注都区分提议、附条件的原话、旁人的理解与玩家确认。对方觉得有戏，只能记作对方的看法；未明确选择不记成意向或承诺。转告发生在今天，不等于事情今天才办；分开谁决定、谁代办、何时告知。';
   function summaryRules(so) {
     const 句数 = Math.max(2, Number(so && so.段句数) || 10);
     return [
@@ -12834,7 +12858,7 @@ reg('rebuildSummaries', async ({ gameId }) => {
     const intimacyRecalcFrame = intimacyFrame(prompt);
     const intimacyRecalcEnabled = intimacyRecalcFrame.enabled;
     const msgs = [
-      { role: 'system', content: await settleSystemPrompt(prompt, gameId, latest.body, bridge) + cpRecalcContext + (modern ? '\n' + promptText('simulation',SIMULATION_RULES) + genericHost.context(prompt) + '\n已确认的经营、资金、经验、奖励和粉丝账保持不变，不得重报数值事件。' : '') },
+      { role: 'system', content: await settleSystemPrompt(prompt, gameId, latest.body, bridge) + cpRecalcContext + (modern ? '\n' + promptText('simulation',SIMULATION_RULES) + genericHost.context(prompt) + '\n已确认的经营、资金、经验、奖励和粉丝账保持不变，不得重报数值事件。不要改金钱余额，但仍按本轮原文提交 paidExpenses 日常实付凭据供程序核对，不能因为当前余额可能已结就漏报。' : '') },
       { role: 'user', content: '本轮玩家输入（区分设定更正与角色言行）：\n' + playerSource(originalUser) + '\n\n本轮正文：\n' + latest.body + (bridge.settlement ? '\n\n' + bridge.settlement : '') + '\n\n' +
         '【这是重新结算】当前叙事变量已回到本轮开始时，请按原输入和正文重新提交本轮完整变化及小结。' +
         '本轮起点：' + String(prompt.world?.当前日期时间 || '') + '。只计算正文实际经过的时间一次，返回本轮结束时的当前日期时间，不续写。' }
@@ -12951,6 +12975,14 @@ reg('rebuildSummaries', async ({ gameId }) => {
         diagnostics.some(d => d.path?.join('.') === 'world.当前日期时间'))) {
       throw Error('重算缺少有效的本轮结束时间，旧结果保留');
     }
+    const expenseWarnings=[];
+    const sourceChanged=modern && (latest.expenseCheck?.sourceChanged ||
+      latest.phoneEventsBodyHash!==storyPhoneBodyHash(latest.body) ||
+      latest.expenseCheck?.version && latest.expenseCheck.version!==latest.textVersion);
+    const expenseAudit=expenseCheck(s,latest.body,sj.paidExpenses,changes,{
+      turn:modern?latest:null,blocked:!String(sj.summary || '').trim() || (modern && endTime===undefined) || diagnostics.some(x=>x.path?.includes('金钱')),
+      warnings:expenseWarnings,version:latest.textVersion});
+    if(sourceChanged)expenseAudit.sourceChanged=true;
     // 只有校验通过后才替换本轮的叙事差分；已确认的引擎记录不再 apply。
     const diffs = [...retained, ...changes];
     latest.diffs = diffs;
@@ -12992,6 +13024,11 @@ reg('rebuildSummaries', async ({ gameId }) => {
     const cpResult = recalculateCP(); diffs.push(...cpResult.diffs); diagnostics.push(...cpResult.issues);
     const intimacyResult = recalculateIntimacy(); diffs.push(...intimacyResult.diffs); diagnostics.push(...intimacyResult.issues);
     refreshRecalculatedIssues(s,latest,{before:baseline,diagnostics});
+    if (sj.paidExpenses!==undefined) {
+      const others=(latest.issues||[]).filter(x=>!(x.step==='账务' && String(x.why).startsWith('日常实付：')));
+      if (others.length || expenseWarnings.length) latest.issues=[...others,...expenseWarnings];else delete latest.issues;
+    }
+    latest.expenseCheck=expenseAudit;
     await turnLog('[重算结算] gameId='+gameId+' seq='+latest.seq+' mode='+(modern?'叙事重算':'变量重算')+' accepted='+(diffs.length-retained.length)+' rejected='+diagnostics.length + ' cp=' + JSON.stringify(cpRecalcAudit));
     setProg(gameId, 'save', '写回存档');
     await saveState(s);

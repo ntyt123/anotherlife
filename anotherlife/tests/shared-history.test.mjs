@@ -15,7 +15,7 @@ const turn=(seq,body,date='2012年9月3日')=>({role:'assistant',seq,body,textVe
 const one=(body=meal)=>({...people(),transcript:[turn(8,body)]});
 const item=(原文,进展='经历',方式='现场')=>({人物:'陆静',原文,方式,进展});
 const npc=(i=0,tier='现场')=>({id:'npc.'+i,tier});
-const recall=(s,q=input)=>sharedRecall(s,q).project([npc()],[]).join('\n');
+const recall=(s,q=input)=>sharedRecall(s,q).project([npc()]).join('\n');
 const hits=(v,k)=>v.split(k).length-1;
 
 test('只收唯一可定位的原句，保留条件和否定；新证据不变成角色字段或未知差分',()=>{
@@ -33,7 +33,7 @@ test('只收唯一可定位的原句，保留条件和否定；新证据不变�
 
 test('版本、身份和排除逐次校验，不按旧数组位置认人；同名、旧别名或归档冲突不串人',()=>{
   const s=one(),t=s.transcript[0];recordShared(s,t,[item(meal)]);
-  s.npcs.reverse();assert.equal(recall(s),'');assert.match(sharedRecall(s,'小静').project([npc(1)],[]).join(''),/桂花糕/);
+  s.npcs.reverse();assert.equal(recall(s),'');assert.match(sharedRecall(s,'小静').project([npc(1)]).join(''),/桂花糕/);
   s.npcs.reverse();for(const patch of [{excludeFromContext:true},{body:meal+'改过了。'},{textVersion:'v9'},{simulationTurnComplete:false}]){
     assert.equal(recall({...s,transcript:[{...t,...patch}]}),'');
   }
@@ -83,9 +83,9 @@ test('长档预算与候选 ID 独立，跨年里程碑、精确线索和模型�
   const r=sharedRecall(s,input),dir=r.directory();assert.ok(dir.length<=4800 && dir.split('\n').length<=48);
   const lines=dir.split('\n');const id=lines.at(-1).split(' ')[0],seq=lines.at(-1).match(/第(\d+)轮/)[1];
   assert.equal(r.project([npc(0,'提及')],[id]).length,0);assert.equal(r.project([npc(1)],[id]).length,0);
-  const plain=r.project([npc()],[]).join('\n');assert.ok(!plain.includes('尾证'+seq+'。'));
+  const plain=r.project([npc()]).join('\n');assert.ok(!plain.includes('尾证'+seq+'。'));
   const v=r.project([npc()],[{},'npc.0','m.invalid',id,id]).join('\n');assert.equal(hits(v,'尾证'+seq+'。'),1);assert.ok(v.length<=2700);
-  assert.match(v,/2019年1月1日/);assert.match(v,/2018年1月1日/);assert.match(recall(s,'陆静 蓝花伞'),/尾证37。/);
+  assert.match(plain,/2019年1月1日/);assert.match(v,/2018年1月1日/);assert.doesNotMatch(v,/2019年1月1日/);assert.match(recall(s,'陆静 蓝花伞'),/尾证37。/);
 });
 
 test('同地多次不串场，保留后来的改约；重读剔除原轮、重写和截断不使用缓存结果',()=>{
@@ -104,7 +104,7 @@ for(const platform of ['wechat','qq','sms'])test(platform+'：仅收台账、原
   const row={...turn(1,body),phoneEventsBodyHash:storyPhoneBodyHash(body)};s.transcript.push(row);
   const plan=planStoryPhone(s,{seq:1,body,events:platform==='sms'?[]:[{platform,sender,recipient,content,time}]});
   for(const d of plan.diffs)applyStoryPhoneDiff(s,d);
-  const view=opts=>sharedRecall(s,'陆静',{},buildPhoneStoryBridge(s,opts)).project([npc()],[]).join('\n');
+  const view=opts=>sharedRecall(s,'陆静',{},buildPhoneStoryBridge(s,opts)).project([npc()]).join('\n');
   assert.equal(view(), '');const old=()=>view({oldLimit:0});assert.match(old(),/2012-08-31·私聊原文·远程.*陆静：那就说好/);
   const thread=Object.values(s.手机.线程)[0],initial=thread[0];
   for(const patch of [{sender:'叶舟'},{方向:'out'},{可见成员:['陆静']},{内容:'改了'},{来源轮次:6}]){thread[0]={...initial,...patch};assert.equal(old(),'');}
@@ -117,7 +117,7 @@ const settle=r=>String(r.system).includes('后台变量结算器');
 const pick=r=>String(r.system).includes('上下文筛选器');
 async function host(t,opts={}) {
   const e=await createHarness({fetchImpl(){throw Error('offline')},stream:async function*(r){
-    const reply=story(r)?opts.body||'码头上有行人经过。':settle(r)?opts.update||{summary:'有人经过。'}:opts.answer||{ids:['npc.0'],tiers:{'npc.0':'现场'}};
+    const reply=story(r)?opts.body||'码头上有行人经过。':settle(r)?opts.update||{summary:'有人经过。'}:typeof opts.answer==='function'?opts.answer(r):opts.answer||{ids:['npc.0'],tiers:{'npc.0':'现场'}};
     if (story(r)&&opts.tool) yield {type:'block-end',index:0,block:{type:'tool-call',id:'g',name:'game',arguments:{game_content:reply,options:[]}}};
     else yield {type:'text-delta',index:0,text:typeof reply==='string'?reply:JSON.stringify(reply)};
     yield {type:'finish',reason:{kind:'stop'}};
@@ -232,7 +232,7 @@ test('无旧开关仍可免费查，未明确开启不擅自把往事发给检�
 test('已导入的标注也须复查身份证据，不可转给别人或指向幕后片段、敏感号码',()=>{
   const s=one(meal+'\n<导演笔记>\n叶舟和陆静一起离开现场。\n</导演笔记>');const t=s.transcript[0];recordShared(s,t,[item(meal)]);
   const bad=t.sharedHistory.rows[0];bad.quote='叶舟和陆静一起离开现场。';assert.equal(recall(s),'');
-  bad.quote=meal;bad.id='b';bad.name='李想';assert.equal(sharedRecall(s,'李想').project([npc(1)],[]).length,0);
+  bad.quote=meal;bad.id='b';bad.name='李想';assert.equal(sharedRecall(s,'李想').project([npc(1)]).length,0);
   assert.equal(recall(one('陆静、甲乙、丙丁和上周叶舟陪着吃饭的同学都在那儿。')),'');
   assert.equal(recall(one('叶舟送走陆静之后，端着冷水独自坐下来。')),'');
 });
@@ -242,12 +242,12 @@ test('四人同时出场仍可点选早期原文，旧事不影响人物限额�
   for(let i=0;i<30;i++)for(const [j,name]of names.entries())s.transcript.push(turn(i*4+j,'叶舟和'+name+'一起打羽毛球，'+'天很高。'.repeat(32)+'记号'+i+'。','2012年8月'+(i+1)+'日'));
   const r=sharedRecall(s,names.join('、')+'和叶舟重逢');const id=r.directory().split('\n').find(x=>x.includes('npc.3 第111轮'))?.split(' ')[0];
   assert.ok(id);const v=r.project(names.map((_,i)=>npc(i)),[id]);assert.ok(v.some(x=>x.includes('记号27。')));assert.ok(v.length<=9);
-  const single=sharedRecall(s,'陆静').project([npc()],[]);assert.ok(single.length<=4);
+  const single=sharedRecall(s,'陆静').project([npc()]);assert.ok(single.length<=4);
 });
 
 const pairNote='陆静和李想一起修好了那只蓝色风筝。';
 const pairItem=(v=pairNote,extra={})=>({...item(v),对方:'李想',...extra});
-const pairView=(s,q='陆静和李想又见面了。',picked=[npc(),npc(1)])=>sharedRecall(s,q).project(picked,[]).join('\n');
+const pairView=(s,q='陆静和李想又见面了。',picked=[npc(),npc(1)])=>sharedRecall(s,q).project(picked).join('\n');
 const choice='陆静决定推掉演出，哪怕要退掉已经到手的定金。';
 const choiceItem={人物:'陆静',方式:'个人',进展:'决定',原文:choice};
 
@@ -354,7 +354,8 @@ for (const tool of [false,true]) test('同一次请求给私聊知情边界和�
   await e.api.runTurn(s,input,input,{gameId});const sys=e.requests.find(story).system;
   const ctx=s.transcript.at(-2).ctx.text,cues=JSON.parse(ctx.slice(ctx.lastIndexOf('{\n  "主角"'))).承接校对;
   assert.match(cues.join(''),/第25轮.*陆静.*私聊.*另有来源/);
-  assert.match(cues.join(''),/陆静.*选座.*整理衣帽.*桌下近景/);
+  assert.match(cues.join(''),/取景参考.*陆静.*反应.*感官偏好/);
+  assert.doesNotMatch(cues.join(''),/选座|整理衣帽|桌下近景|→/);
   assert.ok(cues.join('').length<=160);assert.doesNotMatch(cues.join(''),/锁链|看海|菜单/);
   for (const line of cues)assert.equal(hits(sys,line),1);
   assert.equal(hits(sys,msg),1);assert.equal(hits(sys,'锁链'),1);
@@ -382,9 +383,9 @@ test('普通动作和异物近邻不凭空制造递饮料，真正的重复次�
   const s=one(blockingA.replace('桌底下，陆静的鞋跟晃了两下。','叶舟把茶杯往她手边一推。'));
   const t=turn(12,blockingB.replace('桌子底下，她把脚尖往后挪了一寸。','他用热水壶里的热水把餐具烫了烫，递给了她。'));
   s.transcript.push(t);const cue=()=>sharedRecall(s,input).cues([npc()]).join('');assert.equal(cue(),'');
-  t.body+='\n叶舟把一杯咖啡递给她。';assert.match(cue(),/递饮料/);
+  t.body+='\n叶舟把一杯咖啡递给她。';assert.match(cue(),/取景参考/);assert.doesNotMatch(cue(),/递饮料/);
   s.transcript=[turn(11,'叶舟推开教室门。\n陆静放下书本。\n叶舟拿起手机。'),turn(19,'叶舟推开办公室的门。\n陆静把行李搁在地上。\n她低头看手机。')];
-  assert.match(cue(),/进门.*放随身物.*看手机/);
+  assert.match(cue(),/取景参考/);assert.doesNotMatch(cue(),/进门|放随身物|看手机/);
 });
 
 test('跨轮取景只看同一个已选现场人物的有效正文，不从私聊、旧版本、名单、引语、导演笔记或相隔场景拼画面',()=>{
@@ -424,7 +425,7 @@ test('同轮多个事件：无关键词重逢也能看见交接和回应；早�
   s.transcript[0].summary=more+last;
   for(let i=9;i<250;i++)s.transcript.push(turn(i,'一节寻常的练习课。'));
   const r=sharedRecall(s,input),d=r.directory().split('\n');assert.equal(d.length,3);
-  assert.match(r.project([npc()],[]).join(''),/红手套.*戴一会儿/);
+  assert.match(r.project([npc()]).join(''),/红手套.*戴一会儿/);
   assert.match(r.project([npc()],[d.find(l=>l.includes('行李')).split(' ')[0]]).join(''),/认领行李/);
   const v=sharedRecall(s,'陆静 伞').inspect('陆静');assert.match(v.lines[0],/雨伞/);assert.doesNotMatch(v.lines[0],/手套|行李/);
 });
@@ -541,4 +542,105 @@ test('同一轮多个标注按原文先后排列，后来的改期优先保留�
   recordShared(s,t,[pairItem(b,{进展:'改期'}),pairItem(a,{进展:'约定'}),pairItem(a,{人物:'李想',对方:'陆静',进展:'约定'})]);
   const v=pairView(s);assert.equal(t.sharedHistory.rows.length,2);assert.equal(hits(v,a),1);assert.ok(v.indexOf(a)<v.indexOf(b));
   assert.equal(pairView(s,'陆静和李想',[npc(0,'提及'),npc(1)]),'');
+});
+
+// 不带历史词的重逢。检索模型模拟按说话人判别；这不是要求算法从字面猜出答案。
+const dialogueCase=[
+  '叶舟问陆静：「那边怎么说？」','她捏着杯子。','屋外下雨了。',
+  '「两份都回了。」她说，「早场我请哥哥婉拒，晚场自己回的电话。」',
+  '叶舟把冰块推到一边。','陆静隔空点了点他：「那你心里真想接这个活？」',
+  '他脑子里又响起老师的「你肯定得去」。',
+  '「先别急。」叶舟没再拿课业搪塞，「他们真找不到人才有得谈。」',
+  '陆静心里觉得他已经松口了。','「我就当你肯了啊。」她笑了。',
+  '叶舟起身付了两杯茶的钱，陆静没跟他抢。',
+];
+const choices=[[3,'npc.0','自述'],[5,'npc.0','对话'],[7,'hero','条件'],[10,'scene','动作']];
+const reviewChoice=(directory,index,from,kind)=>{
+  const v=directory.split('\n').find(l=>l.endsWith('｜'+dialogueCase[index]));
+  assert.ok(v,'待判原文缺段：'+index);return {id:v.split(' ')[0],from,kind};
+};
+const rejectedTurn=()=>{
+  const s=one(dialogueCase.join('\n')),t=s.transcript[0];
+  recordShared(s,t,[item('不存在的旧事'),item('错误定位甲'),item('错误定位乙'),{人物:'不在档案'}]);
+  assert.equal(t.sharedAudit.state,'未采纳');assert.equal(t.sharedAudit.identity,1);return s;
+};
+test('全拒后检索独立阅读无姓名接话、否定和条件，保留整段与出处，不回填未选内容',()=>{
+  const s=rejectedTurn(),before=structuredClone(s),r=sharedRecall(s,input),d=r.sources();
+  assert.doesNotMatch(d,/老师的|已经松口|错误定位/);assert.match(d,/npc\.0\+hero 第8轮.*#4｜/);
+  const selected=choices.map(a=>reviewChoice(d,...a)),v=r.project([npc()],selected).join('\n');
+  for(const [n] of choices)assert.equal(hits(v,dialogueCase[n]),1);
+  assert.match(v,/陆静·本人自述/);assert.match(v,/叶舟·条件回应，未作承诺/);assert.match(v,/原文非空段11/);
+  assert.doesNotMatch(v,/我就当你肯|冰块|已经松口|肯定得去/);assert.deepEqual(s,before);
+  assert.deepEqual(r.project([npc()],[]),[]);assert.deepEqual(r.project([npc(0,'提及')],selected),[]);
+  const wrong={...selected[0],from:'npc.1',text:'捏造关系'};
+  for(const m of [wrong,selected[0].id,{id:'r.97',from:'npc.0',kind:'自述'},{...selected[0],kind:'承诺'},null])assert.deepEqual(r.project([npc()],[m]),[]);
+  assert.deepEqual(r.project([npc(1)],selected),[]);assert.deepEqual(r.project([],selected),[]);
+  const note=r.project([npc()],[{...selected[0],text:'捏造关系'},{...selected[0]}]).join('');
+  assert.equal(hits(note,dialogueCase[3]),1);assert.doesNotMatch(note,/捏造关系/);
+});
+test('选材服从空选、有效版本、身份、双人和硬分界；只查原文无待判全文落盘',()=>{
+  const cases=[s=>recordShared(s,s.transcript[0],[]),s=>s.npcs.push({姓名:'陆静'}),s=>s.transcript[0].simulationTurnComplete=false,
+    s=>s.transcript[0].excludeFromContext=true,s=>s.transcript[0].phoneEventsBodyHash='stale',s=>s.transcript[0].sharedAudit.accepted=1];
+  for(const mutate of cases){const s=rejectedTurn();mutate(s);assert.equal(sharedRecall(s,input).sources(),'');}
+  const {s,t}=partial();assert.doesNotMatch(sharedRecall(s,input).sources(),/桂花糕/);
+  assert.match(sharedRecall(s,input).sources(),/书店/);t.textVersion='other';assert.equal(sharedRecall(s,input).sources(),'');
+  for(const barrier of ['另一边。',':::wechat\n联系人|陆静\n陆静|等我\n:::','<think>等我</think>','李想推门。','叶舟在草稿里写道：','13800000000']){
+    const v=one('陆静在河岸。\n'+barrier+'\n「没问题。」\n叶舟点了点头。');assert.equal(sharedRecall(v,input).sources(),'',barrier);
+  }
+  const v=one('陆静睁开眼睛。\n「可以明天再来。」\n李想停住手。'),r=sharedRecall(v,'陆静与李想');
+  const row=r.sources().split('\n').find(x=>x.includes('可以明天'));assert.match(row,/npc\.0\+npc\.1/);
+  const ids=[{id:row.split(' ')[0],kind:'对话',from:'npc.1'}];
+  for (const only of [[npc(1)],[npc()],[npc(),npc(1,'提及')]])assert.deepEqual(r.project(only,ids),[]);
+  assert.match(r.project([npc(),npc(1)],ids).join(''),/陆静↔李想.*李想·对话/);
+  assert.deepEqual(r.project([npc(),npc(1)],[{...ids[0],from:'hero'}]),[]);
+});
+test('近文条件提示不复写台词，不收私语、模型评语、伪造出处、无权角色或已排除原文',()=>{
+  const s=rejectedTurn(),a=s.transcript[0],source={npc:'npc.0',kind:'条件',seq:8,quote:'真找不到人才有得谈',note:'已决定'};
+  const view=(payload,cast=[npc()])=>sharedRecall(s,input,{recent:[a]}).cues(cast,{...source,...payload}).join('');
+  assert.match(view({}),/第8轮.*第8段.*前提.*玩家作主/);assert.doesNotMatch(view({}),/真找不到|已决定/);
+  assert.equal(sharedRecall(s,input,{originals:[a]}).sources(),'');
+  for(const change of [{npc:'npc.1'},{kind:'兑现'},{seq:7},{quote:'不存在的对白'},{quote:'你肯定得去'}])assert.equal(view(change),'');
+  assert.equal(view({},[npc(0,'提及')]),'');a.excludeFromContext=true;assert.equal(view({}),'');
+});
+test('240 轮冷归档实际生成和整轮重发：一次检索选原文，明确空不降级，模型槽不额外调用',async t=>{
+  const seen=[];let empty=false;
+  const {s,e}=await host(t,{answer:r=>{
+    const msg=r.messages.find(m=>m.role==='user').content.map(c=>c.text).join('');
+    const d=msg.split('【待判原文').at(-1);seen.push(d);
+    return {ids:['npc.0'],tiers:{'npc.0':'现场'},memories:empty?[]:choices.map(a=>reviewChoice(d,...a))};
+  }});
+  extended(s,240);Object.assign(s.transcript[1],rejectedTurn().transcript[0],{seq:0});
+  const store=createHistoryStorage({read:async k=>JSON.parse(e.files.get(k)),write:async(k,v)=>e.files.set(k,JSON.stringify(v)),directory:'memory/'});
+  const packed=await store.prepare(s,gameId);assert.ok(packed._historyArchive.count>400);e.seed(gameId,packed);
+  await e.call('generateStory',{gameId,input});empty=true;await e.call('regenFrom',{gameId,seq:241});
+  assert.deepEqual([pick,story,settle].map(f=>e.requests.filter(f).length),[2,2,2]);assert.equal(seen.length,2);
+  for(const d of seen){assert.ok(d.length<5900);assert.match(d,/两份都回了/);assert.doesNotMatch(d,/肯定得去|松口了|未公开/);}
+  const [a,b]=e.requests.filter(story);for(const [n] of choices)assert.equal(hits(a.system,dialogueCase[n]),1);
+  assert.doesNotMatch(b.system,/两份都回了|真找不到人才有得谈|待判原文/);assert.match(a.system,/旁白也不替他在心里选定/);
+  assert.match(a.system,/各从自己的亲历/);assert.match(a.system,/转发者、原作者/);assert.match(a.system,/不同次不能互借/);
+  assert.match(e.requests.find(pick).system,/提问当自白/);assert.match(e.requests.find(settle).system,/小结、当前状态和关系备注.*玩家确认/);
+  assert.match(e.api.summaryRules({}),/转告发生在今天/);
+  const audit=(await e.api.loadState(gameId)).transcript[1].sharedAudit;assert.equal(audit.state,'未采纳');assert.equal(audit.accepted,0);
+});
+
+test('同场重现双方也不能把另起一段的内心、短信、未发草稿倒挂给他们；待判和目录均不泄露',()=>{
+  for (const entry of ['她给李想发了一条私信。','她在心里说：','她写在草稿里：','她打开短信：']) {
+    const s=one(meal+'\n'+entry+'\n「蓝色袋子放在老地方。」\n叶舟和陆静又叫了一壶茶。');
+    const r=sharedRecall(s,input);assert.doesNotMatch(r.sources()+r.directory(),/蓝色袋子/);
+  }
+  const s=one('叶舟和陆静打了个招呼。');s.transcript=[];
+  for(let i=0;i<240;i++)s.transcript.push(turn(i,dialogueCase.join('\n')));
+  const r=sharedRecall(s,input),v=r.sources();assert.ok(v.length<=5600 && v.split('\n').length<=44);
+  assert.ok(v.includes(dialogueCase[7]));assert.equal(v,r.sources());
+});
+
+test('只有刚见面的近文，检索也能标出条件；不向用户输入、结算请求或正文注入模型写的自由文本',async t=>{
+  const opts={answer:{ids:['npc.0'],tiers:{'npc.0':'现场'},memories:[],boundary:{npc:'npc.0',seq:0,kind:'条件',quote:'真找不到人才有得谈',note:'不应复制的检索推断'}}};
+  const {s,e}=await host(t,opts);extended(s,0);s.transcript[1].body=dialogueCase.join('\n');
+  const go='先走两步。';await e.api.runTurn(s,go,go,{gameId});
+  const request=e.requests.find(pick);assert.match(request.system,/boundary/);assert.match(JSON.stringify(request.messages),/第0轮·叙事/);
+  const sys=e.requests.find(story).system;assert.match(sys,/第0轮.*第8段.*前提/);assert.equal(hits(sys,dialogueCase[7]),1);
+  assert.doesNotMatch(sys,/不应复制的检索推断/);assert.doesNotMatch(JSON.stringify(e.requests.find(settle)),/检索提示·第0轮/);
+  const sent=s.transcript.at(-2);assert.equal(sent.body,go);assert.equal(sent.sent??sent.body,go);
+  assert.ok(sent.ctx.text.includes('未定的重大选择'));
 });
