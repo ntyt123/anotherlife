@@ -138,9 +138,20 @@ function reloadEvent(stored,body,p,hero,people) {
   const v=checkedEvent(body,row,p,hero,people,full);
   if (v && v.quote===stored.quote && !!peer===!!v.peer) return v;
 }
+// 审计只描述最后一次交卷。坏答复不会抹掉上次通过的原句，也不应改变它们的补查范围。
+function partiallyCovered(t) {
+  const a=t.sharedAudit,n=list(t.sharedHistory?.rows).length;
+  if (!a || !n || n>8) return false;
+  if (a.retainedPartial===true && a.accepted===0) return ['未完整结算','未提交','格式错误','主角未识别','未采纳'].includes(a.state);
+  const rejected=[a.location??0,a.evidence??0,a.duplicate??0];
+  return a.state==='部分采纳' && a.accepted===n && !a.identity && Number.isSafeInteger(a.submitted) &&
+    rejected.every(k=>Number.isSafeInteger(k) && k>=0) && (a.location>0 || a.evidence>0) &&
+    n+rejected.reduce((v,k)=>v+k,0)===Math.min(8,a.submitted);
+}
 export function recordShared(s,turn,items,submitted,skipped='') {
   if (!text(turn.body)) return;
   const audit={state:'',accepted:0,submitted:Array.isArray(items)?items.length:0};
+  if (partiallyCovered(turn)) audit.retainedPartial=true;
   turn.sharedAudit=audit;
   if (skipped || !Array.isArray(items)) {
     audit.state=skipped?'未完整结算':items===undefined?'未提交':'格式错误';return;
@@ -162,7 +173,10 @@ export function recordShared(s,turn,items,submitted,skipped='') {
   audit.accepted=rows.length;
   audit.state=!items.length?'明确为空':rows.length===items.length?'已采纳':rows.length?'部分采纳':'未采纳';
   // 坏答复不抹旧记录；明确空不会以猜测填充。旧正文仍能按需核对。
-  if (rows.length || !items.length) turn.sharedHistory={hero,version:text(turn.textVersion),hash:storyPhoneBodyHash(turn.body),rows};
+  if (rows.length || !items.length) {
+    delete audit.retainedPartial;
+    turn.sharedHistory={hero,version:text(turn.textVersion),hash:storyPhoneBodyHash(turn.body),rows};
+  }
 }
 
 const exchange = /一(?:起|同|块儿)|两人|俩人|相(?:视|约|遇)|碰头|见面|道别|递给|交给|接过|约好|击掌|握手|拥抱|并排|同行|挽着|分给|拉着|牵着|互相|对方/;
@@ -385,12 +399,35 @@ function answeredAction(rows,p,hero) {
   }
   return false;
 }
-function timelineFor(s,p,hero,ledger,skip,originals,query,people,linesFor,peer) {
+// 绝不复用被拒的事件类型、知情者或引文。标注段作分界，不能再充当邻段的说话人。
+// 旧档的宽窗口只负责找候选；补查须另有同句直接动作或紧邻的双方对话。
+function independentLines(lines,checked) {
+  const covered=new Set(checked.map(x=>x.quote));
+  return lines.map(v=>covered.has(v) || /传闻|据说|未必|也许|可能会|或许|只是猜|如果|假如|没(?:有)?碰头|前些天|前几天|那时候|将会|会(?:再|一起|一同|去|见面)/.test(narration(v))?':::隔开':v);
+}
+function independentPassages(lines,p,hero,people) {
+  const protagonist=personRef(people,hero,hero),actors=[...people,protagonist];
+  const kept=new Set(),plain=lines.map(narration);
+  const speaker=(i,who)=>inPerson(lines[i]) && speech.test(lines[i]) && mentions(who,plain[i]) &&
+    !actors.some(q=>q!==who && mentions(q,plain[i])) && !cut.test(plain[i]) && !negatedInteraction.test(plain[i]);
+  const rows=legacyPassages(lines,p,hero,people);
+  for(const {i,pair} of rows) {
+    if (pair && directPair(plain[i],p,protagonist,'',people,'现场','参与')) kept.add(i);
+    if (i && (speaker(i-1,p) && speaker(i,protagonist) || speaker(i-1,protagonist) && speaker(i,p))) {
+      kept.add(i-1);kept.add(i);
+    }
+  }
+  return rows.filter(r=>kept.has(r.i));
+}
+const missingHistory=t=>!t.sharedHistory && (t.sharedAudit?.accepted || t.sharedAudit?.retainedPartial ||
+  ['明确为空','部分采纳','已采纳'].includes(t.sharedAudit?.state));
+function timelineFor(s,p,hero,ledger,skip,originals,query,people,linesFor,peer,verified) {
   const result=[];
   for (const t of list(s.transcript)) {
     if (t?.role!=='assistant' || t.seq==null || !Number.isSafeInteger(Number(t.seq)) || Number(t.seq)<0 ||
         isExcludedFromContext(t) || t.simulationTurnComplete===false || originals.has(Number(t.seq)) || !text(t.body)) continue;
     const seq=Number(t.seq),body=t.body,source=t.sharedHistory;
+    if (missingHistory(t)) continue;
     if(!mentions(p,body) && !list(source?.rows).some(r=>r?.id && r.id===p.id)) continue;
     if (peer && !mentions(peer,body)) continue;
     const add=(rows,mode,kind,origin,when='',place='',meta={})=>{
@@ -406,7 +443,9 @@ function timelineFor(s,p,hero,ledger,skip,originals,query,people,linesFor,peer) 
         }
         const concrete=r.quote.match(/[零〇一二三四五六七八九十百千万两\d]+(?:[年月日号点时分次回位名个只本张碗件枚块瓶盘双盒条公里元岁天]|小时)/gu);
         r.change=mode==='远程' && /说好|约好|见面|碰头|改期|改到|取消|还给|不用来|不去了|见一面|留给|到时|等你/.test(r.quote);
-        r.rank=(r.pair?6:0)+Math.min(16,shared.size)+(r.pair && exchange.test(narration(r.quote))?3:0)
+        // 本轮有多项取舍时，优先保留逐项说明及待定条件，而不是只取笼统合称。
+        r.distinct=!!source && mode==='旧文' && /另[一有]|其余|至于|分别/.test(r.quote) && /再看|待定|回绝|拒绝|推掉|没定|还没|答应|再说|考虑/.test(r.quote);
+        r.rank=(r.distinct?20:0)+(r.pair?6:0)+Math.min(16,shared.size)+(r.pair && exchange.test(narration(r.quote))?3:0)
           +(r.change?10:0)+Math.min(5,concrete?.length||0);
       }
       rows.sort((a,b)=>b.score-a.score || b.rank-a.rank || (b.i||0)-(a.i||0));
@@ -417,21 +456,21 @@ function timelineFor(s,p,hero,ledger,skip,originals,query,people,linesFor,peer) 
       const answered=Number(gesture && answeredAction(rows,p,hero));
       const weight=rows[0].rank+(gesture?8:0)+(rows.length>1?3:0);
       const offset=mode==='远程' && origin==='私聊原文'?0:body.indexOf(rows[0].quote);
-      result.push({p,peer,seq,period,when,place,origin,mode,kind,score,density,rows,gesture,answered,weight,offset,...meta,year:period.match(/\d{4}/g)?.at(-1)||period.slice(0,4)});
+      result.push({p,peer,seq,period,when,place,origin,mode,kind,score,density,rows,gesture,answered,weight,offset,supplement:!!source && mode==='旧文',...meta,year:period.match(/\d{4}/g)?.at(-1)||period.slice(0,4)});
     };
+    let lines;
     if (source) {
-      // 有新协议则以本轮标注为界；空名单、版本变化、改名或同名冲突不降级成猜测。
-      if (source.hero!==hero || (source.version && source.version!==t.textVersion) || source.hash!==storyPhoneBodyHash(body)) continue;
-      for(const stored of list(source.rows).slice(0,8)) {
-        if (!stored) continue;
-        const actor=matches(stored,p)?p:peer && matches(stored,peer)?peer:null;
-        if (!actor || (peer?!matches(stored.peer,actor===p?peer:p):!!stored.peer)) continue;
-        const checked=reloadEvent(stored,body,actor,hero,people);
-        if (checked) add([{quote:checked.quote}],checked.mode,checked.kind,'当轮标注',checked.when,'',
+      const valid=verified(t);
+      if (!valid) continue;
+      for(const checked of valid.events) {
+        const actor=matches(checked,p)?p:peer && matches(checked,peer)?peer:null;
+        if (!actor || (peer?!matches(checked.peer,actor===p?peer:p):!!checked.peer)) continue;
+        add([{quote:checked.quote}],checked.mode,checked.kind,'当轮标注',checked.when,'',
           {speaker:actor.name,how:checked.how,witness:checked.witness?.name});
       }
-    } else {
-      const lines=linesFor(t);
+      lines=valid.supplement;
+    } else lines=linesFor(t);
+    if (lines) {
       if (peer) {
         for (const [i,quote] of lines.entries()) {
           if (!inPerson(quote) || !mentions(p,quote) || !mentions(peer,quote)) continue;
@@ -441,8 +480,9 @@ function timelineFor(s,p,hero,ledger,skip,originals,query,people,linesFor,peer) 
         }
       } else {
         if (nameMention(body,hero)) {
-          const place=venue(t);
-          for (const batch of episodes(legacyPassages(lines,p,hero,people),lines)) add(batch,'旧文','','原文线索','',place);
+          const place=source?'':venue(t);
+          const rows=source?independentPassages(lines,p,hero,people):legacyPassages(lines,p,hero,people);
+          for (const batch of episodes(rows,lines)) add(batch,'旧文','','原文线索','',place);
         }
         for (const [i,quote] of lines.entries()) {
           if (ownsDecision(lines,i,p,hero,people)) add([{i,quote}],'个人','决定','原文线索');
@@ -502,9 +542,12 @@ function material(groups,selected) {
   // 不把余下的召回目录也塞进正文。仅当模型没选时，才用不同年份或渠道的少量短线索补位。
   const baseline=groups.map(g=>{
     const recent=[...g].sort(byRecency),local=recent.find(physicalEvent);
-    const other=local && recent.find(x=>x!==local && physicalEvent(x) && x.seq===local.seq && (x.gesture!==local.gesture || x.kind!==local.kind));
+    const same=local?recent.filter(x=>x!==local && physicalEvent(x) && x.seq===local.seq):[];
+    // 互补优先于重复命中：逐项答复、核过的原句和另一次动作，不强推同轮笼统说法。
+    const other=same.find(x=>x.rows.some(r=>r.distinct)) || same.find(x=>x.supplement!==local.supplement) ||
+      same.find(x=>x.gesture!==local.gesture || x.kind!==local.kind) || same[0];
     return [g.find(x=>x.score>0),local||g[0],latest(recent,progress),latest(recent,x=>x.mode==='个人'),
-      other || local && recent.find(x=>x!==local && physicalEvent(x) && x.seq===local.seq)];
+      other];
   });
   const first=[...alternate(baseline)].filter(Boolean);
   const extras=groups.flatMap(g=>{
@@ -527,7 +570,7 @@ function material(groups,selected) {
     const room=budget-Math.min(5,queue.length-i-1)*150;
     const prefix=label(x)+'｜';
     // 决定、约定和告知不裁掉句尾的否定、条件与代价。空间不够就跳过，避免断章取义。
-    let v=prefix+((x.kind || x.how || x.peer)?x.rows[0].quote:short(x.rows[0].quote));
+    let v=prefix+((x.kind || x.how || x.peer || x.supplement)?x.rows[0].quote:short(x.rows[0].quote));
     if (expanded<4 && (first.includes(x) || selected.includes(x) || x.score>0)) {
       const longer=prefix+details(x).join(' […] ');
       if (longer.length<room) {v=longer;expanded++;}
@@ -552,7 +595,46 @@ function latestAudit(s) {
   const stats=state?state+'，提交 '+count('submitted')+'，采纳 '+count('accepted')+'。'+
     [['identity','身份或出场不符'],['location','原句未定位或不安全'],['evidence','互动或归属证据不足'],['duplicate','重复']]
       .filter(([k])=>count(k)).map(([k,title])=>title+' '+count(k)+'。').join('')+(count('submitted')>8?'超出八条上限。':''):'';
-  return prefix+stats+(r?'保留标注 '+list(r.rows).length+' 条，按身份复核。':'未存标注，按旧文线索核对。');
+  if (missingHistory(t)) return prefix+stats+'缺少原有标注，不作推断。';
+  return prefix+stats+(r?'保留标注 '+list(r.rows).length+' 条，按身份复核。':'未存标注，按旧文线索核对。')+
+    (partiallyCovered(t)?'通过复核后可另列独立原文线索，不计入采纳数。':'');
+}
+
+// 只识别反复出现的取景次序，不统计偏好部位的强度，不返回旧细节或增补剧情事实。
+// 三个不同镜头要在同一短窗口依次出现，第二个动作要落在本人的段落里。
+const shots=[
+  ['选座',/(?:靠窗|靠墙|角落|最里(?:侧|头|边|面)|背对过道).{0,18}(?:位|桌|座|椅|凳|窗)|(?:占|挑|选|钻进|坐).{0,10}(?:靠窗|靠墙|角落|最里)/],
+  ['整理衣帽',/(?:摘|取|脱|理|整|挽|捋|拉|拢|卷).{0,8}(?:帽|衣领|袖口|衣摆|外套|围巾|碎发|头发)|(?:帽|外套|围巾|衣领|袖口|衣摆).{0,5}(?:摘|取|脱|拉|拢|卷|捋)/],
+  ['桌下近景',/(?:桌[子面板]?底?下|桌底|卡座底下).{0,50}[脚鞋袜腿踝膝]|[脚鞋袜腿踝膝].{0,35}(?:桌[子面板]?底?下|桌底|卡座底下)/],
+  ['进门',/(?:推开|拉开|推门|走进|跨进|迈进|一进).{0,7}(?:门|屋|房间|教室|办公室)/],
+  ['放随身物',/(?:包|行李|书本|提袋).{0,12}(?:搁|放|挂|丢|塞)|(?:放下|搁下|扔下).{0,5}(?:包|行李|书本|提袋)/],
+  ['递饮料',/(?:茶杯|水杯|饮料|咖啡|杯子|矿泉水|热水(?!壶)|茶水)(?:往.{1,6}(?:边|前|里))?(?:轻轻|慢慢|一|就|又|直接|顺手){0,2}(?:递|推|塞|送到)|(?:递给|递了|递来|推来).{0,10}(?:茶|水|咖啡|饮料|杯)/],
+  ['看手机',/(?:掏出|摸出|拿起|低头看|点亮|解锁|瞥了).{0,6}(?:手机|屏幕)/],
+];
+function repeatedShots(lines,p,hero,seen,found) {
+  let window=[];
+  for (const [i,line] of lines.entries()) {
+    const v=narration(line);
+    if (card.test(line) || cut.test(v) || ownershipBreak.test(v) || /分开后|走后|转场/.test(v)) {window=[];continue;}
+    if (!inPerson(line) || negatedInteraction.test(v)) continue;
+    window=window.filter(x=>i-x.i<=12);
+    const actor=mentions(p,v),player=nameMention(v,hero);
+    const current=shots.flatMap(([kind,re])=>{const at=v.search(re);return at<0?[]:[{i,at,kind,actor,player}];});
+    for (const x of current.sort((a,b)=>a.at-b.at)) {
+      for (const [j,mid] of window.entries()) {
+        if (!mid.actor || mid.kind===x.kind) continue;
+        for (const start of window.slice(0,j)) {
+          if (start.kind===mid.kind || start.kind===x.kind || ![start,mid,x].some(y=>y.player)) continue;
+          const key=[start.kind,mid.kind,x.kind].join('→');
+          if (seen.has(key)) return key;
+          found.add(key);
+        }
+      }
+      window.push(x);
+      if (window.length>12) window.shift();
+    }
+  }
+  return '';
 }
 
 // 一次请求内惰性重建。只向原检索槽送有限目录；没有跨局缓存、全档改写或额外调用。
@@ -574,11 +656,47 @@ export function sharedRecall(s,input,history={},bridge={}) {
     if (!parsed.has(t)) parsed.set(t,segments(t.body));
     return parsed.get(t);
   }
+  // 同轮跨人物/配对仅复核一次。空标注和有任何失效行的存档均不走推断补查。
+  const checkedTurns=new Map();
+  function verified(t) {
+    if (checkedTurns.has(t)) return checkedTurns.get(t);
+    const src=t.sharedHistory;
+    checkedTurns.set(t,null);
+    if (!src || src.hero!==hero || (src.version && src.version!==t.textVersion) || src.hash!==storyPhoneBodyHash(t.body)) return null;
+    const events=[];
+    for (const row of list(src.rows).slice(0,8)) {
+      if (!row || typeof row!=='object') continue;
+      const actor=people.find(p=>matches(row,p));
+      const checked=actor && reloadEvent(row,t.body,actor,hero,people);
+      if (checked) events.push(checked);
+    }
+    const allowSupplement=partiallyCovered(t) && events.length===src.rows.length && src.version===text(t.textVersion);
+    const value={events,supplement:allowSupplement?independentLines(linesFor(t),events):null};
+    checkedTurns.set(t,value);return value;
+  }
   function rows(p,peer) {
     const key=p.key+(peer?'|'+peer.key:'');
     if (!pool.has(key)) pool.set(key,hero?priorities(timelineFor(s,p,hero,ledger,skip,originals,
-      terms(input,peer?[p,peer]:[p],hero),people,linesFor,peer)):[]);
+      terms(input,peer?[p,peer]:[p],hero),people,linesFor,peer,verified)):[]);
     return pool.get(key);
+  }
+  function availableFor(picked) {
+    const eligible=new Set(picked.filter(e=>e.tier!=='提及' && /^npc\.\d+$/.test(e.id)).map(e=>e.id));
+    return [...new Set([...participants,...people])].filter(p=>eligible.has(p.key)).slice(0,4);
+  }
+  function motif(p) {
+    const seen=new Set(),seqs=new Set();
+    for (const t of list(s.transcript).slice(-160).reverse()) {
+      if (t?.role!=='assistant' || !Number.isSafeInteger(t.seq) || t.seq<0 || seqs.has(t.seq) ||
+          isExcludedFromContext(t) || t.simulationTurnComplete===false || missingHistory(t) ||
+          !text(t.body) || !mentions(p,t.body) || !nameMention(t.body,hero)) continue;
+      if (t.sharedHistory && !verified(t)?.events.some(x=>matches(x,p) && x.mode==='现场' && !x.peer)) continue;
+      seqs.add(t.seq);
+      const found=new Set(),repeat=repeatedShots(linesFor(t),p,hero,seen,found);
+      if (repeat) return repeat;
+      for (const key of found) seen.add(key);
+    }
+    return '';
   }
   // 仅按本次至多四名相关人物查交集，不预建全世界关系网。
   function groups(persons) {
@@ -598,9 +716,29 @@ export function sharedRecall(s,input,history={},bridge={}) {
       }
       return lines.join('\n');
     },
+    // 近期原文已完整附带，不重复引文。只提示来源的边界；私聊本身不能证明同轮在场。
+    cues(picked) {
+      const cues=[];
+      if (!hero) return cues;
+      const eligible=availableFor(picked).filter(p=>p.name.length<=16 && safe(p.name) && !/[\r\n]/.test(p.name));
+      const visible=list(history.originals||history.recent).filter(t=>t?.role==='assistant' && Number.isSafeInteger(t.seq) &&
+        t.seq>=0 && !isExcludedFromContext(t) && t.simulationTurnComplete!==false && text(t.body) && ledger.has(t.seq)).reverse();
+      for (const p of eligible) {
+        const t=visible.find(t=>oldMessages(s,t,p,hero,ledger,new Set()).length);
+        if (!t) continue;
+        cues.push('第'+t.seq+'轮，'+p.name+'与主角的私聊只传递收发内容；同轮别处的见闻、玩笑和想法须另有来源。');
+        break;
+      }
+      for (const p of eligible) {
+        if (!picked.some(x=>x.id===p.key && x.tier==='现场')) continue;
+        const repeat=motif(p);if (!repeat) continue;
+        cues.push('取景参考：'+p.name+'的旧场面多次用过「'+repeat+'」。遇到类似场景可换跟随的动作，偏好照写，不必复刻次序。');
+        break;
+      }
+      return cues;
+    },
     project(picked,ids) {
-      const eligible=new Set(picked.filter(e=>e.tier!=='提及' && /^npc\.\d+$/.test(e.id)).map(e=>e.id));
-      const available=[...new Set([...participants,...people])].filter(p=>eligible.has(p.key)).slice(0,4);
+      const available=availableFor(picked);
       const selected=new Set();
       for(const id of list(ids)) {
         const x=catalog.get(id);if(x && available.includes(x.p) && (!x.peer || available.includes(x.peer)))selected.add(x);

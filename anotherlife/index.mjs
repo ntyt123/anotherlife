@@ -4759,6 +4759,32 @@ function guessSockStrength(txt, scent, seed) {
   return null;
 }
 
+  function incomeMonth(value) {
+    const match = String(value || '').match(/(\d{1,6})\s*年\s*(\d{1,2})\s*月/);
+    if (!match || +match[2] < 1 || +match[2] > 12) return null;
+    return Number(match[1]) * 12 + Number(match[2]) - 1;
+  }
+
+  // 首算和重算共用。模拟局的余额与游标保留已确认账（含手动月结、经营及奖励），
+  // 只补到新落点尚未结过的月份。游标交给 recordSettlementTimers 记同轮逆向差分。
+  function applyMonthly(s, update, diffs) {
+    if (s.simulation?.enabled) {
+      const month = incomeMonth(s.world?.当前日期时间);
+      if (month == null) return;
+      const last = Number(s._收支结算月);
+      if (update.resetIncomeBaseline === true || (Number.isFinite(last) && Math.abs(month - last) > MONTHLY_MAX)) {
+        s._收支结算月 = month;
+        return;
+      }
+    }
+    const monthly = settleMonthly(s);
+    if (!monthly) return;
+    const p = s.protagonist ||= {};
+    diffs.push(engineDiff(['protagonist', '金钱'], p.金钱, monthly.next, 'monthly'));
+    p.金钱 = monthly.next;
+    s._收支结算月 = monthly.curMonth;
+  }
+
   function settleMonthly(s) {
     try {
       const w = s.world || {};
@@ -6028,7 +6054,7 @@ const STYLE_NOTES_DEFAULT = [
     return keys;
   }
 
-  function assembleContext(s, picked, skills, shared) {
+  function assembleContext(s, picked, skills, shared, cues) {
     const out = { 世界: {}, 主角: {}, 相关: [] };
     distinctStoryEntries(picked, WEAR_KEYS, skills).forEach((e) => {
       if (e.kind === 'world') out.世界[e.key] = e.value;
@@ -6042,6 +6068,7 @@ const STYLE_NOTES_DEFAULT = [
       const records = selectedFeelings(s,picked);
       if (records.length) out.情感原文记录 = records;
       if (shared?.length) out.人物往事 = shared;
+      if (cues?.length) out.承接校对 = cues;
     }
     return JSON.stringify(out, null, 2);
   }
@@ -6214,7 +6241,7 @@ let aiPickFail = '';
       fail: res ? '' : aiPickFail,
       via,
       ids: merged.map((e) => e.id),
-      text: (mem ? mem + '\n\n' : '') + assembleContext(s, merged, opts.skills, recall?.project(merged, res?.memories)),
+      text: (mem ? mem + '\n\n' : '') + assembleContext(s, merged, opts.skills, recall?.project(merged, res?.memories), recall?.cues(merged)),
     };
   }
 
@@ -6424,9 +6451,9 @@ let aiPickFail = '';
     '每条 15~40 字，必须具体到“做什么／去哪里／找谁／说什么”，禁止空话套话。八条之间要有实质差异，不要只是同一件事的不同说法。',
     // 实测：正文写「去甄嬛传剧组」，选项写成「抗战剧组」—— 同一轮里自相矛盾。
     // 原来的要求只管「具体」，没管「跟正文一致」，模型换个名词也不违规。
-    '**选项必须接着正文的事实走。** 正文里已经出现的专有名词 —— 哪个剧组、哪部戏、哪个人、哪个地方、哪件道具 —— 选项里要用同一个，不许换成一个新的。换了就是穿帮，不是新信息。',
+    '**选项必须接着正文的事实走。** 人名、地点、物件和事项沿用正文所指，从收尾状态往下走。已付款、已交付的事，不再列作前置动作。',
     '如果某条选项确实要引入正文没提过的东西，那是「提案」，写法上要露出来（「提议去…」「拐去…」「要不要试试…」），不能写成既成事实。',
-    '本轮正文已经写过的内容，不要再当作选项重复给出。',
+    '已完成的内容不要重复，未决定的仍由玩家选。',
     '路线提供不同的可选行动，不因文风预设人物态度、他人回应或关系进展。',
   ].join('\n');
 
@@ -6586,8 +6613,8 @@ let aiPickFail = '';
       '旧压力可以仍在，却不占据此刻。换视角不等于复盘职业履历；玩家点题、人物自然想起或确实受影响时照实写，否则可以只顾眼前的闲事。让困难和快乐各自成立，不强求苦中作乐或苦乐配对。',
       NARRATIVE_RULES,
       CURRENT_LOCATION_RULES,
-      '【承接与取景】熟悉的场所再出现，写这次有意思的变化；细写也可以只跟一件事走。感官细节跟着人物此刻在意的东西，不按上次的顺序巡看衣着、身体、桌面和环境。熟人能接半句话，不用轮流交代近况或给彼此讲常识。',
-      '回忆要对得上同一次经历中的人、物和地点；来源不同或拿不准就少说一层，不用熟悉的碎片补出具体往事。把本人决定、家人意见、由谁执行分开；每个日期对应自己的事，先后和数量有冲突就不替人物确认。',
+      '【承接与取景】熟悉的场所再出现，写这次有意思的变化。感官细节跟着此刻的兴趣走；同一处再细看，写动作、触感或视角的变化，不从头重列衣着和外形。熟人能接半句话，不用轮流交代近况或给彼此讲常识。',
+      '回忆须对得上同一次经历的人、物、地点和日期，不确定就少说一层。分清本人决定、家人意见和谁去办。并列的事逐件接续，一件已定不代表另一件也定了；后文说到「都、两件」先对照分项，除非另有进展。',
       '严格跟随世界观设定（时代、时间地点、社会规则、势力、风俗、叙事基调）。现实题材中出现的真实人物，其个人信息、性格、外貌须与现实一致。',
       '【能力与世界事实】能力表现以已确认的世界机制、经历、训练和资源为依据，不因主角身份自动全能，也不无视已明确的超凡设定或特殊能力。',
       '不要给院校、公司或行业虚构禁令制造冲突。规矩以当时的世界设定和事实为准，不能靠人物反复转述就坐实。',
@@ -6651,10 +6678,10 @@ let aiPickFail = '';
     if (history.text) head.push(history.text, '');
     // 在历史之后区分事实与本轮任务。
     if (history.text || history.memory) {
-      head.push('【前文怎么用】前文用来接续事实，不是本轮的写作模板。保留关系、未完的约定、实际后果、持续设定与玩家更正。过去的愿望不等于结果；已经执行完的临时视角、演法和篇幅要求不自动续用。玩家要接着写时，接上正在发生的事。');
-      head.push('同一件事在手机、人物资料和前情中出现多次，仍是一件事，出现次数不代表重要性。接住尚待兑现的事。见过一次不等于从那天起就有约；分别核对哪件事、谁和谁、约在何时，有无改期。');
-      head.push('旧事可以只影响眼下的选择。记得对方的习惯，做事时自然会有分别，不必交代是怎么记住的。笑话留给人物讲时，旁白不必抢先抖包袱。玩家点题、人物触景生情或旧事有了新意味时，回忆也可以写足。');
-      head.push('熟悉的物件和习惯可以再出现。换个人说同一个笑点、换件道具再证明同一种反差、换词重下同一评语，仍是重演。人物刚知道一件读者早已看过的事，写此人此刻的反应或后果，不必重讲原委。');
+      head.push('【前文怎么用】前文接续事实，不是写作模板。保留关系、约定、后果、持续设定与玩家更正。愿望不等于结果，临时视角、演法、篇幅不自动续用。接着写就接上正在发生的事。');
+      head.push('最近原文也只是作者所见。人物知情看亲历、收到的原话或明确转告；别处的私事和玩笑不能顺口说中。称呼先辨谁的家人、同事。同一件事只算一次，出现次数不代表重要性；见过不等于有约，核对双方、事项、约期和改动。');
+      head.push('旧事可以只影响眼下的选择。熟悉对方的习惯，照应就会不同。人物的笑话，旁白不必抢先说。玩家点题、触景生情或旧事有了新意味，回忆也可写足。');
+      head.push('熟悉的物件和习惯可以再现。换个人说同一个笑点、换件道具证明同一种反差、换词重下同一评语，仍是重演。人物刚知道读者看过的事，写此刻的反应或后果。');
     }
     head.push('');
     head.push(BLOCK_DEFAULTS.world);
@@ -6664,9 +6691,9 @@ let aiPickFail = '';
     head.push('若玩家要看的正是过程，就把它写足。把给定的言行和心理写活，不照抄指令。可以自然接续回应和有因果的意外，不擅自另起剧情或替玩家做重大决定。');
     head.push('慢写可以细看熟手如何找乐子、独处时手里的事怎样牵动念头，或感受怎样变化。动作已让人会意，不必再逐句解释心情；不靠添事、换场或拆碎惯常动作凑篇幅。');
     head.push('空档里人物照常生活，近况可以是今天才带来的消息。说到共同往事、旧话原句或主角已作的承诺，要有前文或玩家设定为据。熟人的默契也能从眼前的接话和照应里看出来。');
-    head.push('现实背景按当地日期和当时能得到的消息写，尊重设定中的分歧。赛果、路线、规章和确切数字有把握才落笔；拿不准就写人物亲历的见闻，不靠精确的背景消息撑年代感。');
-    head.push('先看清物件、方位和动作能否接上，一句话只留定稿，人物自己记错、改口另当别论。副词用在真有分别处，动作本身已有轻重、快慢，就让读者自己看出来，不必再担保它自然、真实。');
-    head.push('【现场与对白】有对白时，看说话人想说什么、以为对方知道多少。双方都懂的来历可以省，直接聊新变化，不专为读者把人名、日子和经过报齐。要解释、核对细节或一吐为快时，长话照说。玩家指定逐字保留的原话照录。');
+    head.push('现实背景按当地日期和当时消息写，尊重设定分歧。赛果、路线和数字有把握才写，旧文重复也未必准确。按钟面和消息时间算间隔；拿不准路线或耗时，就写亲历而不报细数。');
+    head.push('接住物件的去向、余量、方位和已经做完的动作；下文与选项都从变化后起步。一句话只留定稿，人物自己记错、改口除外。副词用在真有分别处，动作已有轻重快慢就让读者自己看。');
+    head.push('【现场与对白】有对白时，看说话人此刻想从对方那里得到什么、以为对方知道多少。双方都懂的事，说到一半对方就能接，直接谈新变化、追问或分歧，不为读者报齐旧经过。要解释、核对细节或一吐为快，长话照说。玩家指定逐字保留的原话照录。');
     head.push('有人随口一提，听的人凭自己的经历偏偏听出了门道。顺着这份回应，看对方下一句想接什么。兴致正浓，小事也值得聊下去，不必急着翻出旧话题；没人想接也不硬凑问答。认真话说到一半，留给人物自己听、想、岔开或说下去，不用旁白忙着打圆场。人物真要商量就商量，结尾不替行动选项报路，也可以停在事中。');
     head.push('');
     const toolMode = toolModeOf(s);
@@ -6986,7 +7013,7 @@ async function settleSystemPrompt(s, gameId, body, phoneBridge) {
       '  · **代表作品一律以世界观里的【当前日期时间】为准过滤**：只写当前日期**之前**已经发布／播出／发行的作品，**绝不许写未来的作品**；角色若是现实存在的艺人，也只用你在该日期之前已发布的真实作品（现在是 2000 年就不要写 2019 年的剧；现在是 2026 年才可能出现 2025 年的作品）。写成字符串数组，每项形如 `《星轨》（2018 · 电视剧）`；类型限 电视剧／电影／短剧／歌曲／专辑／综艺节目。',
       '- 世界观类型可填写贴合玩家设定的任意明确标签；现代、民国、古代、学院、末日或混合题材都可以。它只是展示风格与衣着参考，不是世界规则，不据它禁止人物能力、寿命变化或剧情。未知留空。',
       '- 世界观的其他字段（权力结构／货币与经济／阶层与身份／法律与秩序／超自然与力量体系／种族与物种／势力与组织／危险与生存压力／信息与传播／风俗禁忌与礼节）**平时不用动**，但剧情真的改变了它们（政变／改朝换代／战争／经济危机／新势力登场／法律修改／灾难）就更新对应字段。',
-      "- 金钱、收支初值已在解析阶段确认。所有轮次仅按本轮真实财务变化给新值，不按身份、职业或家世估算现金，不在开场重设余额。",
+      "- 金钱、收支初值已在解析阶段确认。所有轮次仅按本轮真实财务变化给新值，不按身份、职业或家世估算现金，不在开场重设余额。跨月固定收支由程序另算，金钱不预加月收入或预扣月支出；本轮其他已知交易照常结算。",
       "- 初始人物已在解析阶段建档并确认。开场不是资料初始化，不重新盘点家人、师友或同事，不因未出场重写档案；所有轮次只记录本轮真正发生的变化和本轮新登场的具名人物。",
       "- 初始实体资产、虚拟资产、住所、交通、事业、收支、债务与凭证都在开局解析中生成确认。正文结算不补初值，不为填空增加产业、股份、房产、现金或债务，只按本轮已发生的事实更新。",
       '- **建角色时人名一律照抄，不许自己改**：主角设定／备注（补充信息）／relationships 里已经写了名字的人，沿用原名建条目 —— 不要改名、不要补姓氏、不要按家族统一字辈去凑（设定写「罗婉」就一直是「罗婉」，不要因为主角子女叫「罗小满」就给她改成「罗小婉」）。只有设定里只给称呼、没给名字的，才按身份取一个普通名字。',
@@ -8079,21 +8106,7 @@ if (微博新条.length) {
           present = sceneNames(s,sp.body,isTruncated(settleRes?.finish) ? undefined : originalSettlement.sceneNpcs);
           dataWarnings.push(...dataIntegrityIssues(dataBefore, s, sp.body, diffs));
           dataWarnings.splice(0,dataWarnings.length,...reconcileNpcProfileIssues(s,reconcileWardrobeIssues(s,dataWarnings,sp.body)));
-          // 模型更新完变量后，顺带把「跨月的固定收支」结一次（它自己不会记这件事）
-          const dateMatch=String(s.world?.当前日期时间||'').match(/(\d{1,6})\s*年\s*(\d{1,2})\s*月/),currentMonth=dateMatch?Number(dateMatch[1])*12+Number(dateMatch[2])-1:null;
-        const resetBaseline=s.simulation?.enabled&&currentMonth!=null&&(sj.resetIncomeBaseline===true||(Number.isFinite(Number(s._收支结算月))&&Math.abs(currentMonth-Number(s._收支结算月))>MONTHLY_MAX));
-        if(resetBaseline)s._收支结算月=currentMonth;
-        const monthly=resetBaseline?null:settleMonthly(s);
-          if (monthly) {
-            const before = (s.protagonist || {}).金钱;
-            if (!s.protagonist) s.protagonist = {};
-            s.protagonist.金钱 = monthly.next;
-            s._收支结算月 = monthly.curMonth;
-            // 把这条也记进 diff（带上 from）：applyDiffs 已经跑过，它不会再自动快照，
-            // 重算这一轮时要靠 from 才能把金钱退回原值。
-            diffs.push(engineDiff(['protagonist', '金钱'], before, monthly.next, 'monthly'));
-          }
-          
+          applyMonthly(s, sj, diffs);
           await tickSettlementTime(s, sp.body, seq, present, diffs, scentTextBefore);
 
           // 粉丝：模型给「谁涨跌多少」，这里加总（只对开了「追踪粉丝」标记的角色）
@@ -8336,7 +8349,7 @@ if (微博新条.length) {
    * 要身体感受，并且明确禁止用概括词代替。模型不缺字数预算，
    * 缺的是这条禁令。
    */
-  const DECISION_MEMORY = '重要取舍保留谁自己作了什么决定、缘由或代价、告诉过谁；个人决定尚未告知的只属本人。别把支持者当决策者。计划、执行和完成分别对应各自日期，不能用相邻事项的时间替换。';
+  const DECISION_MEMORY = '重要取舍记谁自己作了什么决定、缘由或代价、告诉过谁；未告知的只属本人。别把支持者当决策者。计划、执行、完成各对其日期。逐项保留已定与待定；具体交代与合称冲突，未明确改口以分项为准。旧约重提不算新约，玩笑不替第三人答应。';
   function summaryRules(so) {
     const 句数 = Math.max(2, Number(so && so.段句数) || 10);
     return [
@@ -12789,6 +12802,7 @@ reg('rebuildSummaries', async ({ gameId }) => {
     const old = latest.diffs || [];
     if (old.some(d => !isSafePath(d?.path))) throw Error('旧差分路径异常，未发起重算');
     const oldClock = old.find(d => d.path.join('.') === 'world.当前日期时间');
+    const previousMonth = incomeMonth(s.world?.当前日期时间);
     const rewards = modern && old.some(d => d.path?.[0] === 'protagonist' && d.path[1] === '物品' &&
       Array.isArray(d.to) && d.to.some(row => row?.来历 === '系统奖励'));
     const fanOwners = (s.npcs || []).map(n => n?.actorId || n?.姓名);
@@ -12951,14 +12965,16 @@ reg('rebuildSummaries', async ({ gameId }) => {
     recordFeelings(s,latest,originalUser,sj.feelingEvidence);
     recordShared(s,latest,sj.sharedEvents,sj.sceneNpcs);
     repairPhone(diffs);
-    if (!modern) {
-      const monthly = settleMonthly(s);
-      if (monthly) {
-        diffs.push(engineDiff(['protagonist','金钱'], s.protagonist.金钱, monthly.next, 'monthly'));
-        s.protagonist.金钱 = monthly.next;
-        s._收支结算月 = monthly.curMonth;
-      }
+    if (modern && previousMonth != null && retained.some(d => d.by === 'monthly' && d.path.join('.') === 'protagonist.金钱') &&
+        !retained.some(d => d.path[0] === '_收支结算月')) {
+      // 早期或手动月结只有金钱差分。既已收付，不重复补到原落点；若随后跨月，
+      // 删轮仍应回到原轮前，而非只退到手动结算月。没有月款证据时不能据日期推断已付。
+      const cursor = Number(s._收支结算月), start = incomeMonth(baseline.world?.当前日期时间);
+      if (cursor === previousMonth && start != null && start < cursor) {
+        diffs.push(engineDiff(['_收支结算月'], start, cursor, 'runtime'));
+      } else if (!Number.isFinite(cursor) || cursor < previousMonth) s._收支结算月 = previousMonth;
     }
+    if (!modern || endTime !== undefined) applyMonthly(s, update, diffs);
     const present = sceneNames(s, latest.body, sj.sceneNpcs);
     await tickSettlementTime(s, latest.body, latest.seq, present, diffs, beforeScent);
     const fanRejected = diagnostics.some(d=>d.path?.[0]==='粉丝动态');

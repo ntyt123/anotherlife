@@ -251,6 +251,171 @@ const pairView=(s,q='陆静和李想又见面了。',picked=[npc(),npc(1)])=>sha
 const choice='陆静决定推掉演出，哪怕要退掉已经到手的定金。';
 const choiceItem={人物:'陆静',方式:'个人',进展:'决定',原文:choice};
 
+const question='叶舟抬头问她：「那两家约稿呢？」';
+const report='「书店的那家我已经回信拒绝了，另一家等暑假再看。」陆静点点头。';
+const response='「回信推得挺快。」叶舟笑着点头。';
+const exchangeBody=[question,report,response].join('\n');
+const partial=(extra=[])=>{
+  const s=one([meal,exchangeBody,...extra].join('\n')),t=s.transcript[0];
+  recordShared(s,t,[item(meal,'兑现'),item('原文里根本没有的承诺'),item(report,'取消','远程')]);
+  assert.equal(t.sharedAudit.state,'部分采纳');assert.equal(t.sharedAudit.accepted,1);
+  return {s,t};
+};
+
+test('部分采纳：保留已验原句，补取独立答复，不靠玩家点题，不把被拒标签或原句重复塞回',()=>{
+  const {s,t}=partial(),before=structuredClone(t);
+  const r=sharedRecall(s,input),d=r.directory(),v=recall(s);
+  for(const x of [r.inspect('陆静').lines.join('\n'),v,recall(s,'陆静 书店')]){
+    assert.match(x,/当轮标注.*兑现.*桂花糕/);assert.match(x,/原文线索.*另一家等暑假再看/);
+    assert.equal(hits(x,meal),1);assert.equal(hits(x,report),1);assert.doesNotMatch(x,/没有的承诺|取消|远程/);
+  }
+  assert.match(r.inspect('陆静').audit,/部分采纳.*另列独立原文线索.*不计入采纳数/);
+  assert.equal(hits(d,meal),1);assert.match(d,/书店/);assert.equal(hits(r.project([npc()],['m.0','m.1']).join(''),report),1);
+  assert.deepEqual(t,before);assert.equal(sharedRecall(s,input,{originals:[t]}).directory(),'');
+  assert.deepEqual(r.project([npc(0,'提及')],['m.0','m.1']),[]);
+});
+
+test('部分采纳仍不能推测草稿、旁人、传闻、未发生的交集或越过已采纳段接话',()=>{
+  const list=['叶舟没见到陆静，两人没能一起去码头。','陆静的父亲和叶舟一起去码头。',
+    '陆静听说叶舟和她一起上了报纸。','叶舟和陆静的朋友在码头握手。',
+    '陆静对叶舟的照片笑着说：「去码头」。','陆静看着叶舟的草稿，提到码头。',
+    '叶舟和陆静约好去码头的消息只是传闻。','叶舟和陆静在码头没有碰头。',
+    '叶舟和陆静会一起去码头。','前些天叶舟和陆静一起去码头。','叶舟和陆静也许会一起去码头。','陆静在心里对叶舟说：「去码头」。',
+    '<导演笔记>\n陆静和叶舟在码头见面。\n</导演笔记>',':::wechat\n陆静和叶舟一起划船。\n:::',
+    '「我在码头。」叶舟抬头问道。\n'+meal+'\n「码头。」陆静朝窗外点头。'];
+  for(const line of list){
+    const {s,t}=partial();t.body=line.includes(meal)?line:meal+'\n'+line;
+    recordShared(s,t,[item(meal),item('假的承诺')]);
+    const r=sharedRecall(s,'陆静 码头');assert.equal(r.inspect('陆静').count,1,line);assert.doesNotMatch(r.directory(),/码头|划船/);
+  }
+});
+
+test('不把有效空、全采纳、坏版本、坏归属、丢标注、排除或未完成当作可补查的旧轮',()=>{
+  for (const change of [({s,t})=>recordShared(s,t,[]),({s,t})=>recordShared(s,t,[item(meal)]),
+    ({t})=>t.sharedHistory.rows=[],({t})=>delete t.sharedHistory,({t})=>t.sharedHistory.rows[0].id='mismatch',
+    ({t})=>t.sharedHistory.rows[0].quote='被替换',({s})=>s.npcs[0].actorId='changed',({t})=>t.textVersion='edited',
+    ({t})=>t.body+='另一天。',({t})=>t.simulationTurnComplete=false,({t})=>t.excludeFromContext=true,
+    ({t})=>t.sharedAudit.identity=1,({t})=>t.sharedAudit.location=80,({t})=>t.sharedAudit.accepted=2,({t})=>t.sharedAudit.state='格式错误',({s})=>s.npcs.push({姓名:'陆静'})]) {
+    const x=partial();change(x);assert.doesNotMatch(recall(x.s),/书店/);assert.doesNotMatch(sharedRecall(x.s,input).directory(),/书店/);
+  }
+});
+
+test('同轮独立决定不公开，双人补查仍需直接互动和双人入选，已标注段不跨关系复用',()=>{
+  const {s,t}=partial([choice,pairNote]);
+  assert.match(recall(s),/仅本人视角.*定金/);assert.doesNotMatch(recall(s),/风筝/);
+  assert.match(pairView(s),/双方有互动依据.*蓝色风筝/);assert.doesNotMatch(sharedRecall(s,'').inspect('陆静','李想').lines.join(''),/定金|桂花糕/);
+  for (const pick of [[npc()],[npc(1),npc(0,'提及')]]) assert.doesNotMatch(pairView(s,'陆静与李想',pick),/风筝/);
+  recordShared(s,t,[pairItem(),item('无对应段落')]);assert.equal(hits(pairView(s),pairNote),1);assert.doesNotMatch(recall(s),/蓝色风筝/);
+  s.npcs[1].actorId='被替换';assert.equal(pairView(s),'');assert.doesNotMatch(recall(s),/桂花糕|书店|定金/);
+});
+
+test('重算遗漏或坏答复不丢上次补查资格；新有效结果取代它，明确空不再推测',()=>{
+  const {s,t}=partial();
+  for (const items of [undefined,{},[item('没有对应原句')]]) {
+    recordShared(s,t,items);assert.match(recall(s),/书店/);assert.equal(t.sharedHistory.rows.length,1);
+  }
+  recordShared(s,t,[item(meal)]);recordShared(s,t);assert.doesNotMatch(recall(s),/书店/);
+  recordShared(s,t,[]);recordShared(s,t);assert.equal(recall(s),'');
+});
+
+test('同轮逐项交代优先于笼统说法，关键词仍可选择其他场景的原文，不擅自改稿',()=>{
+  const joke='「我两个都回绝了。」陆静笑着向他晃了晃手里的风铃。';
+  const {s,t}=partial(['次日清晨。',question,joke,response]);t.summary=joke;
+  const v=recall(s);assert.match(v,/另一家等暑假再看/);assert.match(v,/桂花糕/);assert.doesNotMatch(v,/两个都回绝/);
+  const asked=recall(s,'陆静 风铃');assert.match(asked,/两个都回绝/);assert.match(asked,/另一家等暑假再看/);
+  assert.match(t.body,/两个都回绝/);
+});
+
+test('部分标注进入冷档，240 轮后选人、正文和核对一致，不新增调用',async t=>{
+  const {s,e}=await host(t);extended(s,240);const a=s.transcript[1];
+  a.body=meal+'\n'+exchangeBody;recordShared(s,a,[item(meal,'兑现'),item('未能定位')]);
+  const storage=createHistoryStorage({read:async k=>JSON.parse(e.files.get(k)),write:async(k,v)=>e.files.set(k,JSON.stringify(v)),directory:'memory/'});
+  const packed=await storage.prepare(s,gameId);e.seed(gameId,packed);assert.ok(packed._historyArchive.count>400);
+  const chk=await e.call('inspectSharedHistory',{gameId,actor:'陆静',query:'书店'});assert.match(chk.lines[0],/书店/);
+  const z=await e.api.loadState(gameId);await e.api.runTurn(z,input,input,{gameId});assert.equal(e.requests.length,3);
+  assert.match(JSON.stringify(e.requests.find(pick)),/书店/);const sys=e.requests.find(story).system;
+  assert.equal(hits(sys,report),1);assert.equal(hits(sys,meal),1);assert.match(z.transcript.at(-2).ctx.text,/另一家等暑假再看/);
+});
+
+const blockingA='叶舟选了个靠窗的座位。\n陆静把遮阳帽摘下来，和叶舟一起坐下。\n桌底下，陆静的鞋跟晃了两下。';
+const blockingB='陆静挑了最里头的一桌。\n陆静摘下棒球帽，递给叶舟一份新菜单。\n桌子底下，她把脚尖往后挪了一寸。';
+const nearPhone=s=>{
+  const time='2014-09-02 19:23',content='周五再一起去看海。';
+  const body='李想和叶舟在楼下用新锁链拴住了单车。\n:::wechat\n联系人|陆静\n时间|'+time+'\n陆静|'+content+'\n:::';
+  const t={...turn(25,body),phoneEventsBodyHash:storyPhoneBodyHash(body)};
+  s.手机={线程:{}};s.transcript.at(-1).body=body;Object.assign(s.transcript.at(-1),t);
+  const plan=planStoryPhone(s,{seq:25,body,events:[{sender:'陆静',recipient:'叶舟',time,content,platform:'wechat'}]});
+  for (const d of plan.diffs)applyStoryPhoneDiff(s,d);return content;
+};
+for (const tool of [false,true]) test('同一次请求给私聊知情边界和重复取景提示；不增写原文和档案，工具模式='+tool,async t=>{
+  const {s,e}=await host(t,{tool,update:{summary:'临时改道。'}});extended(s,25);
+  s.transcript[1].body=blockingA;s.transcript[9].body=blockingB;
+  const msg=nearPhone(s);const prev=JSON.stringify(s.transcript.map(x=>x.body));
+  await e.api.runTurn(s,input,input,{gameId});const sys=e.requests.find(story).system;
+  const ctx=s.transcript.at(-2).ctx.text,cues=JSON.parse(ctx.slice(ctx.lastIndexOf('{\n  "主角"'))).承接校对;
+  assert.match(cues.join(''),/第25轮.*陆静.*私聊.*另有来源/);
+  assert.match(cues.join(''),/陆静.*选座.*整理衣帽.*桌下近景/);
+  assert.ok(cues.join('').length<=160);assert.doesNotMatch(cues.join(''),/锁链|看海|菜单/);
+  for (const line of cues)assert.equal(hits(sys,line),1);
+  assert.equal(hits(sys,msg),1);assert.equal(hits(sys,'锁链'),1);
+  assert.deepEqual([pick,story,settle].map(k=>e.requests.filter(k).length),[1,1,1]);
+  assert.equal(JSON.stringify(s.transcript.slice(0,-2).map(x=>x.body)),prev);
+  assert.match(sys,/最近原文.*知情/);assert.match(sys,/一件已定.*另一件/);assert.match(sys,/称呼.*谁的/);
+  assert.match(sys,/说到一半.*对方/);assert.match(sys,/已经做完.*选项|选项.*已经做完/);
+  assert.match(e.requests.find(settle).system,/逐项.*待定/);
+  assert.match(e.requests.find(settle).system,/跨月固定收支由程序另算.*其他已知交易/);
+});
+
+test('动态校对服从查原文开关、开局、人物权限和实际出场层级；不借另一个人送入',async t=>{
+  const opts={answer:{ids:['npc.0'],tiers:{'npc.0':'现场'}}};
+  const {s,e}=await host(t,opts);extended(s,25);s.transcript[1].body=blockingA;s.transcript[7].body=blockingB;nearPhone(s);
+  const view=all=>e.api.storySystemPrompt(s,input,{all});
+  assert.match(await view(false),/承接校对/);assert.doesNotMatch(await view(true),/承接校对/);
+  opts.answer.tiers['npc.0']='远程';const remote=await view(false);assert.match(remote,/承接校对/);assert.doesNotMatch(remote,/取景参考/);
+  opts.answer.tiers['npc.0']='提及';assert.doesNotMatch(await view(false),/承接校对/);
+  opts.answer={ids:[]};assert.doesNotMatch(await view(false),/承接校对/);
+  opts.answer={ids:['npc.0'],tiers:{'npc.0':'现场'}};s.config.storyTools=false;
+  assert.doesNotMatch(await view(false),/承接校对|取景参考/);
+});
+
+test('普通动作和异物近邻不凭空制造递饮料，真正的重复次序才提醒，不限地点和题材',()=>{
+  const s=one(blockingA.replace('桌底下，陆静的鞋跟晃了两下。','叶舟把茶杯往她手边一推。'));
+  const t=turn(12,blockingB.replace('桌子底下，她把脚尖往后挪了一寸。','他用热水壶里的热水把餐具烫了烫，递给了她。'));
+  s.transcript.push(t);const cue=()=>sharedRecall(s,input).cues([npc()]).join('');assert.equal(cue(),'');
+  t.body+='\n叶舟把一杯咖啡递给她。';assert.match(cue(),/递饮料/);
+  s.transcript=[turn(11,'叶舟推开教室门。\n陆静放下书本。\n叶舟拿起手机。'),turn(19,'叶舟推开办公室的门。\n陆静把行李搁在地上。\n她低头看手机。')];
+  assert.match(cue(),/进门.*放随身物.*看手机/);
+});
+
+test('跨轮取景只看同一个已选现场人物的有效正文，不从私聊、旧版本、名单、引语、导演笔记或相隔场景拼画面',()=>{
+  const view=(t,chosen=npc(),history={})=>{
+    const s=one(blockingA);s.transcript.push(t);
+    return sharedRecall(s,input,history).cues([chosen]).join('');
+  };
+  const valid=turn(10,blockingB);
+  assert.match(view(valid),/取景/);assert.match(view(valid,npc(),{recent:[valid]}),/取景/);
+  for(const tier of ['提及','远程','']) assert.equal(view(valid,npc(0,tier)),'');
+  assert.equal(view(valid,npc(1)),'');
+  for (const x of [{excludeFromContext:true},{simulationTurnComplete:false},{seq:8},{role:'user'},
+    {body:blockingB.replaceAll('陆静','李想')},{body:'「'+blockingB.replaceAll('\n','')+'」'},
+    {body:'<导演笔记>\n'+blockingB+'\n</导演笔记>'},{body:':::sms\n'+blockingB+'\n:::'},
+    {body:blockingB.replace('桌子底下','另一边。\n桌子底下')},{body:blockingB.replace('桌子底下','清晨。\n'.repeat(18)+'桌子底下')},
+    {body:'陆静、叶舟、李想都在名单上。\n有人选了靠窗的座位。有人摘下帽子，桌底下有个鞋印。'}])
+    assert.equal(view({...valid,...x}),'',JSON.stringify(x));
+  const s=one(blockingB),t=s.transcript[0];t.seq=10;recordShared(s,t,[]);assert.equal(view(t),'');
+  recordShared(s,t,[item('递给叶舟一份新菜单')]);assert.match(view(t),/取景/);t.textVersion='新稿';assert.equal(view(t),'');
+});
+
+test('近期私聊提示只来自本次实际附带的合规消息，不复述内容且不越过已删、已改、排除和提及',async t=>{
+  const {e,s}=await host(t);extended(s,25);nearPhone(s);const a=s.transcript.at(-1);
+  const cue=(picked=[npc()],recent=[a])=>sharedRecall(s,input,{recent},buildPhoneStoryBridge(s)).cues(picked).join('');
+  assert.match(cue(),/第25轮/);assert.equal(cue([]),'');assert.equal(cue([npc(0,'提及')]),'');assert.equal(cue([npc()],[]),'');
+  a.excludeFromContext=true;assert.equal(cue(),'');delete a.excludeFromContext;
+  const old=a.body;a.body+='有了变化。';assert.equal(cue(),'');a.body=old;assert.match(cue(),/第25轮/);
+  const rows=Object.values(s.手机.线程)[0];rows[0].内容='修订后的消息';assert.equal(cue(),'');rows.length=0;assert.equal(cue(),'');
+  assert.equal(e.requests.length,0);
+});
+
 test('同轮多个事件：无关键词重逢也能看见交接和回应；早期互动有独立选材编号',()=>{
   const first='「手凉吧？」叶舟笑着把那副红手套递给她。\n陆静笑着接过红手套：「我就戴一会儿。」';
   const more='叶舟站在桥上，笑着把雨伞递给陆静，两人商量起下月的旅行。';

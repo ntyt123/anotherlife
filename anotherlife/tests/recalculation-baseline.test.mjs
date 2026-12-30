@@ -114,6 +114,67 @@ for (const modern of [false,true]) {
   });
 }
 
+const aug=2012*12+7,sept='2012年9月3日 12:31',oct='2012年10月3日 18:10';
+const endAt=(time,extra={})=>({summary:'经过一段时间',world:{当前日期时间:time},protagonist:{金钱:9999},...extra});
+const monthlyRows=s=>s.transcript.at(-1).diffs.filter(d=>d.by==='monthly');
+async function simulatedMonth(t,{cursor=aug,expense=20,missed=false}={}) {
+  const {e,run}=await fixture(t,true),s=e.getState('test');
+  s.protagonist.收支={月收入:100,月支出:expense};s._收支结算月=cursor;
+  if(missed)s.transcript.at(-1).diffs.find(clock).to=s.world.当前日期时间=sept;
+  e.seed('test',s);
+  return {e,run:async(time,extra)=>{await run(endAt(time,extra));return e.getState('test');}};
+}
+for(const missed of [true,false])test('模拟重算只补未结月份，保留原奖励且整轮可逆：'+(missed?'旧档已到下月，游标滞后':'首次修正为跨月'),async t=>{
+  const {e,run}=await simulatedMonth(t,{missed});
+  for(const [time,expected,n] of [[sept,205,1],[sept,205,1],[oct,285,2],[oct,285,2]]){
+    const s=await run(time),ds=monthlyRows(s);
+    assert.equal(s.protagonist.金钱,expected);assert.equal(s._收支结算月,aug+n);
+    assert.equal(ds.length,n);assert.equal(ds[0]._prev,125);assert.equal(ds.at(-1).to,expected);
+    assert.equal(s.transcript.at(-1).diffs.filter(d=>d.path[0]==='_收支结算月').length,n);
+    assert.equal(s.protagonist.物品[0].名字,'徽章');
+    await e.api.truncateFrom(s,3);assert.equal(s.protagonist.金钱,100);assert.equal(s._收支结算月,aug);
+  }
+  assert.equal(e.requests.length,4);
+});
+
+test('模拟重算已确认的手动入账不再发；日期向前纠正也不能越过已结月份再领',async t=>{
+  const {e,run}=await simulatedMonth(t,{missed:true});await e.call('settleNow',args);
+  for(const time of [sept,date('20:00'),sept]) {
+    const s=await run(time);assert.equal(s.protagonist.金钱,205);assert.equal(s._收支结算月,aug+1);assert.equal(monthlyRows(s).length,1);
+  }
+  const next=await run(oct);assert.equal(next.protagonist.金钱,285);assert.equal(next._收支结算月,aug+2);
+  await e.api.truncateFrom(next,3);assert.equal(next.protagonist.金钱,100);assert.equal(next._收支结算月,aug);
+});
+
+test('模拟旧档有本轮月款但缺游标差分，只修基准；下一月不重放，删轮还原起点',async t=>{
+  const {e,run}=await simulatedMonth(t,{missed:true});const s=e.getState('test');
+  s.transcript.at(-1).diffs.push({path:['protagonist','金钱'],_had:true,_prev:125,from:125,to:205,by:'monthly'});
+  s.protagonist.金钱=205;e.seed('test',s);
+  const out=await run(sept);assert.equal(out.protagonist.金钱,205);assert.equal(out._收支结算月,aug+1);
+  const later=await run(oct);assert.equal(later.protagonist.金钱,285);assert.equal(monthlyRows(later).length,2);
+  await e.api.truncateFrom(later,3);assert.equal(later._收支结算月,aug);assert.equal(later.protagonist.金钱,100);
+});
+
+test('模拟局重算只恢复收支游标，无收入支出不写金额，原本没有游标时删轮仍为空',async t=>{
+  const {e,run}=await simulatedMonth(t);const s=e.getState('test');delete s._收支结算月;s.protagonist.收支={};e.seed('test',s);
+  const out=await run(sept);assert.equal(out._收支结算月,aug+1);assert.equal(monthlyRows(out).length,0);
+  await e.api.truncateFrom(out,3);assert.equal(out._收支结算月,undefined);
+});
+
+test('模拟重算负净额一次补两月，拒绝未完成的结算且后续不重复扣',async t=>{
+  const {e,run}=await simulatedMonth(t,{expense:126.25});const start=e.getState('test');
+  const s=await run(oct);assert.equal(s.protagonist.金钱,72.5);assert.equal(s._收支结算月,aug+2);
+  assert.equal(monthlyRows(s).length,1);assert.equal((await run(oct)).protagonist.金钱,72.5);
+  const before=e.getState('test');await assert.rejects(run(''));assert.deepEqual(e.getState('test'),before);
+  assert.equal(start.protagonist.金钱,125);
+});
+
+for(const [label,cursor,time,extra,month] of [['初次',null,sept,{},aug+1],['重置时间',aug,sept,{resetIncomeBaseline:true},aug+1],['跳过年代',aug,'2023年8月25日 18:00',{},aug+132]])
+  test('模拟重算'+label+'只定基准，不凭空补款',async t=>{
+    const {run}=await simulatedMonth(t,{cursor});const s=await run(time,extra);
+    assert.equal(s._收支结算月,month);assert.equal(s.protagonist.金钱,125);assert.equal(monthlyRows(s).length,0);
+  });
+
 test('普通重算跨月从原余额结一次，退回本月不再发薪',async t=>{
   const {e,run}=await fixture(t,false);
   const s=e.getState('test');s._收支结算月=2012*12+7;s.protagonist.收支={月收入:100,月支出:20};e.seed('test',s);
