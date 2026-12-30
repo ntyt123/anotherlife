@@ -207,19 +207,21 @@ export function registerPlanning({ reg, fs, directory, load, ask }) {
       const s = !db.arc && (name === 'planningGet' || localOnly) ? null : await load(id);
       const turns = s ? timeline(s) : [];
       const needsReview = stale(db, turns);
-      const result = await action?.({ db, s, turns, needsReview, args });
+      const result = await action?.({ id, db, s, turns, needsReview, args });
       if (action && !result?.unchanged) {
         const intent = info ? {kind:'replaceIfVersion',version:info.version} : {kind:'createIfAbsent'};
         await fs.writeText(target, JSON.stringify(db), intent);
       }
       return { ok:true, version:revision(id,db), discussion:db.discussion, arc:db.arc, lastEvaluatedTurn:db.lastEvaluatedTurn,
-        needsReview:(!action || name === 'planningMessage') && needsReview, ...result };
+        needsReview:(!action || name === 'planningMessage' || name === 'planningChat') && needsReview, ...result };
     });
   }
   register('planningGet');
   function discuss(confirm, replace=false) {
-    return async ({ db, s, turns, args }) => {
-      if (db.arc && !replace) throw Error('已有弧线，请先完成或取消');
+    return async ({ db, s, turns, args, id }) => {
+      // 已定稿时只允许玩家从刚读过的讨论页追加消息；不可借此覆盖弧线或评估。
+      if (db.arc && !replace && (confirm || !args.discussionVersion)) throw Error('已有弧线，请先完成或取消');
+      if (!replace && args.discussionVersion && (!db.arc || args.discussionVersion !== revision(id,db))) throw Error('策划已变化，请重新打开后再发送');
       if (confirm && !db.discussion.length) throw Error('请先讨论');
       const text = confirm ? '' : required(replace ? db.discussion[args.index-1].content : args.text);
       const history = replace ? db.discussion.slice(0,args.index-1) : db.discussion;

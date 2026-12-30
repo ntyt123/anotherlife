@@ -1956,6 +1956,18 @@ return {...createLyricViews(React),css:LYRIC_CSS,useLyrics,mark:lyricMark};
       '.sim-find-n{flex:0 0 auto;font-size:var(--sim-fs-2);color:var(--sim-t3);font-variant-numeric:tabular-nums}',
       '.sim-find-b{flex:0 0 auto;width:22px;height:22px;padding:0;border:1px solid var(--sim-bd);border-radius:5px;background:transparent;color:var(--sim-t2);font-size:var(--sim-fs-2);line-height:1;cursor:pointer}',
       '.sim-find-b:hover{color:var(--sim-t);border-color:var(--sim-ac)}',
+      '.sim-book-nav button:disabled{opacity:.7}.sim-book-float summary:focus-visible{outline:2px solid var(--sim-ac)}',
+      '.sim-find{position:relative}.sim-book{flex:none}.sim-book button,.sim-book-import{font:inherit;line-height:1.35;font-size:var(--sim-fs-3);border:1px solid transparent;border-radius:7px;background:none;padding:5px 7px;min-width:0;min-height:32px;color:var(--sim-t);cursor:pointer}',
+      '.sim-book .sim-book-launch{min-height:30px;margin:-4px 0;padding:4px 9px;color:var(--sim-ac);font-weight:650;white-space:nowrap}.sim-book button:not(:disabled):hover,.sim-book .sim-book-launch[aria-expanded=true],.sim-book-import:hover{border-color:var(--sim-ac)}.sim-book button:disabled{opacity:.5;cursor:default}',
+      '.sim-book-float{position:absolute;z-index:32;right:-1px;top:calc(100% + 5px);display:flex;flex-direction:column;width:min(372px,100%);max-height:min(400px,48vh);max-height:min(400px,46dvh,var(--book-height,100vh));min-width:0;background:var(--sim-bg2);color:var(--sim-t);border-radius:13px;border:1px solid var(--sim-bd);box-shadow:0 9px 30px rgba(0,0,0,.18);overflow:auto;overflow-wrap:anywhere;overscroll-behavior:contain}',
+      '.sim-book-head,.sim-book-nav,.sim-book-row,.sim-book-footer{display:flex;min-width:0;flex:none;align-items:center;justify-content:space-between;gap:4px;padding:3px 8px}.sim-book-head{border-bottom:1px solid var(--sim-bd)}.sim-book-head b{flex:1;padding-left:4px;font-size:var(--sim-fs-4)}.sim-book-head button{color:var(--sim-ac);min-width:34px}',
+      '.sim-book-scroll{flex:1 1 auto;min-height:56px;min-width:0;overflow:auto;overscroll-behavior:contain;padding:9px 12px;line-height:1.6;scrollbar-width:thin}.sim-book-scroll strong{display:block;font-size:var(--sim-fs-5);margin:2px 0 5px}.sim-book-plot,.sim-book-sample{white-space:pre-wrap;overflow-wrap:anywhere}.sim-book-sample{border-left:2px solid var(--sim-ac);padding:7px 10px;border-radius:0 6px 6px 0;background:var(--sim-bg)}',
+      '.sim-book-date{color:var(--sim-ac);font-size:var(--sim-fs-2);font-variant-numeric:tabular-nums}.sim-book-sub,.sim-book-info{font-size:var(--sim-fs-2);color:var(--sim-t2)}.sim-book-sub{margin:6px 0 4px}.sim-book-info{flex:none;text-align:center;padding:0 4px 5px}.sim-book-error{color:var(--sim-err);padding:6px 12px;max-height:64px;overflow:auto;flex:none}',
+      '.sim-book-footer{border-top:1px solid var(--sim-bd);gap:6px;padding-top:7px}.sim-book-footer button,.sim-book-import{flex:1;border-color:var(--sim-bd);padding:6px 3px;min-height:37px}.sim-book-footer .sim-book-primary{background:var(--sim-ac);border-color:var(--sim-ac);color:var(--sim-acfg)}.sim-book-nav{padding:0 6px;gap:1px}.sim-book-nav button,.sim-book-row button{font-size:var(--sim-fs-2);padding:4px;color:var(--sim-ac)}',
+      '.sim-book-row{padding:5px 0;flex-wrap:wrap}.sim-book-row label{min-width:0;display:flex;align-items:center;gap:6px;flex:1;min-height:34px;cursor:pointer}.sim-book-row input[type=checkbox]{flex:none;margin:0;width:17px;height:17px;accent-color:var(--sim-ac)}.sim-book-group{padding:5px 0;border-top:1px solid var(--sim-bd)}.sim-book-group summary,.sim-book-scroll>details>summary{color:var(--sim-t2);cursor:pointer;padding:5px 0}.sim-book-scroll>details>summary{color:var(--sim-ac);min-height:32px}.sim-book-import{position:relative;justify-content:center;overflow:hidden}.sim-book-import:focus-within{outline:2px solid var(--sim-ac)}.sim-book-import input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}',
+      '@media(max-width:540px){.sim-book-float{right:-6px;width:calc(100% + 12px)}.sim-book-scroll{padding:7px 10px}.sim-book-footer{padding:6px 6px 1px}.sim-book button{font-size:min(13px,var(--sim-fs-3))}.sim-book-nav button{font-size:12px}}',
+      '@media(max-height:460px){.sim-book-float{max-height:54vh;max-height:min(52dvh,var(--book-height,100vh))}.sim-book-head,.sim-book-footer{padding-block:1px}.sim-book-info{display:none}.sim-book button{min-height:28px}.sim-book-scroll{padding-block:4px}}',
+      '@media(max-height:345px){.sim-book-float{top:0;max-height:min(56dvh,calc(var(--book-height,100vh) + 35px))}.sim-book-head,.sim-book-footer,.sim-book-nav{padding-block:0}.sim-book button{padding-block:3px}.sim-book-scroll{min-height:48px}}',
       '.sim-msg.sim-flash{animation:sim-flash 1.9s ease-out}',
       'mark.sim-hit{background:rgba(255,201,60,.55);color:inherit;padding:0 1px;border-radius:2px}',
       '.skin-ink mark.sim-hit{background:rgba(255,201,60,.45)}',
@@ -6598,6 +6610,250 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
         return start < end ? {turn,start,end} : null;
       }
 
+      // 手记只驻留在本局浏览器。不要把包、标记或草稿并入 state、检索、预览或宿主参数。
+      const notebookFormat = 'anotherlife.director.v1';
+      function noteTime(value, clock = false) {
+        const raw = String(value || '').trim();
+        const parts = clock ? raw.match(/(?:^|\D)(\d{1,4})\s*[年./-]\s*(\d{1,2})\s*[月./-]\s*(\d{1,2})(?!\d)(?:[^\d]*?(\d{1,2})[:：](\d{2}))?/)
+          : raw.match(/^(\d{4})-(\d{2})(?:-(\d{2})(?:[ T](\d{2}):(\d{2}))?)?$/);
+        if (!parts) return null;
+        const [,year,month,day,hour,minute] = parts;
+        const d = new Date(0);
+        d.setUTCFullYear(+year, +month - 1, +(day || 1));
+        if (!+year || d.getUTCFullYear() !== +year || d.getUTCMonth() !== +month-1 || d.getUTCDate() !== +(day || 1) || +hour > 23 || +minute > 59) return null;
+        d.setUTCHours(+(hour || 0), +(minute || 0));
+        const start = d.getTime();
+        if (!day) d.setUTCMonth(+month);
+        else if (!hour) d.setUTCDate(+day + 1);
+        else d.setUTCMinutes(+minute + 1);
+        return { start, end:d.getTime() };
+      }
+      function notePacks(raw) {
+        let parsed;
+        try { parsed = JSON.parse(raw.replace(/^\uFEFF/, '')); } catch { throw Error('请导入有效的 UTF-8 JSON 故事包。'); }
+        const rows = parsed?.format === notebookFormat ? parsed.packs : [parsed];
+        const field = (s,n) => typeof s === 'string' && s.trim() && s.length <= n;
+        function valid(row, ids) {
+          if (!field(row?.id,96) || ids.has(row.id)) return false;
+          ids.add(row.id);
+          return true;
+        }
+        const ids = new Set();
+        if (parsed?.format && parsed.format !== notebookFormat) throw Error('不支持的手记格式版本。');
+        if (!Array.isArray(rows) || rows.length > 100) throw Error('故事包列表无效或超过 100 个包。');
+        return rows.map((p,i) => {
+          if (!valid(p,ids) || (p.enabled != null && typeof p.enabled !== 'boolean') || !field(p.name,128) || !Array.isArray(p.stories) || !p.stories.length || p.stories.length > 2000)
+            throw Error('第 '+(i+1)+' 个包需要唯一 id、name 和 1～2000 条 stories。');
+          const seen = new Set();
+          const stories = p.stories.map((s,j) => {
+            const prefix = '第 '+(i+1)+' 包第 '+(j+1)+' 条：';
+            if (!valid(s,seen) || !field(s.title,160) || !field(s.plot,40000) || !field(s.sample,40000))
+              throw Error(prefix+'需唯一 id、标题 title、剧情 plot 和范文 sample，正文各限 4 万字。');
+            if (typeof s.date !== 'string' || s.until != null && typeof s.until !== 'string') throw Error(prefix+'日期需为文本。');
+            const a = noteTime(s.date), b = noteTime(s.until || s.date);
+            if (!field(s.date,16) || (s.until && !field(s.until,16)) || !a || !b || b.end <= a.start)
+              throw Error(prefix+'日期范围错误，请用 YYYY-MM、YYYY-MM-DD 或 YYYY-MM-DD HH:mm。');
+            if (['enabled','done','folded'].some(k=>s[k] != null && typeof s[k] !== 'boolean')) throw Error(prefix+'开关、折叠和完成标记须为布尔值。');
+            return {id:s.id, date:s.date, until:s.until || '', title:s.title, plot:s.plot, sample:s.sample, enabled:s.enabled!==false, done:s.done===true, folded:s.folded===true};
+          });
+          stories.sort((a,b)=>noteTime(a.date).start-noteTime(b.date).start);
+          return {id:p.id, name:p.name, enabled:p.enabled!==false, stories};
+        });
+      }
+      function noteTimeline(packs, clock) {
+        const now = noteTime(clock,true)?.start;
+        const list = [];
+        packs.forEach((p,i) => {
+          if (p.enabled) p.stories.forEach((s,j) => {
+            if (s.enabled && !s.done) list.push({i,j,s, start:noteTime(s.date).start, end:noteTime(s.until || s.date).end});
+          });
+        });
+        list.sort((a,b) => a.start-b.start);
+        // 快进不等于完成。优先本期，再找下一期；全部过期时仍可从最近一条翻回。
+        let nearest = 0;
+        if (now != null) {
+          let active = -1, future = -1;
+          list.forEach((r,i) => {
+            if (r.start <= now && now < r.end && (active < 0 || r.start > list[active].start)) active = i;
+            if (r.start > now && future < 0) future = i;
+            if (r.end > list[nearest].end) nearest = i;
+          });
+          if (active >= 0 || future >= 0) nearest = active >= 0 ? active : future;
+        }
+        return {list, now, nearest};
+      }
+      function noteDistance(row, now) {
+        if (now == null) return '日期未设 · 按时间排列';
+        if (row.start <= now && now < row.end) return '正当时';
+        const past = now >= row.end;
+        const days = Math.abs(Math.floor((past ? row.end-1 : row.start)/86400000) - Math.floor(now/86400000));
+        return past ? (days ? '已过 '+days+' 天' : '今天已过') : (days ? days+' 天后' : '今天稍后');
+      }
+      function appendNote(previous, text) {
+        return previous + (previous && !/[\r\n]$/.test(previous) ? '\n' : '') + text;
+      }
+
+      // 只接收游戏日期和两个本机草稿回调；关闭时不读存储，也不遍历故事。
+      function useNotebook(gameId, visible, clock) {
+        const [book, show] = React.useState(null);
+        const live = React.useRef(null), box = React.useRef(null);
+        const current = visible && gameId && gameId === book?.gameId ? book : null;
+        const scope = React.useRef(null);
+        scope.current = current;
+        const key = 'anotherlife:director:v1:' + gameId;
+        React.useLayoutEffect(() => {
+          if (!current) return;
+          const section = box.current?.querySelector('.sim-book-float');
+          const body = box.current?.closest('.sim-main')?.querySelector('.sim-body');
+          if (!section || !body) return;
+          const fit = () => section.style.setProperty('--book-height', Math.max(80,body.clientHeight-10)+'px');
+          fit();
+          if (typeof ResizeObserver==='undefined') return;
+          const observer = new ResizeObserver(fit);
+          observer.observe(body);
+          return () => observer.disconnect();
+        },[!!current]);
+        function close() { live.current = null; show(null); }
+        function active() { return current && live.current === current && scope.current === current; }
+        function change(values) {
+          if (!active()) return;
+          const reset = 'index' in values || 'manage' in values || 'packs' in values;
+          live.current = {...current, error:'', ...(reset ? {plotOpen:null,sampleOpen:null} : {}), ...values};
+          show(live.current);
+        }
+        function open() {
+          if (current) return close();
+          const next = {gameId, packs:[], raw:null};
+          try {
+            next.raw = window.localStorage.getItem(key);
+            if (next.raw !== null) next.packs = notePacks(next.raw);
+          } catch { next.error = '本机手记无法读取。未修改原数据，请检查浏览器存储。'; next.locked = true; }
+          next.manage = !next.packs.length;
+          live.current = next;
+          show(next);
+        }
+        React.useEffect(() => {
+          if (!current) { if (book) close(); return; }
+          const outside = e => { if (!box.current?.contains(e.target)) close(); };
+          const escape = e => { if (e.key === 'Escape') close(); };
+          document.addEventListener('pointerdown',outside);
+          document.addEventListener('keydown',escape);
+          return () => { document.removeEventListener('pointerdown',outside); document.removeEventListener('keydown',escape); };
+        },[gameId,!!current]);
+        React.useEffect(()=>()=>{ live.current = null; },[gameId]);
+        function save(packs, patch={}) {
+          if (!active() || current.locked) return;
+          if (packs.length > 100) return change({error:'本局最多保存 100 个包。'});
+          const raw = JSON.stringify({format:notebookFormat,packs});
+          try {
+            if (window.localStorage.getItem(key) !== current.raw) return change({error:'另一窗口已修改手记，请关闭后重开。',locked:true});
+            if (packs.length) window.localStorage.setItem(key,raw);
+            else window.localStorage.removeItem(key);
+          } catch { return change({error:'未保存，请检查本机剩余空间和网站存储权限。'}); }
+          change({packs, raw:packs.length ? raw : null, pending:null, remove:null, index:null, ...patch});
+        }
+        function merge(incoming) {
+          const next = current.packs.slice();
+          for (const pack of incoming) {
+            const at = next.findIndex(p => p.id === pack.id);
+            if (at < 0) { next.push(pack); continue; }
+            const old = new Map(next[at].stories.map(s => [s.id,s]));
+            next[at] = {...pack, enabled:next[at].enabled, stories:pack.stories.map(s => {
+              const prev = old.get(s.id);
+              return prev ? {...s, enabled:prev.enabled, done:prev.done} : s;
+            })};
+          }
+          save(next,{manage:false});
+        }
+        async function importFile(e) {
+          const file = e.target.files?.[0]; e.target.value = '';
+          if (!file || !active()) return;
+          if (file.size > 16*1024*1024) return change({error:'文件超过 16 MB，请按故事包拆分。'});
+          let raw;
+          try { raw = await file.text(); } catch { return change({error:'读不到文件，请重新选择。'}); }
+          if (!active()) return;
+          let incoming;
+          try { incoming = notePacks(raw); } catch (err) { return change({error:err.message}); }
+          if (!incoming.length) return change({error:'文件里没有故事包。'});
+          if (incoming.some(p => current.packs.some(old => p.id === old.id))) change({pending:incoming,remove:null});
+          else merge(incoming);
+        }
+        function backup() {
+          try {
+            const url = URL.createObjectURL(new Blob([current.raw],{type:'application/json'}));
+            const a = document.createElement('a'); a.href = url; a.download = '导演手记.json';
+            a.click(); setTimeout(() => URL.revokeObjectURL(url),3000);
+          } catch { change({error:'此浏览器无法下载，请用系统浏览器打开。'}); }
+        }
+        function update(i,j,patch) {
+          const packs = current.packs.slice(), p = packs[i];
+          packs[i] = j == null ? {...p,...patch} : {...p,stories:p.stories.map((s,k) => k===j ? {...s,...patch} : s)};
+          save(packs);
+        }
+        const btn = (label, onClick, disabled=false, cls='') => h('button',{type:'button',className:cls,disabled,onClick},label);
+        const toggle = (label, checked, onChange) => h('label',null,h('input',{type:'checkbox',checked,onChange:e=>onChange(e.target.checked)}),label);
+        function manage() {
+          const {packs, pending, remove, locked} = current;
+          const cancel = () => change({pending:null,remove:null});
+          if (pending || remove != null) return h('div',null,
+            h('div',null,pending ? '同 ID 的包将被替换，保留同 ID 的开关和完成标记。新版删去的条目也会移除。' : '从本机本局移除「'+packs[remove].name+'」及其标记？'),
+            h('div',{className:'sim-book-row'},btn('返回',cancel),pending ? btn('确认更新',()=>merge(pending)) : btn('确认移除',()=>save(packs.filter((_,i)=>i!==remove)))));
+          return h(React.Fragment,null,
+            h('div',{className:'sim-book-sub'},'导入 JSON 后按游戏时间查看。仅存本机浏览器的这一局，换设备或清理网站数据前请先导出。'),
+            h('div',{className:'sim-book-row'},
+              !locked ? h('label',{className:'sim-book-import'},'导入故事包',h('input',{type:'file',accept:'.json,application/json','aria-label':'导入故事包',onChange:importFile})) : null,
+              packs.length ? btn('导出备份',backup) : null),
+            packs.map((p,i)=>h('div',{key:p.id,className:'sim-book-group'},
+              h('div',{className:'sim-book-row'},toggle(p.name,p.enabled,enabled=>update(i,null,{enabled})),btn('移除',()=>change({remove:i}))),
+              h('details',null,h('summary',null,'管理 '+p.stories.length+' 条 · 展开可见标题'),
+                p.stories.map((s,j)=>h('div',{key:s.id,className:'sim-book-row'},
+                  toggle(s.date+'  '+s.title,s.enabled,enabled=>update(i,j,{enabled})),
+                  s.done ? btn('恢复待办',()=>update(i,j,{done:false})) : null))))));
+        }
+        const timeline = React.useMemo(() => current && !current.manage ? noteTimeline(current.packs,clock) : null,
+          [current?.packs,current?.manage,clock]);
+        function card(locked, action, plan) {
+          const {list,nearest,now} = timeline;
+          const index = current.index ?? nearest, row = list[index];
+          if (!row) return h('div',{className:'sim-book-scroll'},'没有待办节点。可在「管理」中启用或恢复故事。');
+          const {s,i,j} = row;
+          // 可选防剧透：首屏只有中性标题；未展开的剧情和范文也不挂进页面。
+          const reveal = (name,label,node) => {
+            const expanded = current[name]===s;
+            return h('details',{open:expanded,onToggle:e=>{
+              if (e.currentTarget.open!==expanded) change({[name]:e.currentTarget.open ? s : null});
+            }},h('summary',null,(expanded?'收起':'展开')+label),expanded ? node : null);
+          };
+          const plot = h('div',{className:'sim-book-plot','aria-label':'剧情'},s.plot);
+          const sample = h('div',{className:'sim-book-sample'},s.sample);
+          const draft = (fn,value) => { if (active() && !locked) { close(); fn(value); } };
+          return h(React.Fragment,null,
+            h('div',{className:'sim-book-scroll',tabIndex:0,key:i+':'+j},
+              h('div',{className:'sim-book-date'},s.date+(s.until?' 至 '+s.until:''),' · ',noteDistance(row,now)),
+              h('strong',null,s.title),s.folded ? reveal('plotOpen','剧情',plot) : plot,
+              s.folded ? reveal('sampleOpen','示范文案',sample) : h(React.Fragment,null,h('div',{className:'sim-book-sub'},'示范文案'),sample),
+              h('div',{className:'sim-book-row'},btn('标为完成',()=>update(i,j,{done:true})),btn('跳过此条',()=>update(i,j,{enabled:false})))),
+            h('div',{className:'sim-book-footer'},
+              btn('填入行动框',()=>draft(action,s.sample),locked,'sim-book-primary'),
+              btn('复制到剧情策划',()=>draft(plan,s.plot),locked)),
+            h('div',{className:'sim-book-nav'},btn('上一条',()=>change({index:index-1}),index===0),
+              btn(index===nearest ? '最近 · '+(index+1)+'/'+list.length : '回到最近',()=>change({index:null}),index===nearest),
+              btn('下一条',()=>change({index:index+1}),index===list.length-1)));
+        }
+        return function notebook(locked, prepare, action, plan) {
+          return h('div',{className:'sim-book',ref:box},
+            h('button',{type:'button',className:'sim-book-launch','aria-expanded':!!current,'aria-label':'导演手记',title:'导演手记',disabled:!current && locked,
+              onClick:()=>{ if (!current) prepare(); open(); }},'手记'),
+            current ? h('section',{className:'sim-book-float',role:'region','aria-label':'导演手记'},
+              h('div',{className:'sim-book-head'},h('b',null,'导演手记'),
+                current.packs.length ? btn(current.manage?'看最近':'管理',()=>change({manage:!current.manage,index:null,pending:null,remove:null})) : null,
+                h('button',{type:'button',title:'关闭手记','aria-label':'关闭手记',onClick:close},'✕')),
+              current.error ? h('div',{className:'sim-book-error',role:'alert'},current.error) : null,
+              current.manage ? h('div',{className:'sim-book-scroll'},manage()) : card(locked,action,plan),
+              h('div',{className:'sim-book-info'},current.manage ? '不上传故事包 · 不调用模型' : '仅追加到草稿 · 不自动发送')) : null);
+        };
+      }
+
       function App({ gameId, close }) {
           const [genericPendingByGame, setGenericPendingByGame] = React.useState({});
           const genericPendingGroup = { gameId, actions: genericPendingByGame[gameId] || [] };
@@ -6664,6 +6920,8 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
           const [relSelected, setRelSelected] = React.useState(null);
           const [relZoom, setRelZoom] = React.useState(1);
           const [tab, setTab] = React.useState('setup');
+          const showNotebook = tab==='play' && state?.phase==='play' && !!gameId && (!state.gameId || state.gameId===gameId);
+          const notebook = useNotebook(gameId,showNotebook,state?.world?.当前日期时间);
           const [settingPage, setSettingPage] = React.useState('常规');
           const [tokenNote, setTokenNote] = React.useState(null);
           const tokenQueue = React.useRef(null);
@@ -6724,7 +6982,11 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
           const [planOpen, setPlanOpen] = React.useState(false);
           const planDragRef = React.useRef(null);
           const [planMode, setPlanMode] = React.useState('discussion');
-          const [planInput, setPlanInput] = React.useState('');
+          const [planDraft, setPlanDraft] = React.useState(null);
+          const planInput = planDraft?.gameId===gameId ? planDraft.text : '';
+          function setPlanInput(value) {
+            setPlanDraft(prev=>({gameId,text:typeof value==='function' ? value(prev?.gameId===gameId ? prev.text : '') : value}));
+          }
           const [planFocus, setPlanFocus] = React.useState('');
           const [planBusy, setPlanBusy] = React.useState(false);
           const [planErr, setPlanErr] = React.useState('');
@@ -6768,7 +7030,7 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
             planRead.current={key:planKey,id,version:result.version,step,page,
               arc:evaluated ? null : saved.arc, discussion:saved.version===result.version ? saved.discussion : null};
             setPlanStep(step); setPlanPeek(false); setPlanHidden(false);
-            return route && name!=='planningMessage' && page!=='discussion' ? 'arc' : 'discussion';
+            return route && name!=='planningMessage' && name!=='planningChat' && page!=='discussion' ? 'arc' : 'discussion';
           }
           function rememberPlan() {
             const node=planScroll.current;
@@ -17707,7 +17969,7 @@ sysMeta ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, sysMeta) 
             panel.style.setProperty('--plan-y', Math.round(e.clientY - drag.dy) + 'px');
           }
           function planDragEnd(e) { if (planDragRef.current?.id === e.pointerId) planDragRef.current = null; }
-          async function planCall(name, args = {}) {
+          async function planCall(name, args = {}, discussionOnly = false) {
             if (planRequest.current || (busy && name !== 'planningClose')) return;
             const token = {};
             planRequest.current = token;
@@ -17726,7 +17988,8 @@ sysMeta ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, sysMeta) 
               planStay.current = name === 'planningMessage';
               setPlanMenu(null);
               setPlanData({ ...result, gameId });
-              setPlanMode(restorePlanView(result,name));
+              const restored = restorePlanView(result,name);
+              setPlanMode(discussionOnly || (name==='planningGet' && planInput.trim()) ? 'discussion' : restored);
               if (name === 'planningChat') setPlanInput('');
               if (name === 'planningEvaluate' && !result.unchanged) setPlanFocus('');
             } catch (e) {
@@ -17735,13 +17998,14 @@ sysMeta ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, sysMeta) 
               if (current()) { planRequest.current = null; setPlanBusy(false); }
             }
           }
-          function openPlanning() {
-            if (planOpen) { hidePlan(); return; }
-            setOptsOpen(false); setPlanMenu(null); planStay.current=false; setPlanOpen(true); setPlanData(null); setPlanMode('discussion'); planCall('planningGet');
+          function openPlanning() { openPlanPage(false); }
+          function openPlanPage(discussionOnly) {
+            if (planOpen) { if (discussionOnly) switchPlan('discussion'); else hidePlan(); return; }
+            setOptsOpen(false); setPlanMenu(null); planStay.current=false; setPlanOpen(true); setPlanData(null); setPlanMode('discussion'); planCall('planningGet',{},discussionOnly);
           }
           function planningChat() {
             const text = planInput.trim();
-            if (text && !planLocked) planCall('planningChat', { text });
+            if (text && !planLocked) planCall('planningChat', arc ? { text, discussionVersion:planData.version } : { text });
           }
           const arc = planData?.gameId===gameId ? planData.arc : null, evaluation = arc?.evaluation;
           const discussion = planData?.discussion || [];
@@ -17757,7 +18021,7 @@ sysMeta ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, sysMeta) 
             if (!step || planLocked || planConfirm || activeGameRef.current!==gameId) return;
             const line=step.title+'：'+step.purpose;
             appendedPlan.current=true;
-            setInput(old=>old+(old && !/[\r\n]$/.test(old)?'\n':'')+line);
+            setInput(old=>appendNote(old,line));
             browsePlan(index,false);
           }
           const selectedStep=arc?.stages[planStep];
@@ -17850,7 +18114,7 @@ sysMeta ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, sysMeta) 
                 ),
                 !planData ? h('div', { className:'sim-hint' }, planBusy ? '正在读取本局策划…' : '请关闭后重新打开。') :
                 !viewingArc ? h('div', { className:'sim-plan-list' },
-                  h('div', { className:'sim-hint' }, arc ? '这里只改讨论记录，不会重写已确定的弧线和评估。' : '讨论接下来想探索的事。策划只读近期正文和变量，不会替你行动。'),
+                  h('div', { className:'sim-hint' }, arc ? '可继续讨论，不会改写已确定的弧线和评估。' : '讨论接下来想探索的事。策划只读近期正文和变量，不会替你行动。'),
                   planMessages
                 ) : h('div', { className:'sim-plan-list' },
                   h('strong', null, mdInlineCore(arc.title)), planDetail(arc.theme),
@@ -17874,7 +18138,7 @@ sysMeta ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, sysMeta) 
                 )
               ),
               h('div', { className:'sim-plan-actions' },
-                  planData && !arc && !planConfirm ? h('textarea', { className:'sim-plan-prompt', rows:2, 'aria-label':'剧情讨论输入', value:planInput, disabled:planBusy,
+                  planData && !viewingArc && !planConfirm ? h('textarea', { className:'sim-plan-prompt', rows:2, 'aria-label':'剧情讨论输入', value:planInput, disabled:planBusy,
                     placeholder:'这个阶段，我想重点写……（Ctrl / ⌘ + Enter 发送）', onChange:e => setPlanInput(e.target.value),
                     onKeyDown:e => { e.stopPropagation(); if (!e.isComposing && !e.nativeEvent?.isComposing && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); planningChat(); } } }) : null,
                 planErr ? h('div', { className:'sim-err', style:{width:'100%',maxHeight:'12vh',overflow:'auto',overflowWrap:'anywhere'} }, planErr) : null,
@@ -17883,7 +18147,7 @@ sysMeta ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, sysMeta) 
                   h(Btn, { key:'yes', onClick:() => planCall('planningClose',{ action:planConfirm }) }, planConfirm === 'complete' ? '确认完成' : '确认取消'),
                   h(Btn, { key:'no', onClick:() => setPlanConfirm('') }, '保留策划')
                 ] : [
-                  planData && !arc ? h(Btn, { key:'chat', primary:true, disabled:planLocked || !planInput.trim(), onClick:planningChat }, '发送讨论') : null,
+                  planData && !viewingArc ? h(Btn, { key:'chat', primary:true, disabled:planLocked || !planInput.trim(), onClick:planningChat }, '发送讨论') : null,
                   planData && !arc ? h(Btn, { key:'final', disabled:planLocked || !discussion.length || !!planInput.trim(), onClick:() => planCall('planningFinalize') }, '确定为剧情弧线') : null,
                   viewingArc ? h(Btn, { key:'evaluate', primary:true, disabled:planLocked, onClick:() => planCall('planningEvaluate',{focus:planFocus.trim()}) }, '评估当前进度') : null,
                   viewingArc ? h(Btn, { key:'complete', disabled:planBusy, onClick:() => setPlanConfirm('complete') }, '完成并删除') : null,
@@ -17980,6 +18244,18 @@ sysMeta ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, sysMeta) 
                     findQ.trim() ? h('button', { className: 'sim-find-b', title: '上一个', onClick: () => jumpToHit(findAt - 1) }, '↑') : null,
                     findQ.trim() ? h('button', { className: 'sim-find-b', title: '下一个', onClick: () => jumpToHit(findAt + 1) }, '↓') : null,
                     findQ.trim() ? h('button', { className: 'sim-find-b', title: '清除', onClick: () => setFindQ('') }, '✕') : null,
+                    showNotebook ? notebook(planLocked || !!planConfirm,
+                      () => { setOptsOpen(false); if (planOpen) hidePlan(); },
+                      text => {
+                        if (activeGameRef.current!==gameId || genericSendingRef.current) return;
+                        appendedPlan.current=true;
+                        setInput(old=>appendNote(old,text));
+                      },
+                      text => {
+                        if (activeGameRef.current!==gameId || planRequest.current) return;
+                        setPlanInput(old=>appendNote(old,text));
+                        openPlanPage(true);
+                      }) : null,
                   )
                 : null,
               h(
