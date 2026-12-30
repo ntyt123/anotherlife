@@ -63,6 +63,7 @@ import {storyProfiles, joinRelationship, distinctStoryEntries, nonempty} from '.
 import {buildDataQualityReport, storageBreakdown} from './lib/data-quality.mjs';
 import { ROUTE_NAMES, stripNoteTags, optionLineText, isOptionLine, collectOptionLines, splitTrailingOptions, splitStory, stripStoryPlaceholder } from './lib/story-parser.mjs';
 import { registerPlanning } from './lib/planning.mjs';
+import { registerDirectorNotebook } from './lib/director-notebook.mjs';
 import { messageVersion, checkMessage, paired, deleteMessages } from './lib/message-actions.mjs';
 import { contextTranscript, isExcludedFromContext, omissions, usableSummaries, coverage, invalidateMemory, storyHistory, startOf, endOf } from './lib/context-exclusion.mjs';
 import { oracleDialogue, oracleMemorySystem, oracleExcerpt, recentOracleMessages, plainOracleSystem, plainOracleBackground, recentBodies } from './lib/oracle-context.mjs';
@@ -96,7 +97,7 @@ const REV = (() => {
   try {
     const version = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version;
     const hash = createHash('sha256');
-    for (const name of ['index.mjs', 'lib/prompt-defaults.mjs', 'lib/writing-contract.mjs', 'lib/expense-evidence.mjs', 'lib/letter-boundary.mjs', 'lib/item-updates.mjs', 'lib/scene-presence.mjs', 'lib/data-quality.mjs', 'lib/lyrics.mjs', 'lib/planning.mjs', 'lib/message-actions.mjs', 'lib/oracle-context.mjs', 'lib/save-care.mjs', 'lib/story-profiles.mjs', 'lib/relationship-fields.mjs', 'lib/feeling-evidence.mjs', 'lib/shared-history.mjs', 'lib/runtime-core.mjs', 'lib/story-parser.mjs', 'lib/weibo-core.mjs', 'lib/state-transactions.mjs', 'lib/data-integrity.mjs', 'lib/phone-core.mjs', 'lib/initial-data.mjs', 'lib/feed-core.mjs', 'lib/wardrobe-repair.mjs', 'lib/writing-style-core.mjs', 'lib/writing-style-host.mjs', 'lib/scent-text-sync.mjs']) hash.update(readFileSync(new URL('./' + name, import.meta.url), 'utf8').replace(/\r\n/g, '\n'));
+    for (const name of ['index.mjs', 'lib/prompt-defaults.mjs', 'lib/writing-contract.mjs', 'lib/expense-evidence.mjs', 'lib/letter-boundary.mjs', 'lib/item-updates.mjs', 'lib/scene-presence.mjs', 'lib/data-quality.mjs', 'lib/lyrics.mjs', 'lib/planning.mjs', 'lib/director-notebook.mjs', 'lib/message-actions.mjs', 'lib/oracle-context.mjs', 'lib/save-care.mjs', 'lib/story-profiles.mjs', 'lib/relationship-fields.mjs', 'lib/feeling-evidence.mjs', 'lib/shared-history.mjs', 'lib/runtime-core.mjs', 'lib/story-parser.mjs', 'lib/weibo-core.mjs', 'lib/state-transactions.mjs', 'lib/data-integrity.mjs', 'lib/phone-core.mjs', 'lib/initial-data.mjs', 'lib/feed-core.mjs', 'lib/wardrobe-repair.mjs', 'lib/writing-style-core.mjs', 'lib/writing-style-host.mjs', 'lib/scent-text-sync.mjs']) hash.update(readFileSync(new URL('./' + name, import.meta.url), 'utf8').replace(/\r\n/g, '\n'));
     return 'host-v71-' + version + '-' + hash.digest('hex').slice(0, 12);
   } catch { return 'host-v71-source-unavailable'; }
 })();
@@ -194,7 +195,7 @@ export function apply(ctx) {
   const revisions = new Map();
   const requestContext = new AsyncLocalStorage();
   const transactions = createAuxiliaryTransactions({ readJson, writeJson, statePath, readExtras: readBundleExtras, writeExtras: writeBundleExtras, warn: (message) => turnLog(message) });
-  const readonlyHandles = new Set(['ping', 'lyricIndex', 'getState', 'turnProgress', 'stopGenerate', 'replyChunk', 'releaseReply', 'mainModel', 'modelChoices', 'modelsOf', 'readLogs', 'stateInfo', 'performanceStats', 'dataQualityReport', 'reasoningOptions', 'cardName', 'previewStoryPhone']);
+  const readonlyHandles = new Set(['ping', 'lyricIndex', 'getState', 'turnProgress', 'stopGenerate', 'replyChunk', 'releaseReply', 'mainModel', 'modelChoices', 'modelsOf', 'readLogs', 'stateInfo', 'performanceStats', 'dataQualityReport', 'reasoningOptions', 'cardName', 'previewStoryPhone', 'directorGet']);
   const sharedHandles = new Set(['writingStyleDelete', 'saveWritingPrefs', 'saveJailbreak', 'savePerson', 'saveWritingSkill', 'applyPreset', 'saveOracleAgent', 'setKey', 'setSkin', 'saveConfig', 'saveReasoning', 'saveTokens', 'listPresets', 'savePreset', 'deletePreset', 'setRepoDir', 'gitStatus', 'checkUpdate', 'pullUpdate', 'commitPush', 'cloneRepo', 'galleryList', 'galleryGet', 'galleryAdd', 'galleryRename', 'galleryRemove']);
   ctx.effect(() => () => replies.clear());
 
@@ -8915,6 +8916,7 @@ if (微博新条.length) {
     tokenReceipt: 1,
     settingsReceipt: 1,
     sensoryPrefsVersion: 2,
+    directorSync: 1,
     ggStorySearch: 1,
     rev: REV,
     plugin: name,
@@ -14188,6 +14190,7 @@ reg('importCommit', async ({ gameId }) => {
     } finally { endRun(gameId); }
   });
 
+  registerDirectorNotebook({ ctx, reg });
   registerPlanning({ reg, fs, directory: STORE_DIR,
     // 不走 loadState 的辅助事务恢复、旧档迁移和全局状态更新分支。
     async load(gameId) {

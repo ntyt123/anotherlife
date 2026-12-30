@@ -1957,17 +1957,17 @@ return {...createLyricViews(React),css:LYRIC_CSS,useLyrics,mark:lyricMark};
       '.sim-find-b{flex:0 0 auto;width:22px;height:22px;padding:0;border:1px solid var(--sim-bd);border-radius:5px;background:transparent;color:var(--sim-t2);font-size:var(--sim-fs-2);line-height:1;cursor:pointer}',
       '.sim-find-b:hover{color:var(--sim-t);border-color:var(--sim-ac)}',
       '.sim-book-nav button:disabled{opacity:.7}.sim-book-float summary:focus-visible{outline:2px solid var(--sim-ac)}',
-      '.sim-find{position:relative}.sim-book{flex:none}.sim-book button,.sim-book-import{font:inherit;line-height:1.35;font-size:var(--sim-fs-3);border:1px solid transparent;border-radius:7px;background:none;padding:5px 7px;min-width:0;min-height:32px;color:var(--sim-t);cursor:pointer}',
-      '.sim-book .sim-book-launch{min-height:30px;margin:-4px 0;padding:4px 9px;color:var(--sim-ac);font-weight:650;white-space:nowrap}.sim-book button:not(:disabled):hover,.sim-book .sim-book-launch[aria-expanded=true],.sim-book-import:hover{border-color:var(--sim-ac)}.sim-book button:disabled{opacity:.5;cursor:default}',
-      '.sim-book-float{position:absolute;z-index:32;right:-1px;top:calc(100% + 5px);display:flex;flex-direction:column;width:min(372px,100%);max-height:min(400px,48vh);max-height:min(400px,46dvh,var(--book-height,100vh));min-width:0;background:var(--sim-bg2);color:var(--sim-t);border-radius:13px;border:1px solid var(--sim-bd);box-shadow:0 9px 30px rgba(0,0,0,.18);overflow:auto;overflow-wrap:anywhere;overscroll-behavior:contain}',
+      '.sim-book{flex:none}.sim-book button,.sim-book-import{font:inherit;line-height:1.35;font-size:var(--sim-fs-3);border:1px solid transparent;border-radius:7px;background:none;padding:5px 7px;min-width:0;min-height:32px;color:var(--sim-t);cursor:pointer}',
+      '.sim-book .sim-book-launch{display:block;width:42px;height:44px;padding:0;line-height:1;font-size:var(--sim-fs-6);border:1px solid var(--sim-bd);border-radius:10px}.sim-book button:not(:disabled):hover,.sim-book .sim-book-launch[aria-expanded=true],.sim-book-import:hover{border-color:var(--sim-ac)}.sim-book button:disabled{opacity:.5;cursor:default}',
+      '.sim-book-float{position:absolute;z-index:32;left:8px;bottom:calc(100% + 4px);display:flex;flex-direction:column;width:min(372px,calc(100% - 16px));max-height:min(400px,48vh);max-height:min(400px,46dvh,var(--book-height,100vh));min-width:0;background:var(--sim-bg2);color:var(--sim-t);border-radius:13px;border:1px solid var(--sim-bd);box-shadow:0 9px 30px rgba(0,0,0,.18);overflow:auto;overflow-wrap:anywhere;overscroll-behavior:contain}',
       '.sim-book-head,.sim-book-nav,.sim-book-row,.sim-book-footer{display:flex;min-width:0;flex:none;align-items:center;justify-content:space-between;gap:4px;padding:3px 8px}.sim-book-head{border-bottom:1px solid var(--sim-bd)}.sim-book-head b{flex:1;padding-left:4px;font-size:var(--sim-fs-4)}.sim-book-head button{color:var(--sim-ac);min-width:34px}',
       '.sim-book-scroll{flex:1 1 auto;min-height:56px;min-width:0;overflow:auto;overscroll-behavior:contain;padding:9px 12px;line-height:1.6;scrollbar-width:thin}.sim-book-scroll strong{display:block;font-size:var(--sim-fs-5);margin:2px 0 5px}.sim-book-plot,.sim-book-sample{white-space:pre-wrap;overflow-wrap:anywhere}.sim-book-sample{border-left:2px solid var(--sim-ac);padding:7px 10px;border-radius:0 6px 6px 0;background:var(--sim-bg)}',
       '.sim-book-date{color:var(--sim-ac);font-size:var(--sim-fs-2);font-variant-numeric:tabular-nums}.sim-book-sub,.sim-book-info{font-size:var(--sim-fs-2);color:var(--sim-t2)}.sim-book-sub{margin:6px 0 4px}.sim-book-info{flex:none;text-align:center;padding:0 4px 5px}.sim-book-error{color:var(--sim-err);padding:6px 12px;max-height:64px;overflow:auto;flex:none}',
       '.sim-book-footer{border-top:1px solid var(--sim-bd);gap:6px;padding-top:7px}.sim-book-footer button,.sim-book-import{flex:1;border-color:var(--sim-bd);padding:6px 3px;min-height:37px}.sim-book-footer .sim-book-primary{background:var(--sim-ac);border-color:var(--sim-ac);color:var(--sim-acfg)}.sim-book-nav{padding:0 6px;gap:1px}.sim-book-nav button,.sim-book-row button{font-size:var(--sim-fs-2);padding:4px;color:var(--sim-ac)}',
       '.sim-book-row{padding:5px 0;flex-wrap:wrap}.sim-book-row label{min-width:0;display:flex;align-items:center;gap:6px;flex:1;min-height:34px;cursor:pointer}.sim-book-row input[type=checkbox]{flex:none;margin:0;width:17px;height:17px;accent-color:var(--sim-ac)}.sim-book-group{padding:5px 0;border-top:1px solid var(--sim-bd)}.sim-book-group summary,.sim-book-scroll>details>summary{color:var(--sim-t2);cursor:pointer;padding:5px 0}.sim-book-scroll>details>summary{color:var(--sim-ac);min-height:32px}.sim-book-import{position:relative;justify-content:center;overflow:hidden}.sim-book-import:focus-within{outline:2px solid var(--sim-ac)}.sim-book-import input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}',
-      '@media(max-width:540px){.sim-book-float{right:-6px;width:calc(100% + 12px)}.sim-book-scroll{padding:7px 10px}.sim-book-footer{padding:6px 6px 1px}.sim-book button{font-size:min(13px,var(--sim-fs-3))}.sim-book-nav button{font-size:12px}}',
+      '@media(max-width:540px){.sim-book-float{left:3px;width:calc(100% - 6px)}.sim-book-scroll{padding:7px 10px}.sim-book-footer{padding:6px 6px 1px}.sim-book button{font-size:min(13px,var(--sim-fs-3))}.sim-book-nav button{font-size:12px}}',
       '@media(max-height:460px){.sim-book-float{max-height:54vh;max-height:min(52dvh,var(--book-height,100vh))}.sim-book-head,.sim-book-footer{padding-block:1px}.sim-book-info{display:none}.sim-book button{min-height:28px}.sim-book-scroll{padding-block:4px}}',
-      '@media(max-height:345px){.sim-book-float{top:0;max-height:min(56dvh,calc(var(--book-height,100vh) + 35px))}.sim-book-head,.sim-book-footer,.sim-book-nav{padding-block:0}.sim-book button{padding-block:3px}.sim-book-scroll{min-height:48px}}',
+      '@media(max-height:345px){.sim-book-float{max-height:min(56dvh,calc(var(--book-height,100vh) + 35px))}.sim-book-head,.sim-book-footer,.sim-book-nav{padding-block:0}.sim-book button{padding-block:3px}.sim-book-scroll{min-height:48px}}',
       '.sim-msg.sim-flash{animation:sim-flash 1.9s ease-out}',
       'mark.sim-hit{background:rgba(255,201,60,.55);color:inherit;padding:0 1px;border-radius:2px}',
       '.skin-ink mark.sim-hit{background:rgba(255,201,60,.45)}',
@@ -2751,7 +2751,9 @@ return {...createLyricViews(React),css:LYRIC_CSS,useLyrics,mark:lyricMark};
       '.sim-kv-v{font-size:var(--sim-fs-5);min-height:44px}',
       '.sim-chip-del{opacity:.5;font-size:var(--sim-fs-3);padding:0 4px}',
       '.sim-select{font-size:var(--sim-fs-5);min-height:42px}',
-      '.sim-opts-btn{width:46px;height:46px;font-size:var(--sim-fs-6)}',
+      '.sim-opts-btn,.sim-plan-btn,.sim-book .sim-book-launch{width:44px;height:46px;padding:0;font-size:var(--sim-fs-6)}',
+      '@media(max-width:480px){.sim-input{gap:4px;padding-inline:6px}.sim-input>.sim-btn{padding-inline:7px}.sim-opts-btn,.sim-plan-btn,.sim-book .sim-book-launch{width:38px;font-size:18px}}',
+      '@media(max-width:360px){.sim-input{gap:3px;padding-inline:4px}.sim-input>.sim-btn{padding-inline:5px}.sim-opts-btn,.sim-plan-btn,.sim-book .sim-book-launch{width:33px;font-size:17px}}',
       '.sim-close{margin-right:8px}',
       '.sim-modal-b{padding:12px}',
       '.sim-npc-grid{grid-template-columns:1fr}',
@@ -2945,6 +2947,7 @@ async function receiveStateReply(response, {read, release, loading = false, onPr
               return host;
             }).catch((error) => { hostCompatibility = null; throw error; });
             const host = await hostCompatibility;
+            if (['directorGet','directorPut','directorPatch'].includes(name) && (host.directorSync!==1 || !String(host.registeredNames||'').split(',').includes(NS+toApi(name)))) throw Error('请完整重启服务端 DSH 后再同步手记');
             if (name === 'saveStorySearch' && (host.ggStorySearch !== 1 || host.settingsReceipt !== 1 || !String(host.registeredNames || '').split(',').includes(NS+'save-story-search'))) throw Error('请完整重启服务端 DSH 后再设置正文联网');
             if (name === 'editStorySlice' && !String(host.registeredNames || '').split(',').includes(NS+'edit-story-slice')) throw Error('请完整重启服务端 DSH 后再使用局部编辑');
             if (name === 'saveSensoryPrefs' && (host.sensoryPrefsVersion !== 2 || host.settingsReceipt !== 1 || !String(host.registeredNames || '').split(',').includes(NS+'save-sensory-prefs'))) throw Error('请完整重启服务端 DSH 后再修改感官偏好');
@@ -6610,7 +6613,7 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
         return start < end ? {turn,start,end} : null;
       }
 
-      // 手记只驻留在本局浏览器。不要把包、标记或草稿并入 state、检索、预览或宿主参数。
+      // 手记只走专用的插件数据接口，绝不并入 state、存档、检索、预览或模型请求。
       const notebookFormat = 'anotherlife.director.v1';
       function noteTime(value, clock = false) {
         const raw = String(value || '').trim();
@@ -6693,7 +6696,33 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
         return previous + (previous && !/[\r\n]$/.test(previous) ? '\n' : '') + text;
       }
 
-      // 只接收游戏日期和两个本机草稿回调；关闭时不读存储，也不遍历故事。
+      // 只有手记窗口主动读写。网络失败时不拿本机数据冒充远端，也不显示底层错误里的原文。
+      async function noteRequest(name,args,gameId) {
+        const messages = {unsupported:'请更新并完整重启服务端 DSH，再刷新页面。', conflict:'另一设备或窗口已更新手记，本次未覆盖。请刷新后再操作。',
+          size:'本局手记超过 16 MB，请先导出并精简。', invalid:'手记数据无效，未保存。', upload:'分片未收齐，请刷新后重新导入。'};
+        let result;
+        try { result = await call(name,args,gameId); }
+        catch (e) { if (String(e?.message).includes('完整重启服务端 DSH')) throw Error(messages.unsupported); }
+        if (result?.ok!==true) throw Error(messages[result?.reason] || (name==='directorGet' ? '远端手记无法读取，请检查连接或服务端版本后刷新。' : '远端保存未确认，请刷新核对，勿重复提交。'));
+        return result;
+      }
+      async function noteUpload(gameId,version,packs) {
+        const raw=JSON.stringify({format:notebookFormat,packs});
+        if (new Blob([raw]).size>16*1024*1024) throw Error('本局手记超过 16 MB，请先导出并精简。');
+        const chunks=[];
+        for (let i=0;i<raw.length;) {
+          let end=Math.min(i+56000,raw.length);
+          if (raw.charCodeAt(end-1)>=0xd800 && raw.charCodeAt(end-1)<=0xdbff) end--;
+          chunks.push(raw.slice(i,end)); i=end;
+        }
+        let token, result;
+        for (const [index,data] of chunks.entries()) {
+          result=await noteRequest('directorPut',{version,token,index,parts:chunks.length,data},gameId);
+          if (index+1<chunks.length && (!result.token || result.next!==index+1 || token && result.token!==token)) throw Error('分片未确认，请刷新后再导入。');
+          token=result.token;
+        }
+        return result;
+      }
       function useNotebook(gameId, visible, clock) {
         const [book, show] = React.useState(null);
         const live = React.useRef(null), box = React.useRef(null);
@@ -6701,6 +6730,10 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
         const scope = React.useRef(null);
         scope.current = current;
         const key = 'anotherlife:director:v1:' + gameId;
+        const view = React.useRef(null), cache = React.useRef(null), writes = React.useRef(new Map());
+        view.current = visible ? gameId : null;
+        const alive = token => view.current===gameId && live.current===token;
+        const display = next => { live.current=next; show(next); };
         React.useLayoutEffect(() => {
           if (!current) return;
           const section = box.current?.querySelector('.sim-book-float');
@@ -6714,24 +6747,37 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
           return () => observer.disconnect();
         },[!!current]);
         function close() { live.current = null; show(null); }
-        function active() { return current && live.current === current && scope.current === current; }
+        function active() { return current && !current.wait && live.current === current && scope.current === current; }
         function change(values) {
           if (!active()) return;
           const reset = 'index' in values || 'manage' in values || 'packs' in values;
           live.current = {...current, error:'', ...(reset ? {plotOpen:null,sampleOpen:null} : {}), ...values};
           show(live.current);
         }
-        function open() {
-          if (current) return close();
-          const next = {gameId, packs:[], raw:null};
+        async function refresh() {
+          const next={gameId,packs:[],manage:true,wait:'正在读取远端手记…'};
+          display(next);
+          let legacy=[],legacyError='';
           try {
-            next.raw = window.localStorage.getItem(key);
-            if (next.raw !== null) next.packs = notePacks(next.raw);
-          } catch { next.error = '本机手记无法读取。未修改原数据，请检查浏览器存储。'; next.locked = true; }
-          next.manage = !next.packs.length;
-          live.current = next;
-          show(next);
+            const raw=window.localStorage.getItem(key);
+            if (raw) legacy=notePacks(raw);
+          } catch { legacyError='本机旧手记无法读取，未改动本机数据。'; }
+          try {
+            // 刚提交就收起再打开，先等已发出的写请求结束，再核对服务端版本。
+            if (writes.current.has(gameId)) await writes.current.get(gameId).catch(()=>{});
+            if (!alive(next)) return;
+            const old=cache.current?.gameId===gameId ? cache.current : null;
+            const r=await noteRequest('directorGet',old ? {version:old.version} : {},gameId);
+            if (!alive(next)) return;
+            if (typeof r.version!=='string' || !r.version || (r.unchanged ? r.version!==old?.version : !Array.isArray(r.packs))) throw Error('手记版本无效，请刷新页面。');
+            const packs=r.unchanged ? old.packs : notePacks(JSON.stringify({format:notebookFormat,packs:r.packs}));
+            cache.current={gameId,version:r.version,packs};
+            display({...cache.current,manage:!packs.length,legacy,legacyError});
+          } catch (err) {
+            if (alive(next)) display({gameId,packs:[],manage:true,legacy,legacyError,error:err.message,locked:true});
+          }
         }
+        function open() { if (current) return close(); return refresh(); }
         React.useEffect(() => {
           if (!current) { if (book) close(); return; }
           const outside = e => { if (!box.current?.contains(e.target)) close(); };
@@ -6741,16 +6787,23 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
           return () => { document.removeEventListener('pointerdown',outside); document.removeEventListener('keydown',escape); };
         },[gameId,!!current]);
         React.useEffect(()=>()=>{ live.current = null; },[gameId]);
-        function save(packs, patch={}) {
+        async function save(packs, patch={}, delta) {
           if (!active() || current.locked) return;
           if (packs.length > 100) return change({error:'本局最多保存 100 个包。'});
-          const raw = JSON.stringify({format:notebookFormat,packs});
+          const {version}=current;
+          const saving={...current,error:'',wait:'正在同步…'};
+          display(saving);
+          const request=delta ? noteRequest('directorPatch',{version,...delta},gameId) : noteUpload(gameId,version,packs);
+          writes.current.set(gameId,request);
           try {
-            if (window.localStorage.getItem(key) !== current.raw) return change({error:'另一窗口已修改手记，请关闭后重开。',locked:true});
-            if (packs.length) window.localStorage.setItem(key,raw);
-            else window.localStorage.removeItem(key);
-          } catch { return change({error:'未保存，请检查本机剩余空间和网站存储权限。'}); }
-          change({packs, raw:packs.length ? raw : null, pending:null, remove:null, index:null, ...patch});
+            const receipt=await request;
+            if (!alive(saving)) return;
+            if (typeof receipt.version!=='string' || !receipt.version || receipt.version===version) throw Error('保存版本未确认，请刷新核对。');
+            cache.current={gameId,version:receipt.version,packs};
+            display({...current,...cache.current,error:'',pending:null,remove:null,index:null,plotOpen:null,sampleOpen:null,...patch});
+          } catch (err) {
+            if (alive(saving)) display({...current,pending:null,remove:null,manage:true,locked:true,error:err.message});
+          } finally { if (writes.current.get(gameId)===request) writes.current.delete(gameId); }
         }
         function merge(incoming) {
           const next = current.packs.slice();
@@ -6763,7 +6816,7 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
               return prev ? {...s, enabled:prev.enabled, done:prev.done} : s;
             })};
           }
-          save(next,{manage:false});
+          return save(next,{manage:false});
         }
         async function importFile(e) {
           const file = e.target.files?.[0]; e.target.value = '';
@@ -6776,33 +6829,41 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
           try { incoming = notePacks(raw); } catch (err) { return change({error:err.message}); }
           if (!incoming.length) return change({error:'文件里没有故事包。'});
           if (incoming.some(p => current.packs.some(old => p.id === old.id))) change({pending:incoming,remove:null});
-          else merge(incoming);
+          else return merge(incoming);
         }
-        function backup() {
+        function backup(packs,filename='导演手记.json') {
           try {
-            const url = URL.createObjectURL(new Blob([current.raw],{type:'application/json'}));
-            const a = document.createElement('a'); a.href = url; a.download = '导演手记.json';
+            const url = URL.createObjectURL(new Blob([JSON.stringify({format:notebookFormat,packs})],{type:'application/json'}));
+            const a = document.createElement('a'); a.href = url; a.download = filename;
             a.click(); setTimeout(() => URL.revokeObjectURL(url),3000);
           } catch { change({error:'此浏览器无法下载，请用系统浏览器打开。'}); }
         }
         function update(i,j,patch) {
           const packs = current.packs.slice(), p = packs[i];
           packs[i] = j == null ? {...p,...patch} : {...p,stories:p.stories.map((s,k) => k===j ? {...s,...patch} : s)};
-          save(packs);
+          const [field,value]=Object.entries(patch)[0];
+          return save(packs,{},{packId:p.id,storyId:j==null ? undefined : p.stories[j].id,field,value});
         }
-        const btn = (label, onClick, disabled=false, cls='') => h('button',{type:'button',className:cls,disabled,onClick},label);
-        const toggle = (label, checked, onChange) => h('label',null,h('input',{type:'checkbox',checked,onChange:e=>onChange(e.target.checked)}),label);
+        const btn = (label, onClick, disabled=false, cls='') => h('button',{type:'button',className:cls,disabled:disabled || !!current?.wait,onClick},label);
+        const toggle = (label, checked, onChange) => h('label',null,h('input',{type:'checkbox',checked,disabled:!!current.wait || current.locked,onChange:e=>onChange(e.target.checked)}),label);
         function manage() {
-          const {packs, pending, remove, locked} = current;
+          const {packs, pending, remove, locked, legacy=[],legacyError} = current;
+          const missing=legacy.filter(p=>!packs.some(old=>old.id===p.id));
           const cancel = () => change({pending:null,remove:null});
           if (pending || remove != null) return h('div',null,
-            h('div',null,pending ? '同 ID 的包将被替换，保留同 ID 的开关和完成标记。新版删去的条目也会移除。' : '从本机本局移除「'+packs[remove].name+'」及其标记？'),
-            h('div',{className:'sim-book-row'},btn('返回',cancel),pending ? btn('确认更新',()=>merge(pending)) : btn('确认移除',()=>save(packs.filter((_,i)=>i!==remove)))));
+            h('div',null,pending ? '同 ID 的包将被替换，保留同 ID 的开关和完成标记。新版删去的条目也会移除。' : '从远端本局移除「'+packs[remove].name+'」及其标记？所有设备都会移除。'),
+            h('div',{className:'sim-book-row'},btn('返回',cancel),pending ? btn('确认更新',()=>merge(pending)) : btn('确认移除',()=>save(packs.filter((_,i)=>i!==remove),{manage:true},{packId:packs[remove].id,field:'remove',value:true}))));
           return h(React.Fragment,null,
-            h('div',{className:'sim-book-sub'},'导入 JSON 后按游戏时间查看。仅存本机浏览器的这一局，换设备或清理网站数据前请先导出。'),
+            h('div',{className:'sim-book-sub'},'同一服务器、同一局共用故事包和进度。导入即保存到服务器，不交给模型。'),
+            legacyError ? h('div',{className:'sim-book-sub'},legacyError) : null,
+            legacy.length ? h('div',{className:'sim-book-group'},
+              h('div',{className:'sim-book-sub'},locked ? '旧版本机备份仍在，可先导出。' : missing.length ? '本机有 '+missing.length+' 个旧包未同步。只上传远端没有的包，保留开关和进度。' : '远端已有同 ID 包，以远端进度为准。本机旧版仍可导出。'),
+              h('div',{className:'sim-book-row'},!locked && missing.length ? btn('迁移本机手记',()=>merge(missing),false,'sim-book-primary') : null,
+                btn('导出本机旧版',()=>backup(legacy,'导演手记-本机旧版.json')))) : null,
             h('div',{className:'sim-book-row'},
-              !locked ? h('label',{className:'sim-book-import'},'导入故事包',h('input',{type:'file',accept:'.json,application/json','aria-label':'导入故事包',onChange:importFile})) : null,
-              packs.length ? btn('导出备份',backup) : null),
+              !locked ? h('label',{className:'sim-book-import'},'导入故事包',h('input',{type:'file',disabled:!!current.wait,accept:'.json,application/json','aria-label':'导入故事包',onChange:importFile})) : null,
+              packs.length ? btn('导出备份',()=>backup(packs)) : null),
+            locked ? null :
             packs.map((p,i)=>h('div',{key:p.id,className:'sim-book-group'},
               h('div',{className:'sim-book-row'},toggle(p.name,p.enabled,enabled=>update(i,null,{enabled})),btn('移除',()=>change({remove:i}))),
               h('details',null,h('summary',null,'管理 '+p.stories.length+' 条 · 展开可见标题'),
@@ -6843,14 +6904,16 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
         return function notebook(locked, prepare, action, plan) {
           return h('div',{className:'sim-book',ref:box},
             h('button',{type:'button',className:'sim-book-launch','aria-expanded':!!current,'aria-label':'导演手记',title:'导演手记',disabled:!current && locked,
-              onClick:()=>{ if (!current) prepare(); open(); }},'手记'),
+              onClick:()=>{ if (!current) prepare(); return open(); }},'📓'),
             current ? h('section',{className:'sim-book-float',role:'region','aria-label':'导演手记'},
               h('div',{className:'sim-book-head'},h('b',null,'导演手记'),
-                current.packs.length ? btn(current.manage?'看最近':'管理',()=>change({manage:!current.manage,index:null,pending:null,remove:null})) : null,
+                btn('刷新',refresh),
+                !current.locked && current.packs.length ? btn(current.manage?'看最近':'管理',()=>change({manage:!current.manage,index:null,pending:null,remove:null})) : null,
                 h('button',{type:'button',title:'关闭手记','aria-label':'关闭手记',onClick:close},'✕')),
               current.error ? h('div',{className:'sim-book-error',role:'alert'},current.error) : null,
-              current.manage ? h('div',{className:'sim-book-scroll'},manage()) : card(locked,action,plan),
-              h('div',{className:'sim-book-info'},current.manage ? '不上传故事包 · 不调用模型' : '仅追加到草稿 · 不自动发送')) : null);
+              current.wait && !current.version ? h('div',{className:'sim-book-scroll',role:'status'},current.wait) :
+              current.manage ? h('div',{className:'sim-book-scroll'},manage()) : card(locked || !!current.wait,action,plan),
+              h('div',{className:'sim-book-info',role:'status'},current.wait || (current.manage ? '不调用模型 · 不随游戏存档导出' : '仅追加到草稿 · 不自动发送'))) : null);
         };
       }
 
@@ -18186,6 +18249,18 @@ sysMeta ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, sysMeta) 
                       { className: 'sim-plan-btn', title: '剧情策划', disabled: busy || planBusy, onClick: openPlanning },
                       '🧭'
                     ),
+                    showNotebook ? notebook(planLocked || !!planConfirm,
+                      () => { setOptsOpen(false); if (planOpen) hidePlan(); },
+                      text => {
+                        if (activeGameRef.current!==gameId || genericSendingRef.current) return;
+                        appendedPlan.current=true;
+                        setInput(old=>appendNote(old,text));
+                      },
+                      text => {
+                        if (activeGameRef.current!==gameId || planRequest.current) return;
+                        setPlanInput(old=>appendNote(old,text));
+                        openPlanPage(true);
+                      }) : null,
                     h('textarea', {
                       ref: actionBox, value: input,
                       placeholder: lastOpts.length ? '输入你的行动，回车发送（Shift+回车换行），或点左边的 🎯 选一条……' : '输入你的行动，回车发送（Shift+回车换行）……',
@@ -18244,18 +18319,6 @@ sysMeta ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, sysMeta) 
                     findQ.trim() ? h('button', { className: 'sim-find-b', title: '上一个', onClick: () => jumpToHit(findAt - 1) }, '↑') : null,
                     findQ.trim() ? h('button', { className: 'sim-find-b', title: '下一个', onClick: () => jumpToHit(findAt + 1) }, '↓') : null,
                     findQ.trim() ? h('button', { className: 'sim-find-b', title: '清除', onClick: () => setFindQ('') }, '✕') : null,
-                    showNotebook ? notebook(planLocked || !!planConfirm,
-                      () => { setOptsOpen(false); if (planOpen) hidePlan(); },
-                      text => {
-                        if (activeGameRef.current!==gameId || genericSendingRef.current) return;
-                        appendedPlan.current=true;
-                        setInput(old=>appendNote(old,text));
-                      },
-                      text => {
-                        if (activeGameRef.current!==gameId || planRequest.current) return;
-                        setPlanInput(old=>appendNote(old,text));
-                        openPlanPage(true);
-                      }) : null,
                   )
                 : null,
               h(
