@@ -125,6 +125,35 @@ test('展开是本地原生控件，不调用模型或刷新RPC，不改正文�
   assert.equal(walk(tree).some(node => node.type === 'button'), false);
 });
 
+test('窗口首屏第340轮用完整报头但不预取新闻；首次展开只读一期，仍保持同一折叠节点', async t => {
+  const e=await createHarness();t.after(e.cleanup);
+  const s=Object.assign(e.api.defaultState(),make(340),{_revision:17});s.protagonist.姓名='样本主角';
+  const gid=s.gameId,calls=[];e.seed(gid,s);
+  const client=loadClient(async(name,args)=>{calls.push([name.split('/').at(-1),args.kind]);return e.handles.get(name)(args);});
+  const initial=await client.api.call('getState',{reader:'window'},gid);
+  assert.equal(initial.transcript.length,14);assert.equal(initial.simulation.news.items,undefined);
+  const app=client.render(gid).functions;app.initLoaded(initial);app.openGenericTab('play');
+  const paper=()=>walk(client.render(gid).tree).find(n=>n.props?.className==='sim-world-news');
+  const first=paper();assert.ok(first);assert.equal(first.type,'details');assert.equal(first.props.open,undefined);
+  const header=tree=>walk(tree).find(n=>n.type==='summary');
+  assert.ok(walk(header(first)).some(n=>n.props?.className==='sim-world-news-toggle'),'首屏缺少展开报纸按钮');
+  const style=tree=>walk(tree).find(n=>n.type==='style')?.kids.join('');
+  assert.match(style(first),/sim-world-news>summary\{display:flex;[^}]*gap:/);
+  assert.match(style(first),/展开报纸/);assert.match(style(first),/收起报纸/);
+  assert.equal(first.props['data-news-seq'],340);assert.equal(walk(first).some(n=>n.type==='article'),false);
+  const reads=()=>calls.filter(([name])=>name==='read-section');
+  first.props.onToggle({currentTarget:{open:false}});assert.deepEqual(reads(),[]);
+  first.props.onToggle({currentTarget:{open:true}});first.props.onToggle({currentTarget:{open:true}});
+  let ready;
+  for(let i=0;i<100;i++) {
+    await new Promise(resolve=>setTimeout(resolve,5));ready=paper();
+    if(walk(ready).some(n=>n.type==='article'))break;
+  }
+  assert.equal(ready?.props.key,first.props.key);assert.deepEqual(header(ready),header(first));assert.equal(style(ready),style(first));
+  assert.equal(walk(ready).filter(n=>n.type==='li').length,10);assert.deepEqual(reads(),[['read-section','news']]);
+  assert.equal(e.requests.length,0);assert.equal(e.getState(gid)._revision,17);
+});
+
 test('实际App只在最新正文顶部放报纸，正文文本与字数不受影响', async () => {
   const e = await createHarness();
   try {
