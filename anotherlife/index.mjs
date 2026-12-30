@@ -4771,10 +4771,10 @@ function guessSockStrength(txt, scent, seed) {
 
   // 首算和重算共用。模拟局的余额与游标保留已确认账（含手动月结、经营及奖励），
   // 已有主角资金差分优先；凭据只补可核实且独立的一笔净支出，连同月结分别可退。
-  function expenseCheck(s, body, rows, changes, {turn,blocked,warnings,version}) {
+  function expenseCheck(s, body, rows, changes, {turn,blocked,version}) {
     const {next,why}=checkExpenses(s,body,rows,changes,{turn,blocked});
     if (next!==undefined) changes.push(engineDiff(['protagonist','金钱'],s.protagonist.金钱,next,'paidExpense'));
-    if (why) warnings.push({step:'账务',why});
+    // 日常实付不能核实时只保留核账状态与原文版本，既不另扣也不生成界面告警。
     const state=why?'待核':next!==undefined?'凭据补差':!Array.isArray(rows)?'未提交':!rows.length?'明确为空':'已有资金差分';
     return {version,state,submitted:Array.isArray(rows)?rows.length:0};
   }
@@ -8153,7 +8153,7 @@ if (微博新条.length) {
             /length|max.?tokens|truncat|incomplete|cancel|error|abort/i.test(String(finish?.kind || finish?.reason || finish?.type || finish || ''));
           expenseAudit=expenseCheck(s,sp.body,originalSettlement.paidExpenses,diffs,{
             blocked:incomplete || diagnostics.some(x=>x.path?.includes('金钱')),
-            warnings:dataWarnings,version:cpTextVersion});
+            version:cpTextVersion});
           applyDiffs(s, diffs);
           phoneSettled=diagnostics.length===0&&(diffs.length>0||!!String(sj.summary||'').trim());
           present = sceneNames(s,sp.body,sharedSkipped?undefined:originalSettlement.sceneNpcs,sceneAudit,view);
@@ -13035,13 +13035,12 @@ reg('rebuildSummaries', async ({ gameId }) => {
         diagnostics.some(d => d.path?.join('.') === 'world.当前日期时间'))) {
       throw Error('重算缺少有效的本轮结束时间，旧结果保留');
     }
-    const expenseWarnings=[];
     const sourceChanged=modern && (latest.expenseCheck?.sourceChanged ||
       latest.phoneEventsBodyHash!==storyPhoneBodyHash(latest.body) ||
       latest.expenseCheck?.version && latest.expenseCheck.version!==latest.textVersion);
     const expenseAudit=expenseCheck(s,latest.body,sj.paidExpenses,changes,{
       turn:modern?latest:null,blocked:!String(sj.summary || '').trim() || (modern && endTime===undefined) || diagnostics.some(x=>x.path?.includes('金钱')),
-      warnings:expenseWarnings,version:latest.textVersion});
+      version:latest.textVersion});
     if(sourceChanged)expenseAudit.sourceChanged=true;
     // 只有校验通过后才替换本轮的叙事差分；已确认的引擎记录不再 apply。
     const diffs = [...retained, ...changes];
@@ -13085,9 +13084,13 @@ reg('rebuildSummaries', async ({ gameId }) => {
     const cpResult = recalculateCP(); diffs.push(...cpResult.diffs); diagnostics.push(...cpResult.issues);
     const intimacyResult = recalculateIntimacy(); diffs.push(...intimacyResult.diffs); diagnostics.push(...intimacyResult.issues);
     refreshRecalculatedIssues(s,latest,{before:baseline,diagnostics});
-    if (sj.paidExpenses!==undefined) {
-      const others=(latest.issues||[]).filter(x=>!(x.step==='账务' && String(x.why).startsWith('日常实付：')));
-      if (others.length || expenseWarnings.length) latest.issues=[...others,...expenseWarnings];else delete latest.issues;
+    if (Array.isArray(latest.issues)) {
+      // 重算本来就要写这一轮；兼容旧版按步骤拼接的多项提示，不碰更早的历史。
+      latest.issues=latest.issues.flatMap(x=>{
+        if (x?.step!=='账务' || !String(x.why).includes('日常实付：')) return [x];
+        const why=String(x.why).split('；').filter(r=>!r.trimStart().startsWith('日常实付：')).join('；');
+        return why ? [{...x,why}] : [];
+      });
     }
     latest.expenseCheck=expenseAudit;
     await turnLog('[重算结算] gameId='+gameId+' seq='+latest.seq+' mode='+(modern?'叙事重算':'变量重算')+' accepted='+(diffs.length-retained.length)+' rejected='+diagnostics.length + ' cp=' + JSON.stringify(cpRecalcAudit));

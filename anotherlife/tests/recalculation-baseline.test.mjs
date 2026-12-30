@@ -276,7 +276,7 @@ test('重算不能把手工余额、正文被改、旧差分不连续、币种�
     const st=clone(m);edit(st,st.transcript.at(-1));e.seed('test',st);
     for(let i=0;i<2;i++){
       const s=await recalc();assert.equal(s.protagonist.金钱,st.protagonist.金钱);
-      const a=s.transcript.at(-1);assert.equal(a.expenseCheck.state,'待核');assert.equal(a.issues.filter(x=>x.why.startsWith('日常实付')).length,1);
+      const a=s.transcript.at(-1);assert.equal(a.expenseCheck.state,'待核');assert.ok(!a.issues?.some(x=>x.why.includes('日常实付')));
     }
   }
 });

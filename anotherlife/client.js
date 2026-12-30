@@ -7439,7 +7439,19 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
           const [perfBusy, setPerfBusy] = React.useState(false);
           const [repairPicks, setRepairPicks] = React.useState([]);
           const careGame = React.useRef(gameId); careGame.current = gameId;
-          const oldDebutNotice = x => x?.step==='星途' && String(x.why).includes('到「星途模拟」页打开开关');
+          // 关闭是本次阅读的操作，不更改历史、备份或版本。同序号的新稿和新问题仍需显示。
+          const [closedIssues, setClosedIssues] = React.useState([]);
+          function visibleReason(step, why) {
+            if (step!=='账务' || typeof why!=='string') return why;
+            return why.split('；').filter(r=>!r.trimStart().startsWith('日常实付：')).join('；');
+          }
+          function visibleNotices(t) {
+            return (Array.isArray(t.issues)?t.issues:[]).flatMap(x=>{
+              if (!x || (x.step==='星途' && String(x.why).includes('到「星途模拟」页打开开关'))) return [];
+              const why=visibleReason(x.step,x.why);
+              return why===x.why ? [x] : why ? [{...x,why}] : [];
+            });
+          }
           const [qualityReport, setQualityReport] = React.useState(null);
           React.useEffect(() => {
             if (qualityReport?.revision!=null && Number(qualityReport.revision)!==Number(state?._revision||0)) {
@@ -12579,6 +12591,8 @@ const applyBirth = (text) => setProtagMany({ 生日: text });
            */
           function EntryView({ t, av, key }) {
             const visibleChanges = t.role === 'assistant' ? settlementRows(t.diffs, state) : [];
+            const notices = visibleNotices(t);
+            const issueKey = notices.length && JSON.stringify([gameId,t.role,t.seq,t.textVersion,t.ts,notices]);
             const search = t.role === 'assistant' && t.textVersion && t.googleSearch?.textVersion === t.textVersion ? t.googleSearch : null;
             const editing = editingKey === t.role + '-' + t.seq;
             return h(
@@ -12657,23 +12671,23 @@ const applyBirth = (text) => setProtagMany({ 生日: text });
                 h('div', { className: 'sim-body-text', key:t.textVersion, onClickCapture:t.role==='assistant'?e=>tapStoryLine(e,t):undefined }, editing ? null : renderBody(t.role === 'assistant' ? stripStorySources(t.body) : t.body, av, bodyNames, openByName, {events:t.phoneEvents || [],protagonist:state.protagonist?.姓名,songs:lyricUI.story(t)})),
                 // 这一轮出过的问题：不折叠、直接列在正文下面。
                 // 进度条上的黄灯一刷新就没了，玩家事后回来看不出哪轮出过事。
-                Array.isArray(t.issues) && t.issues.some(x => x && !oldDebutNotice(x))
+                notices.length && !closedIssues.includes(issueKey)
                   ? h(
                       'div',
                       { className: 'sim-issues' },
-                      t.issues.map((x, i) => !x || oldDebutNotice(x) ? null :
+                      notices.map((x, i) =>
                         h(
                           'div',
                           { className: 'sim-issue', key: i },
                           h('span', { className: 'step' }, (STAGE_LABEL[x.step] && STAGE_LABEL[x.step][1]) || x.step),
                           renderIssueReason(x),
-                          // 看过就关掉：删的是 transcript 里这一轮的 issues，刷新后也不会回来
+                          // 只收起当前版本的提示，关闭时不访问宿主。
                           h('button', {
                             className: 'sim-issue-x',
                             title: '关掉这一轮的问题提示',
                             onClick: (e) => {
                               e.stopPropagation();
-                              run(call('dismissIssues', { seq: t.seq }, gameId));
+                              setClosedIssues(old=>[...old.slice(-99),issueKey]);
                             },
                           }, '✕'),
                         )
@@ -17943,8 +17957,11 @@ sysMeta ? h('div', { className: 'sim-hint', style: { marginTop: 8 } }, sysMeta) 
                   // 记住「走到哪一步了」：出错时用它标出是哪一步挂的
                   if (st !== 'idle' && st !== 'error' && st !== 'ok' && st !== 'done') stageAtRef.current = st;
                   setStage({ stage: st, text: p.text || '' });
-                  setWarnSteps(Array.isArray(p.warn) ? p.warn : []);
-                  setWarnWhy(p.why && typeof p.why === 'object' ? p.why : {});
+                  const why = {...(p.why && typeof p.why === 'object' ? p.why : {})};
+                  const oldBill = why.账务;
+                  if (oldBill) why.账务 = visibleReason('账务',oldBill);
+                  setWarnSteps((Array.isArray(p.warn) ? p.warn : []).filter(k=>k!=='账务' || !oldBill || why.账务));
+                  setWarnWhy(why);
                 })
                 .catch(() => {});
             };
