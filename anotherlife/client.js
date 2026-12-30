@@ -6729,7 +6729,6 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
         const current = visible && gameId && gameId === book?.gameId ? book : null;
         const scope = React.useRef(null);
         scope.current = current;
-        const key = 'anotherlife:director:v1:' + gameId;
         const view = React.useRef(null), cache = React.useRef(null), writes = React.useRef(new Map());
         view.current = visible ? gameId : null;
         const alive = token => view.current===gameId && live.current===token;
@@ -6757,11 +6756,6 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
         async function refresh() {
           const next={gameId,packs:[],manage:true,wait:'正在读取远端手记…'};
           display(next);
-          let legacy=[],legacyError='';
-          try {
-            const raw=window.localStorage.getItem(key);
-            if (raw) legacy=notePacks(raw);
-          } catch { legacyError='本机旧手记无法读取，未改动本机数据。'; }
           try {
             // 刚提交就收起再打开，先等已发出的写请求结束，再核对服务端版本。
             if (writes.current.has(gameId)) await writes.current.get(gameId).catch(()=>{});
@@ -6772,9 +6766,9 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
             if (typeof r.version!=='string' || !r.version || (r.unchanged ? r.version!==old?.version : !Array.isArray(r.packs))) throw Error('手记版本无效，请刷新页面。');
             const packs=r.unchanged ? old.packs : notePacks(JSON.stringify({format:notebookFormat,packs:r.packs}));
             cache.current={gameId,version:r.version,packs};
-            display({...cache.current,manage:!packs.length,legacy,legacyError});
+            display({...cache.current,manage:!packs.length});
           } catch (err) {
-            if (alive(next)) display({gameId,packs:[],manage:true,legacy,legacyError,error:err.message,locked:true});
+            if (alive(next)) display({gameId,packs:[],manage:true,error:err.message,locked:true});
           }
         }
         function open() { if (current) return close(); return refresh(); }
@@ -6831,10 +6825,10 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
           if (incoming.some(p => current.packs.some(old => p.id === old.id))) change({pending:incoming,remove:null});
           else return merge(incoming);
         }
-        function backup(packs,filename='导演手记.json') {
+        function backup() {
           try {
-            const url = URL.createObjectURL(new Blob([JSON.stringify({format:notebookFormat,packs})],{type:'application/json'}));
-            const a = document.createElement('a'); a.href = url; a.download = filename;
+            const url = URL.createObjectURL(new Blob([JSON.stringify({format:notebookFormat,packs:current.packs})],{type:'application/json'}));
+            const a = document.createElement('a'); a.href = url; a.download = '导演手记.json';
             a.click(); setTimeout(() => URL.revokeObjectURL(url),3000);
           } catch { change({error:'此浏览器无法下载，请用系统浏览器打开。'}); }
         }
@@ -6847,22 +6841,16 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
         const btn = (label, onClick, disabled=false, cls='') => h('button',{type:'button',className:cls,disabled:disabled || !!current?.wait,onClick},label);
         const toggle = (label, checked, onChange) => h('label',null,h('input',{type:'checkbox',checked,disabled:!!current.wait || current.locked,onChange:e=>onChange(e.target.checked)}),label);
         function manage() {
-          const {packs, pending, remove, locked, legacy=[],legacyError} = current;
-          const missing=legacy.filter(p=>!packs.some(old=>old.id===p.id));
+          const {packs, pending, remove, locked} = current;
           const cancel = () => change({pending:null,remove:null});
           if (pending || remove != null) return h('div',null,
             h('div',null,pending ? '同 ID 的包将被替换，保留同 ID 的开关和完成标记。新版删去的条目也会移除。' : '从远端本局移除「'+packs[remove].name+'」及其标记？所有设备都会移除。'),
             h('div',{className:'sim-book-row'},btn('返回',cancel),pending ? btn('确认更新',()=>merge(pending)) : btn('确认移除',()=>save(packs.filter((_,i)=>i!==remove),{manage:true},{packId:packs[remove].id,field:'remove',value:true}))));
           return h(React.Fragment,null,
             h('div',{className:'sim-book-sub'},'同一服务器、同一局共用故事包和进度。导入即保存到服务器，不交给模型。'),
-            legacyError ? h('div',{className:'sim-book-sub'},legacyError) : null,
-            legacy.length ? h('div',{className:'sim-book-group'},
-              h('div',{className:'sim-book-sub'},locked ? '旧版本机备份仍在，可先导出。' : missing.length ? '本机有 '+missing.length+' 个旧包未同步。只上传远端没有的包，保留开关和进度。' : '远端已有同 ID 包，以远端进度为准。本机旧版仍可导出。'),
-              h('div',{className:'sim-book-row'},!locked && missing.length ? btn('迁移本机手记',()=>merge(missing),false,'sim-book-primary') : null,
-                btn('导出本机旧版',()=>backup(legacy,'导演手记-本机旧版.json')))) : null,
             h('div',{className:'sim-book-row'},
               !locked ? h('label',{className:'sim-book-import'},'导入故事包',h('input',{type:'file',disabled:!!current.wait,accept:'.json,application/json','aria-label':'导入故事包',onChange:importFile})) : null,
-              packs.length ? btn('导出备份',()=>backup(packs)) : null),
+              packs.length ? btn('导出备份',backup) : null),
             locked ? null :
             packs.map((p,i)=>h('div',{key:p.id,className:'sim-book-group'},
               h('div',{className:'sim-book-row'},toggle(p.name,p.enabled,enabled=>update(i,null,{enabled})),btn('移除',()=>change({remove:i}))),
