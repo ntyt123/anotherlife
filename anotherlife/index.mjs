@@ -53,6 +53,8 @@ import {plainStoryFallback} from './lib/story-fallback.mjs';
 import {mergeActorGroup,isProtagonistEntry} from './lib/roster-tools.mjs';
 import {withoutMetrics, relationDetail} from './lib/relationship-fields.mjs';
 import {SCENE_RULE, SCENE_SCHEMA, sceneNames, lastAppearance, nameMention} from './lib/scene-presence.mjs';
+import {ITEM_RULE,settleItems,priorTransfers,checkTransfers} from './lib/item-updates.mjs';
+import {LETTER_RULE,LETTER_MEMORY,letterPair,letterHint,checkDirection,letterLines,summaryProjection} from './lib/letter-boundary.mjs';
 import {EXPENSE_RULE, EXPENSE_SCHEMA, checkExpenses} from './lib/expense-evidence.mjs';
 import {SHARED_RULE, SHARED_SCHEMA, SHARED_PICK, settlementView, recordShared, sharedRecall} from './lib/shared-history.mjs';
 import {FEELING_SCHEMA, FEELING_RULE, recordFeelings, selectedFeelings, playerSource} from './lib/feeling-evidence.mjs';
@@ -94,7 +96,7 @@ const REV = (() => {
   try {
     const version = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version;
     const hash = createHash('sha256');
-    for (const name of ['index.mjs', 'lib/prompt-defaults.mjs', 'lib/writing-contract.mjs', 'lib/expense-evidence.mjs', 'lib/scene-presence.mjs', 'lib/data-quality.mjs', 'lib/lyrics.mjs', 'lib/planning.mjs', 'lib/message-actions.mjs', 'lib/oracle-context.mjs', 'lib/save-care.mjs', 'lib/story-profiles.mjs', 'lib/relationship-fields.mjs', 'lib/feeling-evidence.mjs', 'lib/shared-history.mjs', 'lib/runtime-core.mjs', 'lib/story-parser.mjs', 'lib/weibo-core.mjs', 'lib/state-transactions.mjs', 'lib/data-integrity.mjs', 'lib/phone-core.mjs', 'lib/initial-data.mjs', 'lib/feed-core.mjs', 'lib/wardrobe-repair.mjs', 'lib/writing-style-core.mjs', 'lib/writing-style-host.mjs', 'lib/scent-text-sync.mjs']) hash.update(readFileSync(new URL('./' + name, import.meta.url), 'utf8').replace(/\r\n/g, '\n'));
+    for (const name of ['index.mjs', 'lib/prompt-defaults.mjs', 'lib/writing-contract.mjs', 'lib/expense-evidence.mjs', 'lib/letter-boundary.mjs', 'lib/item-updates.mjs', 'lib/scene-presence.mjs', 'lib/data-quality.mjs', 'lib/lyrics.mjs', 'lib/planning.mjs', 'lib/message-actions.mjs', 'lib/oracle-context.mjs', 'lib/save-care.mjs', 'lib/story-profiles.mjs', 'lib/relationship-fields.mjs', 'lib/feeling-evidence.mjs', 'lib/shared-history.mjs', 'lib/runtime-core.mjs', 'lib/story-parser.mjs', 'lib/weibo-core.mjs', 'lib/state-transactions.mjs', 'lib/data-integrity.mjs', 'lib/phone-core.mjs', 'lib/initial-data.mjs', 'lib/feed-core.mjs', 'lib/wardrobe-repair.mjs', 'lib/writing-style-core.mjs', 'lib/writing-style-host.mjs', 'lib/scent-text-sync.mjs']) hash.update(readFileSync(new URL('./' + name, import.meta.url), 'utf8').replace(/\r\n/g, '\n'));
     return 'host-v71-' + version + '-' + hash.digest('hex').slice(0, 12);
   } catch { return 'host-v71-source-unavailable'; }
 })();
@@ -6149,9 +6151,10 @@ let aiPickFail = '';
     const cat = E
       .map((e) => e.id + ' | ' + e.hint)
       .join('\n');
+    const mail=new Map(visible.slice(-6).filter(t=>t.role==='assistant').map(t=>[t.seq,letterLines(t.body)]));
     const recent = visible
       .slice(-6)
-      .map((t) => (historyOn && Number.isSafeInteger(t.seq) ? '第'+t.seq+'轮·' : '') + (t.role === 'user' ? '玩家：' : '叙事：') + (t.body || ''))
+      .map((t) => (historyOn && Number.isSafeInteger(t.seq) ? '第'+t.seq+'轮·' : '') + (t.role === 'user' ? '玩家：' : '叙事：') + summaryProjection(t.body||'',mail.get(t.seq)||new Set()))
       .join('\n');
     // 破限词：这条也是要读正文的，少了它会漏挑与身体、情事相关的条目
     const jbP = await activeJailbreak();
@@ -6633,6 +6636,7 @@ let aiPickFail = '';
       '旧压力可以仍在，却不占据此刻。换视角不等于复盘职业履历；玩家点题、人物自然想起或确实受影响时照实写，否则可以只顾眼前的闲事。让困难和快乐各自成立，不强求苦中作乐或苦乐配对。',
       NARRATIVE_RULES,
       CURRENT_LOCATION_RULES,
+      LETTER_RULE,
       '【承接与取景】熟悉的场所再出现，写这次有意思的变化。感官细节跟着此刻的兴趣走；同一处再细看，写动作、触感或视角的变化，不从头重列衣着和外形。熟人能接半句话，不用轮流交代近况或给彼此讲常识。',
       '回忆先认准是哪一次，再核对谁做、谁看见、原话给了谁；同地不同次不能互借物件和动作。记不清就少说一层。分清本人决定、家人意见和谁去办。并列的事逐件接续，一件已定不代表另一件也定了；后文说到「都、两件」先对照分项，除非另有进展。',
       '严格跟随世界观设定（时代、时间地点、社会规则、势力、风俗、叙事基调）。现实题材中出现的真实人物，其个人信息、性格、外貌须与现实一致。',
@@ -7068,9 +7072,9 @@ async function settleSystemPrompt(s, gameId, body, phoneBridge) {
       "- 虚拟资产每条明确名称／类型／归属／权利标的／简介／权利内容／行使方式／限制与义务；简介至少40字，后三项各至少12字，按所有权、版权、合约、账号等类型分别写。只描述既有权益；通用机制必须写为以已确认份额和约定为限的条件，不擅自授予控制、分红、独占或转授权。成本、估值、股份、分成、取得时间、到期日、交易方和具体条款只沿用明确事实，未知留空；所有者不代表100%持股，不为补字段编造合同或财务事实。",
       "- 实体资产的收入、支出、净利润、估值、成本、贷款和余额只在原文或本轮已发生经济事实明确时记录；未知留空，不凭业务类型、身份或规模猜数字，不为了补资料改账。运营状态仍需描述清楚。自住住房与日常用车仍只在住所／交通。",
       "- 实体资产有已知楼层时，可按楼层写主要设施；未知楼层、面积或员工数不凑数字。已声明虚构经营主体可设计与用途相容的普通办公或生产功能，但这不代表新增产权、设备采购、账户或支出。",
-      '- other/diffs：额外变化优先用 {"path":["protagonist","住所"],"value":新值}（也兼容to）。路径相对state根。主角的疾病与伤病、婚姻状况、配偶、子女、私人关系、隐患、收支、债务、凭证、事业、住所、交通均在protagonist下面；技能与状态值在skills_items，随身物品在protagonist.物品；实体资产和虚拟资产在state根。兼容直接顶层日常字段、中文主角/世界/角色/人物关系容器和点路径/JSON指针，但优先用规范位置，不混交同一变量的不同值。明确路径提交的列表按完整新列表替换，须保留未变条目；顶层住所只交新增或变更记录即可，会按精确房屋标识增量更新，不按城市猜测合并。',
+      '- other/diffs：额外变化优先用 {"path":["protagonist","住所"],"value":新值}（也兼容to）。路径相对state根。主角的疾病与伤病、婚姻状况、配偶、子女、私人关系、隐患、收支、债务、凭证、事业、住所、交通均在protagonist下面；技能与状态值在skills_items，主角随身物品在protagonist.物品，NPC随身物品在各自的物品字段；实体资产和虚拟资产在state根。兼容直接顶层日常字段、中文主角/世界/角色/人物关系容器和点路径/JSON指针，但优先用规范位置，不混交同一变量的不同值。除随身物品外，明确路径提交的列表按完整新列表替换，须保留未变条目；顶层住所只交新增或变更记录即可，会按精确房屋标识增量更新，不按城市猜测合并。',
       '- **字段名一律用上面列出的那个，不要用界面上的显示名**：收支（不是「月收入」「月支出」）、债务（不是「债务与欠账」）、凭证（不是「凭证与资格」）、事业（不是「事业与投资」）、住所／交通（不是「居所」）。名字写错不会报错，但内容会落到界面上看不见的地方去。',
-      '- **归属钉死，别写重**：技能与状态值一律写到 skills_items 下，**不要写进主角对象**；随身物品一律写 protagonist.物品（{名字,品质,获取时间,简介,属性提升}），**不要再写「背包」**；实体资产＝已声明经营主体、投资房产、设备、土地与收藏品；自住住房和日常用车只在住所／交通，不重复建立产业，虚拟资产＝股权/版权/项目/合约/账号/商誉等无形权利。',
+      '- **归属钉死，别写重**：技能与状态值一律写到 skills_items 下，**不要写进主角对象**；主角随身物品一律写 protagonist.物品（{名字,品质,获取时间,简介,属性提升}），**不要再写「背包」**；实体资产＝已声明经营主体、投资房产、设备、土地与收藏品；自住住房和日常用车只在住所／交通，不重复建立产业，虚拟资产＝股权/版权/项目/合约/账号/商誉等无形权利。',
       '- 【当前日期时间】要随剧情推进，始终保持 `2018年8月21日 星期六 12:00:03 晴 端午节` 这一行格式：年月日 → 星期 → 时分秒 → 天气（1~2 字）→ 特殊日期（没有就省略）。时间没变化也要按实际写出当前时刻，不要留模糊描述。',
       '- 主角更新只能写protagonist；chars只写NPC，不能因主角在正文出场就给主角另建NPC。同名人物用已登记actorId区分，身份有冲突时不要猜归属。',
       '- 主角的「标签」「表性格」「里性格」「当前想法」由玩家自己维护，不要写；**NPC新建或缺项时必须写表性格、里性格、背景；既有非空固定资料默认不重写；重大长期变化或玩家明确更正时，在chars中对应角色提交需变更的固定字段，并写固定资料变更依据说明来源与所改事实。当前想法和当前状态单独更新，不代替固定人设。**',
@@ -7078,11 +7082,13 @@ async function settleSystemPrompt(s, gameId, body, phoneBridge) {
       '【NPC分栏记录】一件事只记一次，按新增信息选栏。表性格、里性格用句子，不用形容词列表。动态字段各自有变化才更新，没变化就省略，不为填满而编造、同义改写或清空旧值。',
       '主角和配角的当前状态都不是聊天纪要。已聊完的趣事留在原文，若改变了接下来的安排，写现在的安排；只在确实影响今后相处时更新关系备注，保留原有仍有效的约定和边界。',
       '当前状态写本轮结束时仍在持续的处境或行动；当前想法写从本人视角出发的真实念头、牵挂或误会，限其所知，依据本轮情境与已有经历，不复述动作，不替人物诊断或预定成长。两者可以只变一项。',
-      '【结算段号】〔段N〕可供两项选择，〔场N〕只供出场核对。只选本轮正文真实存在的号码，不照搬示例。编号不是原文，不抄入其他凭据、手机消息或小结。',
+      ITEM_RULE,
+      '【结算段号】出场、实付和物品交接可选〔段N〕或〔场N〕，共同经历只选〔段N〕。只选本轮正文真实存在的号码，不照搬示例。编号不是原文，不抄入其他凭据、手机消息或小结。',
       SCENE_RULE,
       FEELING_RULE,
       SHARED_RULE,
       EXPENSE_RULE,
+      LETTER_RULE,LETTER_MEMORY,
       DECISION_MEMORY,
       '关系备注（relationships.备注）只记确实影响今后相处的变化。约定写清双方、事项与时间，改期或兑现要更新原约，不混用别件事的时间。只是又聊起旧事，不为此重写备注；若有后果，记后果而不是重抄笑话。不把一方的心声当作双方共识，不同步抄进 chars 的关系备注或背景。一次互动里不同的信息可以分开记：仍在等车是状态，怕赶不上面试是想法，约好明天轮流接送才是约定。',
       '- **疾病与伤病是数组**（主角和角色）：以已确认的设定和实际变化为准，不按年龄、职业或生活方式推定伤病，暂时疲劳不等于患病。新建无已知伤病填 []，既有无变化省略此字段；更新时保留未痊愈的旧项。每条只写「程度 + 病名」，6~10 字，不写成因、症状或「无」「健康」。',
@@ -7126,7 +7132,12 @@ async function settleSystemPrompt(s, gameId, body, phoneBridge) {
     if(issues.length)turn.issues=issues;else delete turn.issues;
   }
 
-  function settleToDiffs(s, sj, diagnostics = [], submittedForOverride = null) {
+  function checkedMemory(value,{pair,rows,transfers},person='') {
+    if(typeof value!=='string')return value;
+    const publicText=rows?.size?summaryProjection(value,rows):value;
+    return checkTransfers(checkDirection(publicText,pair,person),transfers,person);
+  }
+  function settleToDiffs(s, sj, diagnostics = [], submittedForOverride = null, evidence = {}) {
     const originalUpdate=sj;
     if (!sj || typeof sj !== 'object') return [];
     const compatibility=normalizeSettlementUpdate(s,sj,diagnostics);
@@ -7268,6 +7279,13 @@ async function settleSystemPrompt(s, gameId, body, phoneBridge) {
       diffs.push({ path: ['relationships', rels.length + k], to: x });
     });
     diffs = routeFields(s, dedupeModelDiffs(diffs,diagnostics), sj);
+    diffs = settleItems(s,diffs,diagnostics,evidence);
+    for(const d of diffs){
+      const [root,i,k]=d.path;
+      if(root!=='relationships')continue;
+      if(k==='备注' && s.relationships?.[i]?.对象)d.to=checkedMemory(d.to,evidence,s.relationships[i].对象);
+      else if(k==null && d.to?.对象 && typeof d.to.备注==='string')d.to={...d.to,备注:checkedMemory(d.to.备注,evidence,d.to.对象)};
+    }
     const reviewed = wardrobeReviewDiff(s, sj);
     if (reviewed) diffs.push(reviewed);
     if (s.simulation?.enabled) {
@@ -8064,7 +8082,8 @@ if (微博新条.length) {
     let settledPhoneEvents = [];
     let diffs = [];
     let feelingEvidence, sharedEvents, present, expenseAudit, sharedSkipped=true;
-    const view=settlementView(sp.body),sceneAudit={};
+    const view=settlementView(sp.body),sceneAudit={},pair=letterPair(s,sp.body,sendText);
+    const evidence={view,pair,rows:letterLines(sp.body),transfers:[]};
     let summary = '';
     let settleOptions = [];
     const settleCfg = (s.config && s.config.settle) || {};
@@ -8075,7 +8094,7 @@ if (微博新条.length) {
       try {
         const msgs = [
           { role: 'system', content: await settleSystemPrompt(s, gid, sp.body, phoneBridge) + (cpFrame.enabled ? '\n' + CP_RULES + cpContext(s, cpFrame.facts) : '') + (s.simulation?.enabled ? '\n' + promptText('simulation',SIMULATION_RULES) + (genericPlan ? genericPlan.context : genericHost.context(s)) : '') },
-          { role: 'user', content: '本轮玩家输入（区分设定更正与角色言行）：\n' + String(sendText || '') + '\n\n本轮正文：\n' + view.content + (phoneBridge.settlement?'\n\n'+phoneBridge.settlement:'') },
+          { role: 'user', content: '本轮玩家输入（区分设定更正与角色言行）：\n' + summaryProjection(String(sendText || ''),evidence.rows) + '\n\n本轮正文：\n' + summaryProjection(view.content,evidence.rows) + letterHint(pair) + (phoneBridge.settlement?'\n\n'+phoneBridge.settlement:'') },
         ];
       // 结算也量一下：这次调用的输入量一直是黑盒，而它每轮都跑一次。
       // 正文那次 sys 八万字，要是结算也差不多，那才是真正在烧钱的地方。
@@ -8117,7 +8136,8 @@ if (微博新条.length) {
           s._simulationStagedActions = genericPlan ? genericPlan.actions.filter(x => x.type !== 'request') : [];
           const compatibility = normalizeSettlementUpdate(s, sj, diagnostics);
           sj = compatibility.update;
-          try { diffs.push(...settleToDiffs(s, sj, diagnostics, compatibility.submittedFor)); } finally { delete s._simulationStagedActions; }
+          const blocked=!!(cutStory || settleRes?.stopped || settleRes?.truncated || isTruncated(settleRes?.finish) || opts.shouldStop?.() || !String(sj.summary||'').trim());
+          try { diffs.push(...settleToDiffs(s, sj, diagnostics, compatibility.submittedFor,{...evidence,blocked})); } finally { delete s._simulationStagedActions; }
           if (diagnostics.length) { const issue=settlementIssueFromDiagnostics(diagnostics); settlementDiagnostics.push(...issue.details); dataWarnings.push({ step:'资料',why:issue.why }); }
           await turnLog('[settle-shape] gameId=' + gid + ' seq=' + seq + ' keys=' + Object.keys(originalSettlement).join(',') + ' other=' + (Array.isArray(originalSettlement.other) ? originalSettlement.other.length : 0) + ' accepted=' + diffs.length + ' rejected=' + diagnostics.length);
           if (!settleRes?.stopped && !isTruncated(settleRes?.finish)) feelingEvidence = sj.feelingEvidence;
@@ -8125,7 +8145,7 @@ if (微博新条.length) {
             sharedSkipped = false;
             sharedEvents = originalSettlement.sharedEvents;
           }
-          summary = String(sj.summary || '');
+          summary = checkedMemory(String(sj.summary || ''),evidence);
           settleOptions = Array.isArray(sj.options) ? sj.options : [];
           const finish=settleRes?.finish;
           const incomplete=cutStory || sharedSkipped || opts.shouldStop?.() || !summary.trim() ||
@@ -8390,6 +8410,7 @@ if (微博新条.length) {
     return [
       '你是剧情记录员。把给的正文按**时间顺序**整合成一份连贯、精炼、可长期留存的记录。',
       NARRATIVE_RULES,
+      LETTER_RULE,LETTER_MEMORY,
       DECISION_MEMORY,
       '规则：',
           // 上一版这条写得太松，模型把「一幕」理解成「一个时间点」，
@@ -8451,6 +8472,7 @@ if (微博新条.length) {
     return [
       '你是剧情记录员。下面给了**多段**已经写好的剧情记录，请把它们**按时间线合并成一份长期记录**（供以后当"前情"用）。',
       CHARACTER_MEMORY_RULE,
+      LETTER_RULE,LETTER_MEMORY,
       DECISION_MEMORY,
       '规则：',
       '1) 同一日期、同一地点、同一件事的内容合并成一段，去掉重复描写，保留最完整的版本。',
@@ -8473,17 +8495,38 @@ if (微博新条.length) {
    * 小总结只当索引附在后面 —— 它带着这一轮的时间与要点，能防止模型在长正文里迷路，
    * 但不能让它顶替正文。
    */
-  function summarySource(s, from, to, 每轮上限) {
+  // 只用本段实际纳入的原文，不借被排除的轮次纠正人物或隐去玩家更正。
+  function mailSources(s,from,to) {
+    const users=new Map(),letters=new Map();
+    for(const t of s.transcript||[]) {
+      if(t.seq<from || t.seq>to || isExcludedFromContext(t))continue;
+      if(t.role==='user'){users.set(t.seq,t);continue;}
+      const body=String(t.body||''),rows=letterLines(body),pair=letterPair(s,body,playerSource(users.get(t.seq)));
+      const transfers=priorTransfers(s,t);
+      if(rows.size || pair || transfers.length)letters.set(t.seq,{rows,pair,transfers});
+    }
+    return letters;
+  }
+  function checkSummaryMail(value,letters) {
+    const pairs=[...letters.values()].map(x=>x.pair).filter(Boolean);
+    // 同一摘要覆盖多次互寄，不跨轮猜哪条对应这次。
+    const entries=[...letters.values()];
+    return checkedMemory(value,{pair:pairs.length===1?pairs[0]:null,rows:new Set(entries.flatMap(x=>[...x.rows])),transfers:entries.flatMap(x=>x.transfers)});
+  }
+  function summarySource(s, from, to, 每轮上限, letters=mailSources(s,from,to)) {
     const 上限 = Number(每轮上限);
     const 限 = isFinite(上限) && 上限 >= 0 ? Math.floor(上限) : 12000;
     const parts = [];
     (s.transcript || []).forEach(function (t) {
       if (t.seq < from || t.seq > to || isExcludedFromContext(t)) return;
+      const mail=letters.get(t.seq);
+      const source=String(t.body||'').trim();
+      const projected=mail?summaryProjection(source,mail.rows):source;
       if (t.role === 'user') {
-        parts.push('【第 ' + t.seq + ' 轮 · 玩家行动】' + String(t.body || '').trim());
+        parts.push('【第 ' + t.seq + ' 轮 · 玩家行动】' + projected);
         return;
       }
-      const 正文 = String(t.body || '').trim();
+      const 正文 = projected;
       const 段 = [];
       段.push('【第 ' + t.seq + ' 轮 · 正文】');
       if (正文) {
@@ -8497,6 +8540,7 @@ if (微博新条.length) {
         return p[0] === 'world' && p[1] === '当前日期时间';
       });
       const 时间 = 时 ? String(时.to || 时._prev || '').trim() : '';
+      if (mail?.pair) 段.push(letterHint(mail.pair));
       if (时间) 段.push('（该轮结束时：' + 时间 + '）');
       parts.push(段.join('\n'));
     });
@@ -8509,7 +8553,8 @@ if (微博新条.length) {
     // 早先「必须有 baseURL」的写法会让切好的模型永远被判成「未配置」（踩过）。
     if (!cfg.model) throw new Error('请先在设定页配置总结模型');
     const so = summaryOpts(s);
-    const src = summarySource(s, from, to, so.正文上限);
+    const letters=mailSources(s,from,to);
+    const src = summarySource(s, from, to, so.正文上限, letters);
     if (!src.trim()) throw new Error('该范围内没有内容');
     const text = await callSlot(
       s,
@@ -8536,7 +8581,7 @@ if (微博新条.length) {
       if (出现 > 3) throw new Error('总结出现了复读（同一段重复 ' + 出现 + ' 次），已丢弃');
     }
     s.summaries = Array.isArray(s.summaries) ? s.summaries : [];
-    const 新段 = { name: '第' + from + '-' + to + '轮', content: clean, start: from, end: to, ts: Date.now(), kind: 'block' };
+    const 新段 = { name: '第' + from + '-' + to + '轮', content: checkSummaryMail(clean,letters), start: from, end: to, ts: Date.now(), kind: 'block' };
     if (replace) {
       // 重生成：先把范围重叠的旧段扔掉（含被它包含的大总结）
       s.summaries = s.summaries.filter(function (x) {
@@ -8553,7 +8598,7 @@ if (微博新条.length) {
     s.summaries.sort((a, b) => startOf(a) - startOf(b));
     coverage(s);
     appendLog('summary', 'block', '第' + from + '-' + to + '轮 → ' + clean.length + ' 字');
-    return clean;
+    return 新段.content;
   }
 
   /** 把最早的若干段（保留最近 SUMMARY_KEEP_TAIL 段）合并成一份大总结 */
@@ -8588,10 +8633,10 @@ if (微博新条.length) {
     const from = startOf(head[0]);
     const to = endOf(head[head.length - 1]);
     s.summaries = [
-      { name: '大总结 · 第' + from + '-' + to + '轮', content: clean, start: from, end: to, ts: Date.now(), kind: 'mega' },
+      { name: '大总结 · 第' + from + '-' + to + '轮', content: checkSummaryMail(clean,mailSources(s,from,to)), start: from, end: to, ts: Date.now(), kind: 'mega' },
     ].concat(tail);
     appendLog('summary', 'mega', '第' + from + '-' + to + '轮合并 → ' + clean.length + ' 字（剩 ' + s.summaries.length + ' 段）');
-    return clean;
+    return s.summaries[0].content;
   }
 
   /** 每一轮结算之后调用：够轮数就总结，攒太多了就合并 —— 全程失败不抛出 */
@@ -12126,7 +12171,7 @@ reg('rebuildSummaries', async ({ gameId }) => {
   await turnLog('[重建] 已备份');
   const 系统 = [
     '你是剧情记录员。为下面每一轮写一条小结。',
-    CHARACTER_MEMORY_RULE,
+    CHARACTER_MEMORY_RULE,LETTER_RULE,LETTER_MEMORY,
     '',
     '输出严格 JSON 数组，不要任何其他文字、不要代码块标记：',
     '[{"轮次": 0, "时间": "2010年9月1日 上午", "地点": "东棉花胡同39号中戏正门", "发生的事": "……"}]',
@@ -12139,11 +12184,12 @@ reg('rebuildSummaries', async ({ gameId }) => {
     '· 不要写「发生了一些事」「进行了交流」这种空话 —— 这一条是给几十轮之后看的，它得能替代正文。',
     '· 只记录正文里真实发生的事，不推测。',
   ].join('\n');
+  const letters=mailSources(s,0,Infinity);
   const 每批 = 12;   // 服务端实测 12 轮/批 跑完 84 条全成，82 轮 → 7 次调用
   let 改 = 0, 错 = 0;
   for (let k = 0; k < 助.length; k += 每批) {
     const 批 = 助.slice(k, k + 每批);
-    const 输入 = 批.map((t) => '【第' + t.seq + '轮正文】\n' + String(t.body).slice(0, 6000)).join('\n\n');
+    const 输入 = 批.map((t) => '【第' + t.seq + '轮正文】\n' + summaryProjection(String(t.body),letters.get(t.seq)?.rows).slice(0, 6000) + letterHint(letters.get(t.seq)?.pair)).join('\n\n');
     // 每批开始前先吭一声 —— 一批要跑几分钟，不打这行用户会以为点没反应
     await turnLog('[重建] 第 ' + (Math.floor(k / 每批) + 1) + ' 批开始（第 ' + (k + 1) + '~' + (k + 批.length) + ' 轮，输入 ' + 输入.length + ' 字）…');
     try {
@@ -12166,7 +12212,7 @@ reg('rebuildSummaries', async ({ gameId }) => {
           if (String(x.时间 || '').trim()) 段s.push('· 时间：' + String(x.时间).trim());
           if (String(x.地点 || '').trim()) 段s.push('· 地点：' + String(x.地点).trim());
           if (String(x.发生的事 || '').trim()) 段s.push('· 发生的事：' + String(x.发生的事).trim());
-          if (段s.length >= 2) { t.summary = 段s.join('\n'); 改++; }
+          if (段s.length >= 2) { t.summary = checkedMemory(段s.join('\n'),letters.get(t.seq)||{}); 改++; }
         });
       } else 错++;
       await turnLog('[重建] ' + (k + 1) + '~' + (k + 批.length) + ' 轮 → 已写 ' + 改);
@@ -12867,10 +12913,11 @@ reg('rebuildSummaries', async ({ gameId }) => {
     const cpRecalcContext = cpRecalcFrame.enabled ? '\n' + CP_RULES + cpContext(prompt, cpRecalcFrame.facts) + '\n本次CP局势给的是待重算基准；同一正文/微博事件不能再次叠加。' : '';
     const intimacyRecalcFrame = intimacyFrame(prompt);
     const intimacyRecalcEnabled = intimacyRecalcFrame.enabled;
-    const view=settlementView(latest.body);
+    const view=settlementView(latest.body),pair=letterPair(prompt,latest.body,playerSource(originalUser));
+    const evidence={view,pair,rows:letterLines(latest.body),transfers:[]};
     const msgs = [
       { role: 'system', content: await settleSystemPrompt(prompt, gameId, latest.body, bridge) + cpRecalcContext + (modern ? '\n' + promptText('simulation',SIMULATION_RULES) + genericHost.context(prompt) + '\n已确认的经营、资金、经验、奖励和粉丝账保持不变，不得重报数值事件。不要改金钱余额，但仍按本轮原文提交 paidExpenses 日常实付凭据供程序核对，不能因为当前余额可能已结就漏报。' : '') },
-      { role: 'user', content: '本轮玩家输入（区分设定更正与角色言行）：\n' + playerSource(originalUser) + '\n\n本轮正文：\n' + view.content + (bridge.settlement ? '\n\n' + bridge.settlement : '') + '\n\n' +
+      { role: 'user', content: '本轮玩家输入（区分设定更正与角色言行）：\n' + summaryProjection(playerSource(originalUser),evidence.rows) + '\n\n本轮正文：\n' + summaryProjection(view.content,evidence.rows) + letterHint(pair) + (bridge.settlement ? '\n\n' + bridge.settlement : '') + '\n\n' +
         '【这是重新结算】当前叙事变量已回到本轮开始时，请按原输入和正文重新提交本轮完整变化及小结。' +
         '本轮起点：' + String(prompt.world?.当前日期时间 || '') + '。只计算正文实际经过的时间一次，返回本轮结束时的当前日期时间，不续写。' }
     ];
@@ -12975,7 +13022,7 @@ reg('rebuildSummaries', async ({ gameId }) => {
     }
     const timers = captureSettlementTimers(s);
     const beforeScent = captureScentTextState(s);
-    const changes = settleToDiffs(prompt, update, diagnostics, compatibility.submittedFor);
+    const changes = settleToDiffs(prompt, update, diagnostics, compatibility.submittedFor,{...evidence,frozen:rewards,blocked:!String(sj.summary||'').trim()});
     const clock = changes.find(d => d.path?.join('.') === 'world.当前日期时间');
     if (changes.some(d => d.path[0] === 'world' && (d.path.length === 1 || d.path[1] === '当前日期时间' && d !== clock))) {
       throw Error('重算时间路径无效，旧结果保留');
@@ -12997,7 +13044,7 @@ reg('rebuildSummaries', async ({ gameId }) => {
     // 只有校验通过后才替换本轮的叙事差分；已确认的引擎记录不再 apply。
     const diffs = [...retained, ...changes];
     latest.diffs = diffs;
-    latest.summary = String(sj.summary || latest.summary || '');
+    latest.summary = checkedMemory(String(sj.summary || latest.summary || ''),evidence);
     latest.options = pickOptions(sj.options, latest.options);
     applyDiffs(s, changes);
     // 新增角色重排或消失时，不能把已确认粉丝账或逆向记录留在另一人的索引上。

@@ -1,3 +1,5 @@
+import {letterLines} from './letter-boundary.mjs';
+
 // 出场是本轮元数据，不写入人物字段，不凭名单建人。缺省与明确无人不同。
 export const SCENE_RULE = 'sceneNpcs 每轮必交，列本轮正文中实际行动或发言的 NPC，每人填档案姓名和本人出场的段号数字，无人写 []。含中途退场、真实分镜、实时对话；选引号外写明本人姓名或已登记称呼的动作、发话段，不选仅有代词的段。甲说起、模仿或回忆乙，只算甲；被转述、被谈论、照片、名单、未发生的约见均不算乙出场。后来乙确实出现才选乙自己的段。主角不填，不写出场轮次。';
 export const SCENE_SCHEMA = {type:'array',description:SCENE_RULE,items:{type:'object',additionalProperties:false,
@@ -58,7 +60,7 @@ export function outsideSpeech(line,continuation) {
 
 // 仅结算请求带编号。通讯卡、导演内容和代码块原样留在视图，不编段号、不作姓名证据。
 export function sceneView(body,eligible) {
-  const rows=[],stack=[];
+  const rows=[],stack=[],privateRows=letterLines(body);
   let end;
   const content=String(body||'').replace(/[^\r\n]+/g,raw=>{
     const quote=raw.trim();
@@ -72,6 +74,10 @@ export function sceneView(body,eligible) {
     if (/^:::/.test(quote)) { if(quote!==':::')end=/^:::$/;return raw; }
     if (/^\x60{3}/.test(quote)) {end=/^\x60{3}$/;return raw;}
     if (/^(?:[#*>\[【<]|[^|]{1,30}\|)/.test(quote))return raw;
+    if(privateRows.has(quote)){
+      rows.push({quote,main:'',share:false,letter:true});
+      return eligible?'〔场'+rows.length+'〕'+raw:raw;
+    }
     const continued=stack.length>0,plain=outsideSpeech(quote,stack),main=plain??'';
     const share=!continued && !stack.length && plain!==null && !!eligible?.(quote,main);
     rows.push({quote,main,share});

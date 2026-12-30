@@ -1,8 +1,9 @@
+import {letterLines,inLetter} from './letter-boundary.mjs';
 import {createHash} from 'node:crypto';
 import {isExcludedFromContext} from './context-exclusion.mjs';
 
 // 只索引当轮原句，永远不接收结算模型归纳的情感标签。元数据跟随消息归档和截断。
-export const FEELING_RULE = '【情感原文】仅当玩家明确设定或更正了感情，或本轮正文直接写明人物的真实感受、转变或不再如此，才可提交 feelingEvidence 数组，每条 {感受者,对象,来源,原文}。前两项用档案姓名（主角可写“主角”），来源填“玩家”或“正文”，原文逐字连续摘录一句足以辨明人物和语境的话（含否定、条件和时间，最多240字）。没有就省略。行动要求、猜想、假设、他人评价、单纯台词或照顾等行为都不能证明内心，不在想法、备注或总结里替人物定性。不因单方面感受推定对方知情、回应或关系改变。';
+export const FEELING_RULE = '【情感原文】仅当玩家明确设定或更正了感情，或本轮正文直接写明人物的真实感受、转变或不再如此，才可提交 feelingEvidence 数组，每条 {感受者,对象,来源,原文}。前两项用档案姓名（主角可写“主角”），来源填“玩家”或“正文”，原文逐字连续摘录一句足以辨明人物和语境的话（含否定、条件和时间，最多240字）。没有就省略。信内文字、行动要求、猜想、假设、他人评价、单纯台词或照顾等行为都不能证明内心，不在想法、备注或总结里替人物定性。不因单方面感受推定对方知情、回应或关系改变。';
 export const FEELING_SCHEMA = {
   type:'array',description:'可选，仅明确的情感原文，见【情感原文】。',items:{type:'object',properties:{感受者:{type:'string'},对象:{type:'string'},来源:{type:'string',enum:['玩家','正文']},原文:{type:'string'}},required:['感受者','对象','来源','原文'],additionalProperties:false}
 };
@@ -39,12 +40,13 @@ export function recordFeelings(s,turn,user,items) {
   const {names} = registry(s), seen = new Set(), accepted = [];
   const resolve = v => text(v)==='主角' ? s.protagonist : names.get(text(v));
   const ref = actor => actor===s.protagonist ? {hero:true} : {name:name(actor),id:text(actor.actorId)};
+  const hidden=letterLines(turn.body);
   for (const row of items.slice(0,16)) {
     const source = row?.来源, excerpt = text(row?.原文);
     const raw = source==='正文' ? text(turn.body) : source==='玩家' ? playerSource(user) : '';
     if (excerpt.length<2 || excerpt.length>240) continue;
     const quote = sentence(raw,excerpt);
-    if (!quote) continue;
+    if (!quote || inLetter(hidden,excerpt)) continue;
     const a = resolve(row.感受者), b = resolve(row.对象);
     if (!a || !b || a===b) continue;
     const key = JSON.stringify([source,quote,ref(a),ref(b)]);
@@ -62,11 +64,11 @@ export function feelingIndex(s) {
   for (const turn of s.transcript||[]) {
     if (turn?.role==='user') { users.set(turn.seq,users.has(turn.seq) ? null : turn); continue; }
     if (turn?.role!=='assistant' || !Array.isArray(turn.feelingEvidence)) continue;
-    const hashes = new Map();
+    const hashes = new Map(),hidden=letterLines(turn.body);
     for (const item of turn.feelingEvidence.slice(0,16)) {
       const {source,quote,hash,who,target} = item || {};
       const raw = source==='玩家' ? playerSource(users.get(turn.seq)) : source==='正文' && !isExcludedFromContext(turn) ? text(turn.body) : '';
-      if (!raw || !text(quote) || quote.length>320 || !raw.includes(quote)) continue;
+      if (!raw || !text(quote) || quote.length>320 || !raw.includes(quote) || inLetter(hidden,quote)) continue;
       if (!hashes.has(source)) hashes.set(source,digest(raw));
       if (hash!==hashes.get(source)) continue;
       const a = actor(who), b = actor(target);
