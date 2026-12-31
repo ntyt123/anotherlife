@@ -71,3 +71,25 @@ test('宿主缺少插件数据接口时停止，不退回本机或官方存档',
   for(const method of ['directorGet','directorPut','directorPatch'])assert.equal((await e.call(method,upload('A'))).reason,'unsupported');
   assert.deepEqual([...e.files],before);assert.equal(e.requests.length,0);
 });
+
+test('宿主拒绝写入时只传安全的分类，不写入本局、泄露错误片段或换存储重试',async t=>{
+  const db=store(false);let issue,calls=0;
+  db.tavern.savePluginData=async()=>{calls++;throw issue};const e=await env(t,db);
+  for(const [code,reason] of [['ENOSPC','space'],['EACCES','permission'],['EPERM','permission'],['UNKNOWN','storage']]){
+    issue=Object.assign(Error('private_payload'),{code});const r=await e.call('directorPut',upload('A'));
+    assert.deepEqual(clone(r),{ok:false,reason});
+  }
+  issue=RangeError('插件全局数据超过 256 MiB（按 JSON UTF-8 字节计算）');assert.equal((await e.call('directorPut',upload('A'))).reason,'quota');
+  assert.equal(calls,5);assert.equal((await e.call('directorGet',{gameId:'A'})).version,'empty');assert.equal(db.writes,0);
+});
+
+test('手记提交等待存储时不阻塞游戏队列，另一笔手记仍经版本校验',async t=>{
+  const db=store(false);let release,started;const pause=new Promise(r=>{release=r}),ready=new Promise(r=>{started=r});
+  const storeData=db.tavern.savePluginData;db.tavern.savePluginData=async arg=>{started();await pause;return storeData(arg)};
+  const e=await env(t,db);const save=e.call('directorPut',upload('A'));await ready;
+  let gameDone=false;const game=e.call('importBegin',{gameId:'A'}).then(()=>{gameDone=true});const stale=e.call('directorPut',upload('A'));
+  await new Promise(r=>setImmediate(r));const independent=gameDone;
+  const reading=await e.call('directorGet',{gameId:'A'});const other=await e.call('directorGet',{gameId:'B'});
+  release();await game;assert.equal(reading.reason,'saving');assert.equal(reading.packs,undefined);assert.equal(other.version,'empty');
+  assert.ok((await save).ok);assert.equal((await stale).reason,'conflict');assert.equal(db.writes,1);assert.ok(independent);
+});

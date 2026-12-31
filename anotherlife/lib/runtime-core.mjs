@@ -76,7 +76,7 @@ export function createReplyStore({ limitBytes = 2 * 1024 * 1024, chunkChars = 19
     for (const [id, value] of replies) if (value.expires <= now) replies.delete(id);
   };
   return {
-    pack(value, gameId, { compress = false, inline = false } = {}) {
+    pack(value, gameId, { compress = false, inline = false, smallFrames = false } = {}) {
       if (value === undefined) return value;
       const json = JSON.stringify(value);
       const bytes=Buffer.byteLength(json, 'utf8');
@@ -84,10 +84,13 @@ export function createReplyStore({ limitBytes = 2 * 1024 * 1024, chunkChars = 19
         const data=gzipSync(json).toString('base64');
         if(data.length+64 < bytes) return {__windowGzip:data};
       }
-      if (bytes <= limitBytes) return value;
+      if (bytes <= (smallFrames ? Math.min(limitBytes, 48 * 1024) : limitBytes)) return value;
       prune();
       while (replies.size >= maxEntries) replies.delete(replies.keys().next().value);
-      const id = randomUUID(), data = compress ? gzipSync(Buffer.from(json, 'utf8')).toString('base64') : json, activeChunkChars = compress ? compressedChunkChars : chunkChars;
+      const id = randomUUID(), data = compress ? gzipSync(Buffer.from(json, 'utf8')).toString('base64') : json;
+      // 手记的纯 JSON 预留中文和二次转义空间，压缩结果仅含 ASCII。其他调用沿用原分片。
+      const normal = compress ? compressedChunkChars : chunkChars;
+      const activeChunkChars = smallFrames ? Math.min(normal, compress ? 48 * 1024 : 18000) : normal;
       const parts = Math.ceil(data.length / activeChunkChars);
       replies.set(id, { data, chunkChars: activeChunkChars, gameId: String(gameId || ''), expires: clock() + ttlMs });
       return { __simulatorReply: { id, parts, length: data.length, ...(compress ? { encoding: 'gzip-base64' } : {}) } };

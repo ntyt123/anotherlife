@@ -8820,6 +8820,8 @@ if (微博新条.length) {
    */
   function reg(handleName, fn) {
     const api = P + toApi(handleName);
+    // 手记不读写主档，有自己的插件数据提交队列；上传和打勾不与长时间的游戏任务互相等待。
+    const director = handleName==='directorPut' || handleName==='directorPatch' || handleName==='directorGet';
     try {
       ctx.tavern.handle(api, async (input) => {
         const args = input && typeof input === 'object' ? {...input} : {};
@@ -8830,7 +8832,7 @@ if (微博新条.length) {
           if (active) active.stop = true;
         }
         const execute = () => requestContext.run({ gameId: String(args.gameId || '') }, () => fn(args));
-        const run = () => readonlyHandles.has(handleName) ? execute() : serial('game:' + String(args.gameId || ''), execute);
+        const run = () => director || readonlyHandles.has(handleName) ? execute() : serial('game:' + String(args.gameId || ''), execute);
         const perfStarted = Date.now();
         let result, perfOutcome = 'ok';
         try { result = sharedHandles.has(handleName) ? await serial('shared', run) : await run(); }
@@ -8838,7 +8840,7 @@ if (微博新条.length) {
         finally { if (PERFORMANCE_STAGES[handleName]) recordPerformance(args.gameId, PERFORMANCE_STAGES[handleName], Date.now() - perfStarted, perfOutcome); }
         if (['getHotsearch', 'refreshHotsearch', 'moreWeibo', 'getMyWeibo'].includes(handleName)) normalizeWeiboCache(result);
         if (windowed) result=views.pack(result,args,partialStates);
-        return replies.pack(result, args.gameId, { compress: args.replyEncoding === 'gzip-base64', inline:windowed });
+        return replies.pack(result, args.gameId, { compress: args.replyEncoding === 'gzip-base64', inline:windowed, smallFrames:handleName==='directorGet' });
       });
       registered.push(api);
     } catch (e) {

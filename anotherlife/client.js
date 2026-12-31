@@ -2969,14 +2969,18 @@ async function receiveStateReply(response, {read, release, loading = false, onPr
         const call = async (name, args, gameId, onProgress) => {
           const payload = Object.assign({ gameId: gameId || currentGameId }, args || {});
           payload.replyEncoding = typeof DecompressionStream === 'function' ? 'gzip-base64' : 'json';
+          const director=name==='directorGet' || name==='directorPut' || name==='directorPatch';
           if (name !== 'ping') {
             if (!hostCompatibility) hostCompatibility = Promise.resolve(ui.callHost(NS + 'ping', { gameId: payload.gameId })).then((host) => {
               if (!host || host.protocol !== 16) throw new Error('模拟器已更新，请重启 DSH');
               return host;
-            }).catch((error) => { hostCompatibility = null; throw error; });
-            const host = await hostCompatibility;
+            });
+            const handshake=hostCompatibility;
+            let host;
+            try { host=director ? await withTransferDeadline(handshake,30000,'手记请求超时') : await handshake; }
+            catch (e) { if (handshake===hostCompatibility) hostCompatibility=null; throw e; }
             if (host.stateReader!==1) { delete payload.reader;delete payload.viewBase;delete payload.readRevision; }
-            if (['directorGet','directorPut','directorPatch'].includes(name) && (host.directorSync!==1 || !String(host.registeredNames||'').split(',').includes(NS+toApi(name)))) throw Error('请完整重启服务端 DSH 后再同步手记');
+            if (director && (host.directorSync!==1 || !String(host.registeredNames||'').split(',').includes(NS+toApi(name)))) throw Error('请完整重启服务端 DSH 后再同步手记');
             if (name === 'saveStorySearch' && (host.ggStorySearch !== 1 || host.settingsReceipt !== 1 || !String(host.registeredNames || '').split(',').includes(NS+'save-story-search'))) throw Error('请完整重启服务端 DSH 后再设置正文联网');
             if (name === 'editStorySlice' && !String(host.registeredNames || '').split(',').includes(NS+'edit-story-slice')) throw Error('请完整重启服务端 DSH 后再使用局部编辑');
             if (name === 'saveSensoryPrefs' && (host.sensoryPrefsVersion !== 2 || host.settingsReceipt !== 1 || !String(host.registeredNames || '').split(',').includes(NS+'save-sensory-prefs'))) throw Error('请完整重启服务端 DSH 后再修改感官偏好');
@@ -2986,7 +2990,9 @@ async function receiveStateReply(response, {read, release, loading = false, onPr
           const resending = name === 'regenFrom';
           const savedTurn = resending || name === 'generateStory';
           if (!payload.reader && (savedTurn || payload.settingsReceipt === 1 || (name === 'saveTokens' && payload.tokenKey !== undefined)) && synchronizedStates.has(String(payload.gameId))) payload.syncBasis = stateBasis(synchronizedStates.get(String(payload.gameId)));
-          const response = await ui.callHost(NS + toApi(name), payload);
+          const reply = ui.callHost(NS + toApi(name), payload);
+          // callHost 本身没有超时。只限手记单次请求，回读大本时每个只读分片另有独立期限。
+          const response = director ? await withTransferDeadline(reply,30000,'手记请求超时') : await reply;
           // 尚未拿到回执前的业务错误不能误报已保存。此后只读本次结果或最新存档。
           const syncFailure = error => savedTurn && !String(error?.message || '').includes('本轮已保存')
             ? new Error('本轮已保存，但界面同步失败；请刷新读取存档，不要重复生成。') : error;
@@ -6753,30 +6759,52 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
 
       // 只有手记窗口主动读写。网络失败时不拿本机数据冒充远端，也不显示底层错误里的原文。
       async function noteRequest(name,args,gameId) {
+        const reading=name==='directorGet';
         const messages = {unsupported:'请更新并完整重启服务端 DSH，再刷新页面。', conflict:'另一设备或窗口已更新手记，本次未覆盖。请刷新后再操作。',
-          size:'本局手记超过 16 MB，请先导出并精简。', invalid:'手记数据无效，未保存。', upload:'分片未收齐，请刷新后重新导入。'};
-        let result;
+          size:'本局手记超过 16 MB，请先导出并精简。', invalid:'手记数据无效，未保存。', upload:'分片未收齐，未提交。请重新选择文件。',
+          quota:'服务器插件存储额度不足，请先导出备份并检查酒馆版本及容量。', space:'服务器磁盘空间不足，请检查后刷新。',
+          saving:'本局手记仍在保存，请稍后刷新。', permission:'服务器无权访问手记存储，请检查目录权限后刷新。'};
+        let result, timeout=false;
         try { result = await call(name,args,gameId); }
-        catch (e) { if (String(e?.message).includes('完整重启服务端 DSH')) throw Error(messages.unsupported); }
-        if (result?.ok!==true) throw Error(messages[result?.reason] || (name==='directorGet' ? '远端手记无法读取，请检查连接或服务端版本后刷新。' : '远端保存未确认，请刷新核对，勿重复提交。'));
-        return result;
+        catch (e) {
+          const reason=String(e?.message);
+          if (reason.includes('重启服务端 DSH') || reason.includes('模拟器已更新')) throw Error(messages.unsupported);
+          timeout=reason.includes('超时');
+        }
+        if (result?.ok===true) return result;
+        const known=Object.prototype.hasOwnProperty.call(messages,result?.reason) && messages[result.reason];
+        if (known) throw Error(known);
+        if (reading) throw Error(timeout ? '远端手记读取超时，请稍后刷新。' : '远端手记无法读取，请检查连接或服务器存储后刷新。');
+        const message=timeout ? '同步超时' : result?.reason==='storage' ? '服务器存储出错' : '未收到有效回执';
+        throw Object.assign(Error(message),{verify:true});
+      }
+      async function readNotebook(gameId,old) {
+        const r=await noteRequest('directorGet',old ? {version:old.version} : {},gameId);
+        if (typeof r.version!=='string' || !r.version || (r.unchanged ? r.version!==old?.version : !Array.isArray(r.packs))) throw Error('手记版本无效，请刷新页面。');
+        const packs=r.unchanged ? old.packs : notePacks(JSON.stringify({format:notebookFormat,packs:r.packs}));
+        return {gameId,version:r.version,packs};
       }
       async function noteUpload(gameId,version,packs) {
         const raw=JSON.stringify({format:notebookFormat,packs});
         if (new Blob([raw]).size>16*1024*1024) throw Error('本局手记超过 16 MB，请先导出并精简。');
+        // 纯中文每片约 54 KB，给 JSON 转义、局号和中转封装留空间，不截断代理对。
         const chunks=[];
         for (let i=0;i<raw.length;) {
-          let end=Math.min(i+56000,raw.length);
+          let end=Math.min(i+18000,raw.length);
           if (raw.charCodeAt(end-1)>=0xd800 && raw.charCodeAt(end-1)<=0xdbff) end--;
           chunks.push(raw.slice(i,end)); i=end;
         }
-        let token, result;
+        let token;
         for (const [index,data] of chunks.entries()) {
-          result=await noteRequest('directorPut',{version,token,index,parts:chunks.length,data},gameId);
-          if (index+1<chunks.length && (!result.token || result.next!==index+1 || token && result.token!==token)) throw Error('分片未确认，请刷新后再导入。');
-          token=result.token;
+          const part=noteRequest('directorPut',{version,...(token ? {token} : {}),index,parts:chunks.length,data},gameId);
+          if (index+1===chunks.length) return part; // 只有末片可能落盘，丢回执不能补发。
+          const r=await part.catch(e=>{
+            if (!e.verify) throw e;
+            throw Object.assign(Error('上传第 '+(index+1)+'/'+chunks.length+' 片中断，未提交。请检查连接后重新选择文件。'),{incomplete:true});
+          });
+          if (!r.token || r.next!==index+1 || token && r.token!==token) throw Error('分片未确认，未提交。请刷新后再导入。');
+          token=r.token;
         }
-        return result;
       }
       function useNotebook(gameId, visible, clock) {
         const [book, show] = React.useState(null);
@@ -6805,7 +6833,7 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
         function change(values) {
           if (!active()) return;
           const reset = 'index' in values || 'manage' in values || 'packs' in values;
-          live.current = {...current, error:'', ...(reset ? {plotOpen:null,sampleOpen:null} : {}), ...values};
+          live.current = {...current, error:'', notice:'', ...(reset ? {plotOpen:null,sampleOpen:null} : {}), ...values};
           show(live.current);
         }
         async function refresh() {
@@ -6816,14 +6844,13 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
             if (writes.current.has(gameId)) await writes.current.get(gameId).catch(()=>{});
             if (!alive(next)) return;
             const old=cache.current?.gameId===gameId ? cache.current : null;
-            const r=await noteRequest('directorGet',old ? {version:old.version} : {},gameId);
+            const book=await readNotebook(gameId,current?.locked ? null : old);
             if (!alive(next)) return;
-            if (typeof r.version!=='string' || !r.version || (r.unchanged ? r.version!==old?.version : !Array.isArray(r.packs))) throw Error('手记版本无效，请刷新页面。');
-            const packs=r.unchanged ? old.packs : notePacks(JSON.stringify({format:notebookFormat,packs:r.packs}));
-            cache.current={gameId,version:r.version,packs};
-            display({...cache.current,manage:!packs.length});
+            cache.current=book;
+            display({...book,manage:!book.packs.length});
           } catch (err) {
-            if (alive(next)) display({gameId,packs:[],manage:true,error:err.message,locked:true});
+            const packs=cache.current?.gameId===gameId ? cache.current.packs : [];
+            if (alive(next)) display({gameId,packs,manage:true,error:err.message+(packs.length ? '仅可导出上次确认的备份。' : ''),locked:true});
           }
         }
         function open() { if (current) return close(); return refresh(); }
@@ -6840,18 +6867,34 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
           if (!active() || current.locked) return;
           if (packs.length > 100) return change({error:'本局最多保存 100 个包。'});
           const {version}=current;
-          const saving={...current,error:'',wait:'正在同步…'};
+          const saving={...current,error:'',notice:'',wait:'正在同步…'};
           display(saving);
-          const request=delta ? noteRequest('directorPatch',{version,...delta},gameId) : noteUpload(gameId,version,packs);
+          async function submit() {
+            try {
+              const receipt=await (delta ? noteRequest('directorPatch',{version,...delta},gameId) : noteUpload(gameId,version,packs));
+              if (typeof receipt.version==='string' && receipt.version && receipt.version!==version) return {version:receipt.version};
+              throw Object.assign(Error('回执缺少新版本'),{verify:true});
+            } catch (err) {
+              if (!err.verify || !alive(saving)) throw err;
+              // 丢回执只读一次，不重发。必须看到新版本且内容逐项一致；他端写入也会改变版本。
+              show({...saving,wait:'正在核对远端手记…'});
+              let remote;
+              try { remote=await readNotebook(gameId); }
+              catch (e) { throw Error('保存未确认。'+e.message+'请勿重复提交。'); }
+              if (remote.version===version) throw Error(err.message+'，保存未确认。远端仍是'+(remote.packs.length?'原版本':'空手记')+'，请稍后刷新。');
+              if (JSON.stringify(remote.packs)!==JSON.stringify(packs)) throw Error('远端内容与本次提交不一致，请刷新核对。');
+              return {version:remote.version,notice:'已核对：远端内容与本次提交一致。'};
+            }
+          }
+          const request=submit();
           writes.current.set(gameId,request);
           try {
             const receipt=await request;
             if (!alive(saving)) return;
-            if (typeof receipt.version!=='string' || !receipt.version || receipt.version===version) throw Error('保存版本未确认，请刷新核对。');
             cache.current={gameId,version:receipt.version,packs};
-            display({...current,...cache.current,error:'',pending:null,remove:null,index:null,plotOpen:null,sampleOpen:null,...patch});
+            display({...current,...cache.current,error:'',notice:receipt.notice,pending:null,remove:null,index:null,plotOpen:null,sampleOpen:null,...patch});
           } catch (err) {
-            if (alive(saving)) display({...current,pending:null,remove:null,manage:true,locked:true,error:err.message});
+            if (alive(saving)) display({...current,pending:null,remove:null,manage:true,notice:'',locked:!err.incomplete,error:err.message});
           } finally { if (writes.current.get(gameId)===request) writes.current.delete(gameId); }
         }
         function merge(incoming) {
@@ -6891,7 +6934,7 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
           const packs = current.packs.slice(), p = packs[i];
           packs[i] = j == null ? {...p,...patch} : {...p,stories:p.stories.map((s,k) => k===j ? {...s,...patch} : s)};
           const [field,value]=Object.entries(patch)[0];
-          return save(packs,{},{packId:p.id,storyId:j==null ? undefined : p.stories[j].id,field,value});
+          return save(packs,{},{packId:p.id,...(j==null ? {} : {storyId:p.stories[j].id}),field,value});
         }
         const btn = (label, onClick, disabled=false, cls='') => h('button',{type:'button',className:cls,disabled:disabled || !!current?.wait,onClick},label);
         const toggle = (label, checked, onChange) => h('label',null,h('input',{type:'checkbox',checked,disabled:!!current.wait || current.locked,onChange:e=>onChange(e.target.checked)}),label);
@@ -6902,7 +6945,7 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
             h('div',null,pending ? '同 ID 的包将被替换，保留同 ID 的开关和完成标记。新版删去的条目也会移除。' : '从远端本局移除「'+packs[remove].name+'」及其标记？所有设备都会移除。'),
             h('div',{className:'sim-book-row'},btn('返回',cancel),pending ? btn('确认更新',()=>merge(pending)) : btn('确认移除',()=>save(packs.filter((_,i)=>i!==remove),{manage:true},{packId:packs[remove].id,field:'remove',value:true}))));
           return h(React.Fragment,null,
-            h('div',{className:'sim-book-sub'},'同一服务器、同一局共用故事包和进度。导入即保存到服务器，不交给模型。'),
+            h('div',{className:'sim-book-sub'},!locked && !packs.length ? '本局暂无故事包。' : '', '同一服务器、同一局共用故事包和进度。导入即保存到服务器，不交给模型。'),
             h('div',{className:'sim-book-row'},
               !locked ? h('label',{className:'sim-book-import'},'导入故事包',h('input',{type:'file',disabled:!!current.wait,accept:'.json,application/json','aria-label':'导入故事包',onChange:importFile})) : null,
               packs.length ? btn('导出备份',backup) : null),
@@ -6954,6 +6997,7 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
                 !current.locked && current.packs.length ? btn(current.manage?'看最近':'管理',()=>change({manage:!current.manage,index:null,pending:null,remove:null})) : null,
                 h('button',{type:'button',title:'关闭手记','aria-label':'关闭手记',onClick:close},'✕')),
               current.error ? h('div',{className:'sim-book-error',role:'alert'},current.error) : null,
+              current.notice ? h('div',{className:'sim-book-sub',role:'status'},current.notice) : null,
               current.wait && !current.version ? h('div',{className:'sim-book-scroll',role:'status'},current.wait) :
               current.manage ? h('div',{className:'sim-book-scroll'},manage()) : card(locked || !!current.wait,action,plan),
               h('div',{className:'sim-book-info',role:'status'},current.wait || (current.manage ? '不调用模型 · 不随游戏存档导出' : '仅追加到草稿 · 不自动发送'))) : null);

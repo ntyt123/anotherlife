@@ -22,7 +22,7 @@ async function setup(t,arc=false,remote=memoryStore()) {
   await tick(); // 宿主加载时有一条异步启动日志，之后再截取完整文件快照。
   return device(e,s,remote);
 }
-function device(e,s,remote,intercept) {
+function device(e,s,remote,intercept,timers) {
   const data=new Map(),reads=[],calls=[],sync=[];
   const savedBook=()=>JSON.stringify(Object.values(remote.data?.directorNotebooksV1||{})[0]);
   const storage={getItem(k){reads.push(k);return data.get(k)??null;},setItem(k,v){data.set(k,v);},removeItem(k){data.delete(k);}};
@@ -31,7 +31,7 @@ function device(e,s,remote,intercept) {
     if(name.endsWith('/generate-story'))return clone(s);
     const handler=()=>e.handles.get(name)(args);
     return intercept ? intercept(name,args,handler) : handler();
-  },{storage});
+  },{storage,timers});
   let id='test';const render=()=>c.render(id);
   const load=(next='test',date=s.world.当前日期时间)=>{id=next;const f=render().functions;f.initLoaded({...s,gameId:id,world:{...s.world,当前日期时间:date}});f.openGenericTab('play');};load();
   const all=()=>walk(render().tree);
@@ -217,7 +217,8 @@ test('配额或回执异常保留备份；旧宿主不提供本机回退或导�
   await pc.click('标为完成');assert.match(pc.card(),/保存未确认/);assert.doesNotMatch(pc.card(),/private_quota/);assert.equal(pc.savedBook(),before);assert.ok(pc.label('导出备份'));
   quota=false;let lost=true;
   const phone=device(e,s,remote,async(name,args,run)=>{const r=await run();if(name.endsWith('/director-patch') && lost){lost=false;throw Error('offline')};return r;});
-  await phone.toggle();await phone.click('标为完成');assert.match(phone.card(),/保存未确认/);await phone.click('刷新');assert.match(phone.card(),/没有待办/);
+  await phone.toggle();await phone.click('标为完成');assert.match(phone.card(),/已核对/);assert.match(phone.card(),/没有待办/);
+  assert.equal(phone.sync.filter(x=>x.name.endsWith('/director-get')).length,2);
   assert.equal(phone.sync.filter(x=>x.name.endsWith('/director-patch')).length,1);
   const old=device(e,s,remote,async(name,args,run)=>name.endsWith('/ping')?{protocol:16}:run());old.data.set(key,JSON.stringify(pack([story('local_only','2017-04')])));
   await old.toggle();assert.match(old.card(),/重启服务端/);assert.doesNotMatch(old.card(),/迁移|本机旧版|local_only/);assert.ok(!old.reads.includes(key));assert.ok(!old.find('sim-book-import'));assert.equal(old.sync.length,1);
@@ -244,4 +245,76 @@ test('大包上传每片小于 256 KiB；压缩多片回读，标记只发 ID，
   assert.doesNotMatch(phone.card(),/示例/);await phone.click('标为完成');assert.match(phone.card(),/标题-s1/);
   await phone.click('填入行动框');assert.equal(phone.input(),many[1].sample);
   assert.ok(phone.sync.every(x=>JSON.stringify(x.args).length<512));assert.equal(e.requests.length,0);
+});
+
+test('约 800 KiB 中文手记经小帧 JSON 通道导入、异端无压缩回读和整包开关，不漏字也不发送未定义字段',async t=>{
+  const remote=memoryStore();let saves=0;
+  // 3.5 兼容接口：空库为 null，读、写均传 JSON 值。模拟有限的中转带宽，不依赖实际网络。
+  delete remote.updatePluginData;
+  remote.savePluginData=async ({data})=>{saves++;remote.data=clone(data)};
+  const {e,s}=await setup(t,false,remote),sizes=[];
+  const frame=async (name,args)=>{
+    const wire=JSON.stringify({name,args});sizes.push(Buffer.byteLength(wire));
+    if(Object.values(args).includes(undefined)||sizes.at(-1)>=65536)throw Error('bad frame');
+    const reply=await e.handles.get(name)({...JSON.parse(wire).args,replyEncoding:'json'});
+    sizes.push(Buffer.byteLength(JSON.stringify({result:reply})));if(sizes.at(-1)>=65536)throw Error('oversize');
+    return clone(reply);
+  };
+  const pc=device(e,s,remote,frame),phone=device(e,s,remote,frame);
+  const rows=Array.from({length:225},(_,i)=>story('s'+i,'2017-04',{sample:'测'.repeat(1100)+'🚲\\"'+i}));
+  await pc.toggle();await pc.file(pack(rows));assert.match(pc.card(),/标题-s0/);assert.equal(saves,1);
+  await phone.toggle();assert.match(phone.card(),/标题-s0/);await phone.click('管理');assert.equal(phone.boxes().length,226);
+  await phone.boxes()[0].props.onChange({target:{checked:false}});assert.equal(saves,2);
+  await pc.click('刷新');assert.match(pc.card(),/没有待办/);assert.ok(Math.max(...sizes)<65536);
+  assert.deepEqual(JSON.parse(pc.savedBook()).packs[0].stories.map(x=>x.sample),rows.map(x=>x.sample));assert.equal(e.requests.length,0);
+});
+
+test('中途断开不能到达提交，不假称回执丢失，不重传，也不锁死首次导入',async t=>{
+  const {e,s,remote}=await setup(t);let puts=0;
+  const app=device(e,s,remote,async(name,args,run)=>{if(name.endsWith('/director-put')&&++puts===2)throw Error('private_payload');return run()});
+  await app.toggle();await app.file(pack(Array.from({length:6},(_,i)=>story('k'+i,'2017-04',{plot:'字'.repeat(32000)}))));
+  assert.match(app.card(),/第 2.*未提交/);assert.doesNotMatch(app.card(),/private_payload|保存未确认/);assert.equal(puts,2);
+  assert.equal(remote.data,null);assert.ok(app.find('sim-book-import'));await app.click('刷新');assert.equal(puts,2);
+  assert.match(app.card(),/本局暂无故事包/);
+});
+
+test('末片写入后回执丢失或无版本，只核对一次实际内容；不同结果不误报成功',async t=>{
+  const {e,s,remote}=await setup(t);
+  for(const mode of ['missing','empty','changed']){
+    const app=device(e,s,remote,async(name,args,run)=>{
+      const r=await run();if(!name.endsWith('/director-put')||!r.version)return r;
+      if(mode==='changed')Object.values(remote.data.directorNotebooksV1)[0].packs[0].stories[0].sample='另一台设备更改';
+      if(mode==='empty')return {ok:true};throw Error('private_payload');
+    });
+    remote.data=null;await app.toggle();await app.file(pack([story('a','2017-04')]));
+    assert.equal(app.sync.filter(x=>x.name.endsWith('/director-put')).length,1);
+    assert.equal(app.sync.filter(x=>x.name.endsWith('/director-get')).length,2);
+    if(mode==='changed'){assert.match(app.card(),/不一致/);assert.doesNotMatch(app.card(),/已核对/);assert.match(app.savedBook(),/另一台设备更改/)}
+    else {assert.match(app.card(),/已核对/);assert.match(app.card(),/标题-a/)}
+    assert.doesNotMatch(app.card(),/private_payload/);
+  }
+});
+
+test('回执和核对均无响应有时限，允许刷新；核对失败仍只可备份旧版，迟到结果不改当前页',async t=>{
+  const {e,s,remote}=await setup(t);const timers=new Map(),pending=[];let block=false;
+  const app=device(e,s,remote,async(name,args,run)=>{
+    const r=await run();if(block)return new Promise(resolve=>pending.push(()=>resolve(r)));return r;
+  },{setTimeout(fn,ms){timers.set(fn,ms);return fn},clearTimeout(fn){timers.delete(fn)}});
+  await app.toggle();await app.file(pack([story('last','2017-04')]));block=true;
+  const save=app.click('标为完成');await tick();
+  for(let i=0;i<2;i++){assert.equal(timers.size,1);assert.equal(pending.length,i+1);[...timers.keys()][0]();await tick()}
+  await save;assert.equal(timers.size,0);assert.match(app.card(),/超时/);assert.ok(app.label('导出备份'));assert.ok(!app.find('sim-book-import'));
+  block=false;await app.click('刷新');assert.match(app.card(),/没有待办/);await app.click('管理');
+  for(const finish of pending.reverse())finish();await tick();assert.ok(app.label('恢复待办'));assert.equal(app.sync.filter(x=>x.name.endsWith('/director-patch')).length,1);
+});
+
+test('初次连接迟迟没有响应时能按刷新重连，不让旧握手发出迟到的手记请求',async t=>{
+  const {e,s,remote}=await setup(t);const timers=new Map();let resume,first=true;
+  const app=device(e,s,remote,async(name,args,run)=>{
+    if(first&&name.endsWith('/ping')){first=false;await new Promise(r=>{resume=r})}return run();
+  },{setTimeout(fn,ms){timers.set(fn,ms);return fn},clearTimeout(fn){timers.delete(fn)}});
+  const launch=app.toggle();await tick();assert.equal(timers.size,1);[...timers.keys()][0]();await launch;
+  assert.match(app.card(),/读取超时/);assert.ok(!app.find('sim-book-import'));
+  await app.click('刷新');assert.ok(app.find('sim-book-import'));resume();await tick();
+  assert.equal(app.sync.filter(x=>x.name.endsWith('/director-get')).length,1);assert.equal(timers.size,0);
 });

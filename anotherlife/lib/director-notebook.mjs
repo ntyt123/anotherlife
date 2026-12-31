@@ -1,4 +1,5 @@
 import {createHash, randomUUID} from 'node:crypto';
+import {Buffer} from 'node:buffer';
 import {createSerialQueue, assertSafeValue} from './runtime-core.mjs';
 
 // 与客户端导入校验同源，tests/director-sync.test.mjs 比对正文，禁止把未知字段存回去。
@@ -60,7 +61,7 @@ const fail = reason => ({ok:false, reason});
 const bytes = s => Buffer.byteLength(s,'utf8');
 
 export function registerDirectorNotebook({ctx, reg}) {
-  const uploads = new Map(), serial = createSerialQueue();
+  const uploads = new Map(), committing = new Map(), serial = createSerialQueue();
   const forget = token => { clearTimeout(uploads.get(token)?.timer); uploads.delete(token); };
   ctx.effect(() => () => { for (const token of uploads.keys()) forget(token); });
   function route(name, run) {
@@ -71,7 +72,14 @@ export function registerDirectorNotebook({ctx, reg}) {
           (typeof ctx.tavern.updatePluginData !== 'function' && typeof ctx.tavern.savePluginData !== 'function')) return fail('unsupported');
       const key = createHash('sha256').update(JSON.stringify(id)).digest('hex');
       try { return await run(key,args); }
-      catch { return fail('storage'); } // 不让 JSON 或存储异常里的私人片段进入日志。
+      catch (err) {
+        // 只传可操作的分类，绝不把异常原文、路径或手记片段带到客户端或日志。
+        if (err?.code==='ENOSPC' || err?.code==='EDQUOT') return fail('space');
+        if (['EACCES','EPERM','EROFS'].includes(err?.code)) return fail('permission');
+        if (err?.name==='RangeError' && /插件全局数据超过/.test(err.message)) return fail('quota');
+        if (err?.message==='当前 Tavern 不支持插件数据') return fail('unsupported');
+        return fail('storage');
+      }
     });
   }
   function open(data, key) {
@@ -85,12 +93,16 @@ export function registerDirectorNotebook({ctx, reg}) {
     return {version:existing.version,packs};
   }
   route('directorGet', async (key,args) => {
-    const {version,packs} = open(await ctx.tavern.readPluginData(),key);
+    // 写回执超时后，读到旧版本（特别是空库）不能据此允许重复导入。
+    if (committing.has(key)) return fail('saving');
+    const data = await ctx.tavern.readPluginData();
+    if (committing.has(key)) return fail('saving');
+    const {version,packs} = open(data,key);
     return {ok:true, version, ...(args.version === version ? {unchanged:true} : {packs})};
   });
   // 插件数据是全局单文档。旧宿主没有原子 update 时，也要串行不同局的读-改-写。
   function commit(key, expected, change) {
-    return serial(slot, async () => {
+    const pending = serial(slot, async () => {
       let receipt;
       const abort = reason => { throw fail(reason); };
       const update = data => {
@@ -113,11 +125,13 @@ export function registerDirectorNotebook({ctx, reg}) {
       }
       return receipt || fail('storage');
     });
+    committing.set(key,pending);
+    return pending.finally(() => { if (committing.get(key)===pending) committing.delete(key); });
   }
   // callHost 请求上限 256 KiB。上传票据只在当前进程短暂存在，齐片且校验通过后才提交。
   route('directorPut', async (key,{version,token,index,parts,data}) => {
     if (typeof version!=='string' || !version || version.length>64 || typeof data!=='string' || !data || data.length>60000 ||
-        !Number.isInteger(parts) || parts<1 || parts>512 || !Number.isInteger(index) || index<0 || index>=parts) return fail('upload');
+        !Number.isInteger(parts) || parts<1 || parts>1024 || !Number.isInteger(index) || index<0 || index>=parts) return fail('upload');
     if (index===0) {
       if (token || uploads.size>=6) return fail('upload');
       token=randomUUID();
@@ -126,7 +140,7 @@ export function registerDirectorNotebook({ctx, reg}) {
     const ticket = uploads.get(token);
     if (!ticket || ticket.key!==key || ticket.version!==version || ticket.parts!==parts || ticket.chunks.length!==index) return fail('upload');
     ticket.chunks.push(data);
-    ticket.size+=data.length;
+    ticket.size+=bytes(data);
     if (ticket.size>limit) { forget(token); return fail('size'); }
     if (index+1<parts) {
       clearTimeout(ticket.timer);
