@@ -395,7 +395,7 @@ function relevance(cues,v) {
   for(const c of cues) if(v.includes(c)) score+=Math.min(9,c.length);
   return score;
 }
-function turnDates(t) {
+export function turnDates(t) {
   const diff=list(t.diffs).find(d=>d?.path?.[0]==='world' && d.path[1]==='当前日期时间');
   const start=day(diff?._prev),end=day(diff?.to);
   // 结算落点不是事件日，起止跨日时保留范围，防止前一晚的收尾被错移到次日。

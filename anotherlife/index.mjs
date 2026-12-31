@@ -37,6 +37,7 @@ import { ggStoryStream, isGgNeon, searchRules } from './lib/gg-native.mjs';
 import { reasoningFor, normalizeReasoning, modelRequestOptions } from './lib/model-options.mjs';
 import { cpEnabled, cpWeiboFacts, cpContext, CP_RULES, CP_SCHEMA, cpSettlementTool, collectCPResults, applyCPUpdates } from './lib/cp-core.mjs';
 import { intimacyEnabled, intimacyFrame, INTIMACY_RULES, intimacyContext, intimacySettlementTool, intimacyPayload, applyIntimacyEvents } from './lib/intimacy-core.mjs';
+import { INTIMACY_PICK, INTIMACY_STORY, intimacyStory } from './lib/intimacy-story.mjs';
 import { STYLE_PREFIX } from './lib/writing-style-core.mjs';
 import { captureScentTextState, synchronizeScentText, isAdultTextSyncActor } from './lib/scent-text-sync.mjs';
 import {initPromptStore,registerPromptDefaults,applyBlockOverrides,promptText,promptBlock,promptOverride,loadPrompts,PROMPT_FILE_NAME} from './lib/prompt-overrides.mjs';
@@ -157,7 +158,7 @@ const STORE_DIR = (() => {
   return 'C:/Users/yidan_zhou/AppData/Local/DSH-Tavern/data/workspace/';
 })();
 initPromptStore(STORE_DIR);
-registerPromptDefaults({...BLOCK_DEFAULTS,creationWardrobe:CREATION_WARDROBE_RULES,news:NEWS_RULES,appearance:APPEARANCE_RULES,npcProfile:NPC_PROFILE_RULES,wardrobe:WARDROBE_RULES,simulation:SIMULATION_RULES,phone:PHONE_CONTINUITY_RULES,initialData:INITIAL_DATA_RULES,worldCreation:WORLD_CREATION_RULES,secrets:SECRETS_RULES,secretsRefresh:SECRETS_REFRESH_RULES});
+registerPromptDefaults({...BLOCK_DEFAULTS,creationWardrobe:CREATION_WARDROBE_RULES,news:NEWS_RULES,appearance:APPEARANCE_RULES,npcProfile:NPC_PROFILE_RULES,wardrobe:WARDROBE_RULES,simulation:SIMULATION_RULES,phone:PHONE_CONTINUITY_RULES,initialData:INITIAL_DATA_RULES,worldCreation:WORLD_CREATION_RULES,intimacyStory:INTIMACY_STORY,secrets:SECRETS_RULES,secretsRefresh:SECRETS_REFRESH_RULES});
 const LEGACY_STATE = STORE_DIR + 'simulator-state.json';
 const PRESET_FILE = STORE_DIR + 'simulator-presets.json';
 /**
@@ -5816,6 +5817,11 @@ const STYLE_NOTES_DEFAULT = [
           continue;
         }
         次++;
+        // 与神谕共用实现，不共用权限。正文只允许本次声明的两项原文工具。
+        if (!STORY_TOOLS.some(tool=>tool.name===tc.name)) {
+          messages.push({role:'tool',toolCallId:tc.id,toolName:tc.name,content:'（本轮未提供这个工具）'});
+          continue;
+        }
         const callArgs = parseToolArgs(tc.args);
         let out = "";
         try {
@@ -6186,11 +6192,12 @@ let aiPickFail = '';
       '7) tiers 只给 ids 中的 npc 编号分配资料范围，判断整轮而非只看开头。现场＝在任一场景实际出场、独立分镜或需看见本人的情形；远程＝只隔空交流；提及＝只作为背景被谈到。先联系后见面算现场，无法确定时保留现场档案。不要因上一轮在场就判本轮在场。',
       '8) contacts 只列本轮明确要核对或写出具体号码、账号的已选 NPC 编号，普通联络不用给号码。没有要选的条目时输出 {"ids":[]}。',
       ...(historyOn ? [SHARED_PICK] : []),
+      INTIMACY_PICK,
     ].join('\n');
     const usr = '【最近剧情】\n' + recent + '\n\n【玩家本轮输入】\n' + input + '\n\n【候选条目（id | 说明）】\n' + cat +
       (directory ? '\n\n【人物往事目录·仅供选材】\n' + directory : '') +
       (sources ? '\n\n【待判原文·先读对答再选材】hero 为主角。# 为同轮非空段序，有跳号即有省略；日期为轮内范围。同一段 m、r 只取一次，优先选有完整上下文的 r。\n' + sources : '') +
-      (historyOn ? '\n\n只输出 JSON：ids、tiers、contacts、memories，可选 boundary。' : '\n\n只输出 JSON：ids、tiers、contacts。');
+      (historyOn ? '\n\n只输出 JSON：ids、tiers、contacts、memories，可选 boundary、intimate。' : '\n\n只输出 JSON：ids、tiers、contacts，可选 intimate。');
     let raw = '';
     if (useMain) {
       const r = await callMainModel([{ role: 'system', content: sys }, { role: 'user', content: usr }], { temperature: 0, maxTokens: tokOf(s, 'retrieve'), purpose: '检索' });
@@ -6219,7 +6226,7 @@ let aiPickFail = '';
       if (picked.length >= maxN) break;
     }
     aiPickFail = '';
-    return { picked, memories:choice.memories, boundary:choice.boundary, via: useMain ? 'main' : 'retrieve' };
+    return { picked, memories:choice.memories, boundary:choice.boundary, intimate:choice.intimate, via: useMain ? 'main' : 'retrieve' };
   }
 
   async function buildStoryContext(s, input, opts) {
@@ -6265,6 +6272,10 @@ let aiPickFail = '';
           merged.push(e);
         }
       });
+    // 仅给这份正文请求，不能把新投影落进用户消息 ctx、检索目录或跨局缓存。
+    if (opts.scene && res?.intimate) {
+      opts.scene.guide = intimacyStory(s,input,merged,res.intimate,promptText('intimacyStory',INTIMACY_STORY));
+    }
     return {
       mode: res ? 'ai' : 'fallback',
       fail: res ? '' : aiPickFail,
@@ -6631,8 +6642,9 @@ let aiPickFail = '';
     const plan = opts.genericPlan ?? (s.simulation?.enabled ? await genericHost.prepareTurn(s, [], '') : null);
     // 正式生成使用请求自己的回执，不能把同局并发预览的选材记到玩家消息上。
     const context=opts.turnContext || {};
+    const scene = {};
     const recallCheck={source:opts.all?'opening':'off'};
-    const ctxText = await buildStoryContext(s, input, { all: !!opts.all, history, phoneBridge, skills:plan?.skills, recallCheck });
+    const ctxText = await buildStoryContext(s, input, { all: !!opts.all, history, phoneBridge, skills:plan?.skills, recallCheck, scene });
     Object.assign(context, { mode: ctxText.mode, via: ctxText.via, count: (ctxText.ids || []).length, text: ctxText.text, fail: ctxText.fail || '', recallCheck,
       ...(phoneBridge.counts.pending||phoneBridge.counts.remembered?{phone:phoneBridge.counts}:{}) });
     CONTEXT_BY_GAME.set(String(s.gameId || ''), context);
@@ -6668,15 +6680,11 @@ let aiPickFail = '';
       '生理与身体状态（如妊娠、月经、伤病）只有在剧情自然涉及时才可体现，不得主动制造相关情节、不得无端提及。性癖与特点是背景倾向，不是行为脚本。',
       '【身体事实】不得仅凭职业、才艺或刻板印象捏造伤病和身体特征；已有资料与本轮实际发生的变化为准。',
       '角色的「性癖／敏感点／底线／经验」若是「未知」，正文里**不许**写成设定式断言（不要写「她一向喜欢…」这类旁白交代）：只能靠剧情一点点显露出来，显露之后才由后台记录。',
-      '角色的「经验」与「是否处女」是**硬约束**：写情事时，身体反应与熟练度必须和它们对得上 —— 初次／生涩的人会疼、会不知道下一步、会问、会出错、会中途卡住；老练的人才有节奏、会配合、知道对方要什么。**不许为了写得好看就把生涩的人写成熟练**，也不许让从没经历过的人对此毫无障碍。',
+      '「经验」只约束有依据的熟练程度，不能替代此刻的意愿、感受或主动性。旧档按部位粗记的档位（包括“未涉足”“接受”）和单项身份不证明某种具体经历。缺记不等于初次，初次也不预设困难。底线照原意和条件尊重；旧话里的“今天”归当时，不把临时理由永久化，也不因时间过去就默认同意。',
       '情事里若涉及避孕（用没用、中途才用、安全期、事后药），正文把**事实**写清楚 —— 后台要据此判断后果；你只写事实，不下结论（不要写「这次一定不会有事」）。',
       '身体上的痕迹与伤会随时间变化：该淡的淡、该好的好，别让同一个牙印挂十几轮；洗澡、换衣服、时间跳转之后，顺手交代一下它现在什么样子。',
-      '写情事时按下面注入的【情事写作引擎】【情事用词表】【情事桥段结构】执行；没注入这几项说明这一轮不是情事，别硬写。',
-      // 反向控制：不给「不主动引导」，模型看到满屏情事参考会为了用上它们而把日常往情事上推。
-      // 这一条和「写情事时按引擎执行」是配对的：那一条说「该写时怎么写」，这一条说「不该写时别引」。
-      '【不主动往情事上引】只有玩家明示或暗示要往那方面走，才进入相关描写；玩家没提，就不要主动引导，也不要为了「用上参考」而把情节往那儿推。切入时注意连贯，别生硬跳转；玩家说要结束就尽快退出。',
-      // 尺度交给玩家的输入，而不是交给「能不能写」—— 给判断依据比给豁免有效。
-      '【尺度由玩家定】这一轮写多深、写到哪一步，看玩家输入给到什么程度：他写得浅你就写浅，他推进一步你再跟一步，不要越过玩家自己先走。',
+      '【不主动往情事上引】只在玩家本轮明确或结合前文明显要写、续写时进入，限场景当时均明确年满 ' + ADULT_AGE + ' 岁的当事人。日常亲昵照常写，不凭资料或上轮气氛自行升级，要求结束就收住。',
+      '【尺度由玩家定】范围和停点看玩家本轮意图，连贯写到所给范围，不代替玩家做新的重大决定。范围内 NPC 可以有自己的兴致、先开口、带节奏、调整或停止，不必每一步都等主角指示。双方意愿各看当下，拒绝、迟疑与不适不能被旁白改写。',
     ];
 
   // 人称按设定来（默认第三人称）。放在「主角是玩家」之后
@@ -6694,7 +6702,7 @@ let aiPickFail = '';
 
   // 写作指导（skills 目录里选的那一份）。只管写法，不动事实与设定
   const skill = await activeWritingSkill();
-    const writing = { guide: writingGuideMeta(skill, STYLE_PREFIX), overrides: ['output', ...(styleBoostOf(s) ? ['anti'] : []), 'world', 'writer'].filter(key => !!promptOverride(key)), version: 1 };
+    const writing = { guide: writingGuideMeta(skill, STYLE_PREFIX), overrides: ['output', ...(styleBoostOf(s) ? ['anti'] : []), 'world', 'writer', ...(scene.guide ? ['intimacyStory'] : [])].filter(key => !!promptOverride(key)), version: 1 };
     const guideSlot = skill.body ? '\uE000writing-guide:' + writing.guide.sha256 + '\uE001' : '';
     context.writing = writing;
   if (skill.body) {
@@ -6790,7 +6798,7 @@ let aiPickFail = '';
     const prepared = applyBlockOverrides(head.join('\n'));
     const assembled = guideSlot ? prepared.replace(guideSlot, () => skill.body) : prepared;
     const lens = readingPrompt(s.sensoryPrefs);
-    return fillPersona(assembled, { ...s, config: { ...s.config, person } }) + (lens ? '\n\n' + lens : '') + (opts.ggStory ? '\n\n' + searchRules : '') + (lengthInstruction ? '\n\n' + lengthInstruction : '')
+    return fillPersona(assembled, { ...s, config: { ...s.config, person } }) + (lens ? '\n\n' + lens : '') + (scene.guide ? '\n\n' + scene.guide : '') + (opts.ggStory ? '\n\n' + searchRules : '') + (lengthInstruction ? '\n\n' + lengthInstruction : '')
       + (plan ? plan.storyContext(ctxText.ids) : '');
   }
 
@@ -6898,7 +6906,7 @@ async function settleSystemPrompt(s, gameId, body, phoneBridge) {
       '① 场景锚定：时间／地点／在场角色；',
       '② 角色点名：按正文各段核对真正行动、发言的角色，包括先前场景和独立分镜；只被谈到、回忆或模仿的角色不是出场者。被明确更正的角色即使未出场也要核对对应资料，但更正不算出场。分别检查实际参与者的变化和本轮真正新登场的称呼；',
       '    **过每个出场角色时，女性角色必须过一遍「穿着.袜子 / 内衣 / 内裤」的 气味** —— 这一项每一轮都在变（她在出汗、在走动），不是「衣服没换就不用写」。',
-      '   再对每个在场角色单独问一句**情事检查**：这一轮有没有身体接触、情事、身体反应？有就点名要改的字段（性癖／敏感点／经验／身体状态）—— 这一类最常被整段漏掉。',
+      '   **情事检查**：分人核对这轮真正发生了什么、各自表达了什么。接触、反应、技能、意愿和长期偏好是不同事实；只有对应字段本身有新依据才改。',
       '   **在场的女性角色顺一下生理周期**（不在场的不必管）：按世界观当前日期推算，日期走过几天就该往前走（别长期停在「周期第 8 天」不动）；「月经状态」进经期才写、出来就清空。',
       '③ 待更新清单：这一轮要改的每个变量（时间／主角金钱·穿着·健康·当前状态·是否处女／性癖·敏感点·经验·身体状态／配偶·子女·私人关系（结识新人或关系变化时才写）／女性角色的生理周期·月经状态·妊娠状态／开了「星途模拟」时的 艺人咖位·定位·资源级别·作品履历·团队·行程·**舆论**（粉丝/路人/业内/媒体 四层，开了「追踪粉丝」的角色每轮都要过一遍；咖位最慢，多数轮次不动）／收支·债务·凭证·事业·住所·交通（只在真有变化时写：发薪交租、借还、得失资格、搬家换车）／虚拟资产与实体资产（路径必须用中文原名，不许写 virtual_assets）／各个 NPC 档案（**新建条目按下面「新角色的字段尽量给齐」的适用条件填写**（界面最容易空、最容易被漏掉的是：出生地／身高／体重／女性三围罩杯／健康状况／疾病与伤病／联系方式·电话／与主角关系 —— 这几个是硬要求））／关系事实／技能物品…）；',
       '   **隐患与私人关系不在待更新清单里** —— 它们只在玩家自己引导时才动，平时一个字都不改。',
@@ -6925,7 +6933,7 @@ async function settleSystemPrompt(s, gameId, body, phoneBridge) {
       '',
       '【怎么写】',
       '- 只写**这一轮真的变了**的东西，值一律写新值。**不要写旧值（没有 from）**，也不要复述没变的字段——省下来的长度用来把变化写全。',
-      '- **情事与身体字段最容易整段漏掉，单独再记一遍**：正文里只要出现某个**身体部位**（胸／腰／臀／腿／穴／肛／足／口…）、某种**玩法或反应**（被咬、被掐、发抖、求饶、湿了、肿了、忍不住出声），或提到「第一次／从来没有／已经很熟」，就必须更新对应角色的**性癖／敏感点／经验／身体状态**。玩家在输入里明确要求改的（如「把我的底线改成不喝酒」「设定我敏感点在耳朵」）也必须落地。没写到的字段一个字都不许编。',
+      '- 身体、经验与界限：写到部位、普通接触或生理反应不是更新全部私密字段的理由。临时限制和缘由保留适用时间，记在当事人当前状态或小结，不升格成长期底线。不要凭一次尝试推定喜欢、熟练或今后愿意。玩家明确指定的设定改到对应字段；不替玩家改其私密设定。',
       '- world／protagonist：字段级，只写变化的字段名（如 {"金钱":900}）；穿着、物品这类整体给新对象，没变的部位照原样带上。',
       "- chars：所有轮次只给已有角色写本轮变化；本轮新登场人物给年龄相符的完整普通资料。初始档案已经解析，不按开场重新盘点；未出场且无新事实的旧人物不写。",
       "- 所有轮次都不为一句话路人重复建档。正文中新人物必须有名字，并至少有一句自己的台词或具体动作才建；初始相关人物已在开局解析建档，不在正文再执行开局盘点。",
@@ -7169,7 +7177,7 @@ async function settleSystemPrompt(s, gameId, body, phoneBridge) {
     let diffs = extraModelDiffs(protectNpcProfileExtras(s,sj), diagnostics, originalUpdate, submittedForOverride || compatibility.submittedFor);
     // 只过滤本次模型提交，不能删除存档里已有的角色资料或差分。
     const sceneDate = sceneTimeOf({ ...s.world, ...sj.world });
-    const privateFields = new Set(['性癖', '敏感点', '私密物品', '自察', '私念', '是否处女', '经验', '底线']);
+    const privateFields = new Set(['性癖', '敏感点', '敏感度', '私密物品', '自察', '私念', '是否处女', '经验', '底线']);
     function restrictProfile(previous, update) {
       const eligible = isAdult({ ...previous, ...update }, sceneDate) && (!previous || isAdult(previous, sceneTimeOf(s.world)));
       if (!eligible) for (const k of privateFields) delete update[k];
@@ -7179,7 +7187,10 @@ async function settleSystemPrompt(s, gameId, body, phoneBridge) {
     diffs = diffs.filter(d => {
       if (d.path[0] === 'npcs' && d.path[2] === '最近出场') return false;
       if (d.path[0] === 'protagonist' && privateFields.has(d.path[1])) return heroAdult;
-      if (d.path[0] === 'npcs' && privateFields.has(d.path[2])) return isAdult(s.npcs[d.path[1]], sceneDate);
+      if (d.path[0] === 'npcs' && privateFields.has(d.path[2])) {
+        const actor=s.npcs[d.path[1]];
+        return isAdult(actor,sceneDate) && isAdult(actor,sceneTimeOf(s.world));
+      }
       return true;
     });
     const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -7545,23 +7556,6 @@ async function settleSystemPrompt(s, gameId, body, phoneBridge) {
    *      再给 2 条完整风格详例（关键词命中的优先，没命中就取通用款），保证有具体写法可抄。
    * 卡片里没有参考条目时返回空串，提示词里的内置简版规则照旧生效。
    */
-  /**
-   * 这一轮算不算在情事里（决定要不要把情事写作引擎注入上下文）。
-   * **有意收窄**：只看「本轮输入 + 上一轮正文」。
-   * 这张卡主要是人生模拟、NSFW 只是日常的一部分，所以宁可漏一轮也不常驻 ——
-   * 如果把「最近几轮」和「身上还有痕迹」也算进来，情事之后的好几轮都会挂着这份引擎，
-   * 等于每轮提醒模型把情事拉回叙事。代价是含糊收尾的那一轮可能漏注入一次，接受。
-   * 关键词只收「情事专属」的：卧室、浴室、暧昧、蕾丝、锁骨这类日常与外貌描写里遍地都是的词不收。
-   */
-  const NSFW_HINT = /(做爱|性爱|情事|上床|高潮|射精|插入|舔|含住|亲吻|接吻|吻住|吻上|舌吻|乳房|乳尖|胸罩|臀|腿根|大腿内侧|私处|性器|下身|赤裸|全裸|脱光|脱掉|脱去|解扣|褪下|呻吟|喘息|发情|情欲|爱抚|抚摸|揉捏|体液|避孕|勾引|搂住|贴上来|压在身下)/;
-  function nsfwActive(s, body) {
-    const text = [String(body || '')];
-    const tr = contextTranscript(s);
-    const last = tr.length ? tr[tr.length - 1] : null;
-    if (last && last.body) text.push(String(last.body));
-    return NSFW_HINT.test(text.join('\n'));
-  }
-
 /**
  * 这一轮该不该注入「恋足恋袜·描写落点」。
  *
@@ -7671,23 +7665,7 @@ function seasonText(s) {
       .concat((Array.isArray(s.npcs) ? s.npcs : []).map((n) => nameOf(n, ['身份', '职业', '职位'])))
       .join(' ');
     const parts = [];
-    // ── 情事参考 ──
-    // 引擎常驻会白占上下文，所以先判断「这一轮是不是在情事里」；用词表／桥段库交给关键词挑，挑不中自然不注入。
-    const nsfwEngine = refBlocks(refs, 'NSFW 场景引擎');
-    if (nsfwEngine.length && nsfwActive(s, body)) {
-      // 注入引擎 ≠ 这一轮就该写情事：少了这句话，模型会为了「用上它」而把情节往情事上引。
-      parts.push(
-        '【情事写作引擎】只在**这一轮确实是情事**时按它执行；如果这一轮的情节不是情事，照常推进日常，不要为了用上它而把剧情往情事上引：\n' + nsfwEngine[0].content
-      );
-    }
-    const nsfwWords = pickRefBlocks(refBlocks(refs, 'NSFW 用词表'), String(body || ''), 2);
-    if (nsfwWords.length) {
-      parts.push('【情事用词表】\n' + nsfwWords.map((b) => '@@' + b.name + '\n' + b.content).join('\n\n'));
-    }
-    const nsfwScenes = pickRefBlocks(refBlocks(refs, 'NSFW 桥段结构库'), String(body || ''), 2);
-    if (nsfwScenes.length) {
-      parts.push('【情事桥段结构】\n' + nsfwScenes.map((b) => '@@' + b.name + '\n' + b.content).join('\n\n'));
-    }
+    // 正文按本轮当事人取材；结算不读旧的场景模板、用词表或规定情绪的桥段。
     const engine = refBlocks(refs, '鞋袜气味引擎');
     if (engine.length) parts.push('【袜子／鞋的气味引擎】仅明确成年女性角色的「袜子」气味必须按它写：\n' + engine[0].content);
     const items = pickRefBlocks(refBlocks(refs, '鞋袜物品库'), String(body || '') + ' ' + wearNames.join(' '), 2);
@@ -12621,6 +12599,7 @@ reg('rebuildSummaries', async ({ gameId }) => {
       lyricFormat, style.body, CHARACTER_STYLE_RULES, ...(style.body ? [STYLE_TRANSFER_RULES] : []),
       ...[readingPrompt(s.sensoryPrefs, true)].filter(Boolean),
       '以原文为准，保留各人的动机、语气、情绪变化和关系分寸；不为换文风补写心理原因，不把直说改成试探或反过来。',
+      '亲密段落也只改表达：保留各自的发起、回应、舒适与否、迟疑和停止，不凭经验或身份另添羞耻、亏欠或热情；也不删去原有顾虑。',
       ggStory ? searchRules + '本次只改写措辞，不能用检索结果改变原文事实。' : '',
       tool ? '调用 game 提交改写后的完整正文。' : '仅输出改写后的完整正文。'];
     const materials = { 玩家行动: userEntry?.body || '', 原文: entry.body, 结果: entry.summary || '',
@@ -12702,9 +12681,11 @@ reg('rebuildSummaries', async ({ gameId }) => {
     const s0 = await loadState(gameId);
     const nm = String(name || '').trim();
     if (!nm) throw new Error('没指明是谁');
-    const idx0 = (s0.npcs || []).findIndex((n) => String((n && n.姓名) || '').trim() === nm);
-    if (idx0 < 0) throw new Error('角色表里没有「' + nm + '」');
-    const npc0 = s0.npcs[idx0];
+    const named = n=>String(n?.姓名 || '').trim()===nm;
+    const matches = (s0.npcs || []).filter(named);
+    if (!matches.length) throw new Error('角色表里没有「' + nm + '」');
+    if (matches.length!==1) throw new Error('同名角色无法区分，未补录');
+    const npc0 = matches[0];
     if (!isAdult(npc0, sceneTimeOf(s0.world))) throw new Error('「' + nm + '」未满 ' + ADULT_AGE + ' 岁或无法确认成年，不生成这类内容');
     const sys = promptText('secretsRefresh', SECRETS_REFRESH_RULES);
     const user = [
@@ -12718,9 +12699,10 @@ reg('rebuildSummaries', async ({ gameId }) => {
       '里性格：' + String(npc0.里性格 || ''),
       '背景：' + String(npc0.背景 || ''),
       '当前状态：' + String(relationDetail(npc0.当前状态) || ''),
-      '是否处女：' + String(npc0.是否处女 || '（未记录）'),
+      '是否处女：' + String(npc0.是否处女 ?? ''),
       '现有性癖：' + (Array.isArray(npc0.性癖) ? npc0.性癖.join('、') : '') + '（请按规则重写，不要照抄）',
-      '现有经验：' + (Array.isArray(npc0.经验) ? npc0.经验.join('、') : '') + '（处女／处男一律改成六个部位未涉足）',
+      '现有经验：' + (Array.isArray(npc0.经验) ? npc0.经验.join('、') : toText(npc0.经验)),
+      '现有底线：' + (Array.isArray(npc0.底线) ? npc0.底线.join('、') : toText(npc0.底线)),
     ].join('\n');
     const raw = await callSlot(s0, 'settle', [
       { role: 'system', content: sys },
@@ -12751,15 +12733,20 @@ reg('rebuildSummaries', async ({ gameId }) => {
     // 底线每条不超过 16 字：模型爱写长句，面板上会撑开一整行
     const bot = pickList(parsed.底线, 4).map((t) => (t.length > 16 ? t.slice(0, 16) : t));
     if (bot.length) out.底线 = bot;
-    // 处女／处男：六个部位一律未涉足，模型写什么都不作数
-    const isVirgin = String(npc0.是否处女 || '').trim() === '是';
-    const exp = isVirgin ? ['口：未涉足', '手：未涉足', '足：未涉足', '乳：未涉足', '穴：未涉足', '肛：未涉足'] : pickList(parsed.经验, 6);
+    const exp = pickList(parsed.经验, 6);
     if (exp.length) out.经验 = exp;
     if (!Object.keys(out).length) throw new Error('模型没给出可用的私密设定');
     const live = await loadState(gameId);
-    const i2 = (live.npcs || []).findIndex((n) => String((n && n.姓名) || '').trim() === nm);
+    const i2 = (live.npcs || []).findIndex(named);
     if (i2 < 0) throw new Error('角色表里没有「' + nm + '」');
+    if (live.npcs.filter(named).length!==1 || live.npcs[i2].actorId!==npc0.actorId) throw new Error('角色身份已变更，未写入');
     if (!isAdult(live.npcs[i2], sceneTimeOf(live.world))) throw new Error('角色成年信息已变更，未写入');
+    // 补录不是剧情结算：已有经历、限制（含旧档对象或长句）不让猜测或空白覆盖。
+    for (const key of ['经验','底线']) {
+      const old = live.npcs[i2][key];
+      if (hasContent(old) && old!==0 && !['未知','未提及','暂无'].includes(String(old).trim())) delete out[key];
+    }
+    if (!Object.keys(out).length) throw new Error('没有可补录的新资料，原有经验和底线已保留');
     Object.assign(live.npcs[i2], out);
     await saveState(live);
     await turnLog('[私密] 补录 ' + nm + '：' + Object.keys(out).join('/'));

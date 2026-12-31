@@ -1,6 +1,6 @@
 // 统一的成年资格判断。显式年龄和生日任一显示未成年，都不能由另一项覆盖。
 export const ADULT_AGE = 18;
-function adultDate(value) {
+export function adultDate(value) {
   const m = String(value ?? '').match(/(\d{1,4})\s*[年./-]\s*(\d{1,2})\s*[月./-]\s*(\d{1,2})/);
   if (!m) return null;
   const [y, month, day] = m.slice(1).map(Number), check = new Date(0);
