@@ -2980,7 +2980,7 @@ async function receiveStateReply(response, {read, release, loading = false, onPr
             try { host=director ? await withTransferDeadline(handshake,30000,'手记请求超时') : await handshake; }
             catch (e) { if (handshake===hostCompatibility) hostCompatibility=null; throw e; }
             if (host.stateReader!==1) { delete payload.reader;delete payload.viewBase;delete payload.readRevision; }
-            if (director && (host.directorSync!==1 || !String(host.registeredNames||'').split(',').includes(NS+toApi(name)))) throw Error('请完整重启服务端 DSH 后再同步手记');
+            if (director && (host.directorSync!==1 || host.directorFiles!==1 || !String(host.registeredNames||'').split(',').includes(NS+toApi(name)))) throw Error('请完整重启服务端 DSH 后再同步手记');
             if (name === 'saveStorySearch' && (host.ggStorySearch !== 1 || host.settingsReceipt !== 1 || !String(host.registeredNames || '').split(',').includes(NS+'save-story-search'))) throw Error('请完整重启服务端 DSH 后再设置正文联网');
             if (name === 'editStorySlice' && !String(host.registeredNames || '').split(',').includes(NS+'edit-story-slice')) throw Error('请完整重启服务端 DSH 后再使用局部编辑');
             if (name === 'saveSensoryPrefs' && (host.sensoryPrefsVersion !== 2 || host.settingsReceipt !== 1 || !String(host.registeredNames || '').split(',').includes(NS+'save-sensory-prefs'))) throw Error('请完整重启服务端 DSH 后再修改感官偏好');
@@ -6763,6 +6763,7 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
         const messages = {unsupported:'请更新并完整重启服务端 DSH，再刷新页面。', conflict:'另一设备或窗口已更新手记，本次未覆盖。请刷新后再操作。',
           size:'本局手记超过 16 MB，请先导出并精简。', invalid:'手记数据无效，未保存。', upload:'分片未收齐，未提交。请重新选择文件。',
           quota:'服务器插件存储额度不足，请先导出备份并检查酒馆版本及容量。', space:'服务器磁盘空间不足，请检查后刷新。',
+          fileRead:'服务器无法读取本局手记文件，请检查工作区后刷新。', fileInvalid:'服务器手记文件无法读取或不属于本局，已停止写入，请检查备份。',
           saving:'本局手记仍在保存，请稍后刷新。', permission:'服务器无权访问手记存储，请检查目录权限后刷新。'};
         let result, timeout=false;
         try { result = await call(name,args,gameId); }
@@ -6775,7 +6776,8 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
         const known=Object.prototype.hasOwnProperty.call(messages,result?.reason) && messages[result.reason];
         if (known) throw Error(known);
         if (reading) throw Error(timeout ? '远端手记读取超时，请稍后刷新。' : '远端手记无法读取，请检查连接或服务器存储后刷新。');
-        const message=timeout ? '同步超时' : result?.reason==='storage' ? '服务器存储出错' : '未收到有效回执';
+        const message=timeout ? '同步超时' : result?.reason==='fileWrite' ? '服务器写入手记文件出错' :
+          result?.reason==='fileVerify' ? '手记文件写后核对失败' : result?.reason==='storage' ? '服务器插件存储出错' : '未收到有效回执';
         throw Object.assign(Error(message),{verify:true});
       }
       async function readNotebook(gameId,old) {

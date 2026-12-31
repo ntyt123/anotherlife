@@ -60,7 +60,16 @@ const plain = v => v && typeof v === 'object' && !Array.isArray(v);
 const fail = reason => ({ok:false, reason});
 const bytes = s => Buffer.byteLength(s,'utf8');
 
-export function registerDirectorNotebook({ctx, reg}) {
+// 只传可操作的分类，绝不把异常原文、路径或手记片段带到客户端或日志。
+function storageFailure(err, fallback='storage') {
+  if (err?.code==='ENOSPC' || err?.code==='EDQUOT') return fail('space');
+  if (['EACCES','EPERM','EROFS'].includes(err?.code)) return fail('permission');
+  if (err?.name==='RangeError' && /插件全局数据超过/.test(err.message)) return fail('quota');
+  if (err?.message==='当前 Tavern 不支持插件数据') return fail('unsupported');
+  return fail(fallback);
+}
+
+export function registerDirectorNotebook({ctx, reg, fs, directory}) {
   const uploads = new Map(), committing = new Map(), serial = createSerialQueue();
   const forget = token => { clearTimeout(uploads.get(token)?.timer); uploads.delete(token); };
   ctx.effect(() => () => { for (const token of uploads.keys()) forget(token); });
@@ -68,18 +77,10 @@ export function registerDirectorNotebook({ctx, reg}) {
     reg(name, async args => {
       const id = args.gameId;
       if (typeof id !== 'string' || !id || id !== id.trim() || id.length > 512) return fail('invalid');
-      if (typeof ctx.tavern.readPluginData !== 'function' ||
-          (typeof ctx.tavern.updatePluginData !== 'function' && typeof ctx.tavern.savePluginData !== 'function')) return fail('unsupported');
+      if (!directory || !['resolve','stat','readText','writeText'].every(m=>typeof fs?.[m]==='function')) return fail('unsupported');
       const key = createHash('sha256').update(JSON.stringify(id)).digest('hex');
       try { return await run(key,args); }
-      catch (err) {
-        // 只传可操作的分类，绝不把异常原文、路径或手记片段带到客户端或日志。
-        if (err?.code==='ENOSPC' || err?.code==='EDQUOT') return fail('space');
-        if (['EACCES','EPERM','EROFS'].includes(err?.code)) return fail('permission');
-        if (err?.name==='RangeError' && /插件全局数据超过/.test(err.message)) return fail('quota');
-        if (err?.message==='当前 Tavern 不支持插件数据') return fail('unsupported');
-        return fail('storage');
-      }
+      catch (err) { return storageFailure(err); }
     });
   }
   function open(data, key) {
@@ -88,42 +89,86 @@ export function registerDirectorNotebook({ctx, reg}) {
     if (all !== undefined && !plain(all)) throw Error('slot');
     const existing = all?.[key];
     if (existing === undefined) return {version:'empty',packs:[]};
-    if (!plain(existing) || !existing.version || typeof existing.version !== 'string' || !Array.isArray(existing.packs)) throw Error('book');
+    return checkedBook(existing);
+  }
+  function checkedBook(existing) {
+    if (!plain(existing) || typeof existing.version!=='string' || !existing.version || existing.version==='empty' ||
+        existing.version.length>64 || !Array.isArray(existing.packs)) throw Error('book');
     const packs = notePacks(JSON.stringify({format:notebookFormat,packs:existing.packs}));
     return {version:existing.version,packs};
+  }
+  // 与策划一样，使用服务端工作区内的独立文件。仅确认文件不存在时才查旧库；
+  // 旧包留在原处，空局首次写文件也须匹配旧库删除后的版本。绝不在写失败后换库重试。
+  async function locate(key) {
+    const file = directory + 'anotherlife-director-' + key + '.json';
+    let target, info, raw;
+    try {
+      if ((await fs.lstat?.(file))?.type==='symlink') return fail('fileInvalid');
+      target=await fs.resolve(file);
+      info=await fs.stat(target);
+      if (info!==undefined) {
+        if (!info || info.type==='directory' || info.type==='symlink' || info.size>limit+256) return fail('fileInvalid');
+        raw=await fs.readText(target);
+      }
+    } catch (err) { return storageFailure(err,'fileRead'); }
+    if (info!==undefined) {
+      try {
+        const book=assertSafeValue(JSON.parse(raw));
+        if (book?.format!==notebookFormat || book.key!==key) return fail('fileInvalid');
+        return {book:checkedBook(book),target,info};
+      } catch { return fail('fileInvalid'); }
+    }
+    if (typeof ctx.tavern.readPluginData!=='function') return fail('unsupported');
+    const data=await ctx.tavern.readPluginData();
+    const book=open(data,key);
+    return book.packs.length ? {book,data} : {book,target};
+  }
+  async function publish({target,info},key,version,packs) {
+    const body=JSON.stringify({format:notebookFormat,key,version,packs});
+    const intent=info ? {kind:'replaceIfVersion',version:info.version} : {kind:'createIfAbsent'};
+    try { await fs.writeText(target,body,intent); }
+    catch (err) { return storageFailure(err,'fileWrite'); }
+    // 写接口返回不代表本局已可读。直接比对完整内容（含局键和新版本），不经过旧库或缓存。
+    try { if (await fs.readText(target)===body) return {ok:true,version}; }
+    catch { /* 回读失败也不能重新写入 */ }
+    return fail('fileVerify');
   }
   route('directorGet', async (key,args) => {
     // 写回执超时后，读到旧版本（特别是空库）不能据此允许重复导入。
     if (committing.has(key)) return fail('saving');
-    const data = await ctx.tavern.readPluginData();
+    const source=await locate(key);
     if (committing.has(key)) return fail('saving');
-    const {version,packs} = open(data,key);
+    if (!source.book) return source;
+    const {version,packs}=source.book;
     return {ok:true, version, ...(args.version === version ? {unchanged:true} : {packs})};
   });
-  // 插件数据是全局单文档。旧宿主没有原子 update 时，也要串行不同局的读-改-写。
+  // 尚有包的旧库是全局单文档，保留原有跨局串行及原子更新保护。
   function commit(key, expected, change) {
     const pending = serial(slot, async () => {
-      let receipt;
-      const abort = reason => { throw fail(reason); };
-      const update = data => {
-        const previous = open(data,key);
-        if (expected !== previous.version) abort('conflict');
-        const packs = change(previous.packs);
-        if (!packs) abort('invalid');
-        if (bytes(JSON.stringify({format:notebookFormat,packs})) > limit) abort('size');
-        // 最后一个包移除后只留版本号，拒绝过期设备把旧内容写回来。
-        const version = randomUUID();
-        receipt = {ok:true,version};
-        return {...data,[slot]:{...data?.[slot],[key]:{version,packs}}};
+      const source=await locate(key);
+      if (!source.book) return source;
+      if (expected!==source.book.version) return fail('conflict');
+      const packs=change(source.book.packs);
+      if (!packs) return fail('invalid');
+      if (bytes(JSON.stringify({format:notebookFormat,packs}))>limit) return fail('size');
+      // 最后一个包移除后只留版本号，拒绝过期设备把旧内容写回来。
+      const version=randomUUID();
+      if (source.target) return publish(source,key,version,packs);
+      let updated=false;
+      const update=data=>{
+        if (open(data,key).version!==expected) throw fail('conflict');
+        updated=true;
+        return {...data,[slot]:{...data[slot],[key]:{version,packs}}};
       };
       try {
-        if (typeof ctx.tavern.updatePluginData === 'function') await ctx.tavern.updatePluginData(update);
-        else await ctx.tavern.savePluginData({data:update(await ctx.tavern.readPluginData())});
+        if (typeof ctx.tavern.updatePluginData==='function') await ctx.tavern.updatePluginData(update);
+        else if (typeof ctx.tavern.savePluginData==='function') await ctx.tavern.savePluginData({data:update(source.data)});
+        else return fail('unsupported');
       } catch (err) {
-        if (err?.ok===false && ['conflict','invalid','size'].includes(err.reason)) return fail(err.reason);
+        if (err?.ok===false && err.reason==='conflict') return fail('conflict');
         throw err;
       }
-      return receipt || fail('storage');
+      return updated ? {ok:true,version} : fail('storage');
     });
     committing.set(key,pending);
     return pending.finally(() => { if (committing.get(key)===pending) committing.delete(key); });

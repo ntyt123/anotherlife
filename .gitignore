@@ -2,6 +2,7 @@
 simulator-session-*.json
 simulator-*.log
 simulator-*.json
+anotherlife-director-*.json
 _backup/
 *.bak.json
 node_modules/

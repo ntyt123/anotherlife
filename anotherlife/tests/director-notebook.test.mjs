@@ -2,11 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHarness,planningStream,clone} from './harness.mjs';
 import {loadClient} from './client-harness.mjs';
+import {createHash} from 'node:crypto';
 
 const walk=t=>Array.isArray(t)?t.flatMap(walk):t?.kids?[t,...walk(t.kids)]:[];
 const text=t=>Array.isArray(t)?t.map(text).join(''):t?.kids?text(t.kids):String(t??'');
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 const key='anotherlife:director:v1:test';
+const bookKey=createHash('sha256').update(JSON.stringify('test')).digest('hex');
+const bookFile='memory/anotherlife-director-'+bookKey+'.json';
+// 只豁免本局精确路径，其他所有文件（含日志、主档和策划）仍须逐个核对。
+const unrelated=e=>[...e.files].filter(([file])=>file!==bookFile);
 const pack=(stories,id='pack')=>({id,name:'本机标题'+id,stories});
 const story=(id,date,more={})=>({id,date,title:'标题-'+id,plot:'情节-'+id,sample:'范文-'+id,...more});
 const apiCall = name => !/\/(?:ping|director-get|director-put|director-patch)$/.test(name);
@@ -14,8 +19,8 @@ const memoryStore = () => {
   const storage={data:null,async readPluginData(){return clone(storage.data);},async updatePluginData(fn){storage.data=clone(fn(clone(storage.data)));}};
   return storage;
 };
-async function setup(t,arc=false,remote=memoryStore()) {
-  const e=await createHarness({tavern:remote,stream:planningStream,fetchImpl:async()=>{throw Error('offline')}});t.after(e.cleanup);
+async function setup(t,arc=false,remote=memoryStore(),writeFailure) {
+  const e=await createHarness({tavern:remote,stream:planningStream,writeFailure,fetchImpl:async()=>{throw Error('offline')}});t.after(e.cleanup);
   const s=e.api.defaultState();s.gameId='test';s.phase='play';s.world.当前日期时间='2017年4月2日 星期日 16:35:00';
   s.transcript=[{role:'assistant',seq:0,body:'开场',diffs:[]}];e.seed('test',s);
   if(arc){await e.call('planningChat',{gameId:'test',text:'旧讨论'});await e.call('planningFinalize',{gameId:'test'});}
@@ -24,7 +29,7 @@ async function setup(t,arc=false,remote=memoryStore()) {
 }
 function device(e,s,remote,intercept,timers) {
   const data=new Map(),reads=[],calls=[],sync=[];
-  const savedBook=()=>JSON.stringify(Object.values(remote.data?.directorNotebooksV1||{})[0]);
+  const savedBook=()=>e.files.get(bookFile)??JSON.stringify(remote.data?.directorNotebooksV1?.[bookKey]);
   const storage={getItem(k){reads.push(k);return data.get(k)??null;},setItem(k,v){data.set(k,v);},removeItem(k){data.delete(k);}};
   const c=loadClient(async(name,args)=>{
     (apiCall(name)?calls:sync).push({name,args});
@@ -57,7 +62,7 @@ test('关闭时不读包；只展开本期一条。快进、回退、同日和�
   await toggle();assert.match(card(),/标题-late/);await toggle();load('test','2017-04-03 11:00:00');await toggle();assert.match(card(),/28 天后.*标题-next/);
   await toggle();load('test','2019-01-10');await toggle();assert.match(card(),/已过 .*标题-next/);
   await toggle();load('test','未知');await toggle();assert.match(card(),/日期未设.*标题-early/);
-  assert.equal(savedBook(),before);assert.deepEqual([...e.files],files);assert.equal(e.requests.length+calls.length,0);
+  assert.equal(savedBook(),before);assert.deepEqual(unrelated(e),files);assert.equal(e.requests.length+calls.length,0);
 });
 
 test('跨包按日期合排，月份与区间可重叠，独立开关、跳过和完成只靠手动',async t=>{
@@ -78,7 +83,7 @@ test('填入只追加范文，不改草稿空白、不发送、不带剧情和�
   const sample='  只到这里。\n  第二行  ';const prior='  已写🙂  \r\n';render().functions.setInput('旧输入');
   await toggle();await file(pack([story('q','2017-04',{sample}),story('private','2018-04')]));const saved=savedBook();
   render().functions.setInput(prior);await click('填入行动框');assert.equal(input(),prior+sample);assert.ok(!find('sim-book-float'));
-  assert.ok(!JSON.stringify(render().functions.getState()).includes(sample));assert.equal(e.requests.length+calls.length,0);assert.deepEqual([...e.files],files);
+  assert.ok(!JSON.stringify(render().functions.getState()).includes(sample));assert.equal(e.requests.length+calls.length,0);assert.deepEqual(unrelated(e),files);
   render().functions.setInput('只保留我自己的动作');await render().functions.sendTurn();await tick();
   assert.equal(calls.find(x=>x.name.endsWith('/generate-story')).args.input,'只保留我自己的动作');assert.doesNotMatch(JSON.stringify(calls),/只到这里|private|情节-q|本机标题/);
   assert.equal(savedBook(),saved);
@@ -91,7 +96,7 @@ for (const arc of [false,true]) test('复制到策划只填剧情，显式发送
   if(arc)await click('讨论记录');find('sim-plan-prompt').props.onChange({target:{value:'旧提问  '}});await click('关闭');
   await toggle();await file(pack([story('pick','2017-04'),story('hidden','2017-09')]));const saved=savedBook();
   await click('复制到剧情策划');assert.ok(!find('sim-book-float'));assert.ok(find('sim-plan-float'));assert.equal(input(),'行动草稿');
-  assert.equal(question(),'旧提问  \n情节-pick');assert.equal(e.requests.length,before);assert.deepEqual([...e.files],files);
+  assert.equal(question(),'旧提问  \n情节-pick');assert.equal(e.requests.length,before);assert.deepEqual(unrelated(e),files);
   assert.doesNotMatch(JSON.stringify(calls),/pick|hidden|本机标题|范文|旧提问|行动草稿/);
   find('sim-plan-prompt').props.onChange({target:{value:'修改后的情节-pick'}});await click('发送讨论');
   assert.equal(e.requests.length,before+1);const request=JSON.stringify(e.requests.at(-1));assert.match(request,/修改后的情节-pick/);assert.doesNotMatch(request,/hidden|本机标题|范文|旧提问|行动草稿/);
@@ -115,7 +120,7 @@ test('切局后旧按钮和迟到文件不生效，不串行动草稿与策划�
 });
 
 test('格式错误不覆盖原数据；异窗版本冲突不重写；特殊字符不能生成 HTML',async t=>{
-  const {remote,toggle,file,savedBook,card,click,find,all,calls,e}=await setup(t);
+  const {toggle,file,savedBook,card,click,find,all,calls,e}=await setup(t);
   await toggle();await file('\uFEFF'+JSON.stringify(pack([story('__proto__','2016-02-29',{plot:'<img src="a">'})])));
   assert.equal(text(find('sim-book-plot')),'<img src="a">');assert.ok(!all().some(n=>n.type==='img' && n.props.src==='a'));
   await click('管理');const safe=savedBook();
@@ -123,9 +128,9 @@ test('格式错误不覆盖原数据；异窗版本冲突不重写；特殊字�
     await file(item);assert.ok(find('sim-book-error'));assert.equal(savedBook(),safe);
   }
   // 模拟另一登录端在本设备保存前抢先修改。
-  const book=Object.values(remote.data.directorNotebooksV1)[0];book.version='newer';
-  await click('看最近');await click('标为完成');assert.match(card(),/另一设备/);assert.equal(book.version,'newer');
-  await click('刷新');await click('管理');book.packs=null;
+  const book=JSON.parse(savedBook());book.version='newer';e.files.set(bookFile,JSON.stringify(book));
+  await click('看最近');await click('标为完成');assert.match(card(),/另一设备/);assert.equal(JSON.parse(savedBook()).version,'newer');
+  await click('刷新');await click('管理');book.packs=null;e.files.set(bookFile,JSON.stringify(book));
   await toggle();await toggle();assert.match(card(),/无法读取/);assert.equal(calls.length+e.requests.length,0);
 });
 
@@ -143,16 +148,16 @@ test('讨论草稿与完整手记在场时，实际宿主的检索、正文、�
   const calls=[], c=loadClient(async(name,args)=>{if(!name.endsWith('/director-put'))calls.push({name,args});return e.handles.get(name)(args);});
   const f=c.render().functions;f.initLoaded(s);f.openGenericTab('play');
   const click=async label=>{const n=walk(c.render().tree).find(n=>n.props?.onClick && text(n)===label);assert.ok(n && !n.props.disabled);await n.props.onClick();await tick();};
-  await click('📓');assert.equal(remote.data,null);
+  await click('📓');assert.equal(remote.data,null);assert.ok(!e.files.has(bookFile));
   const input=walk(c.render().tree).find(n=>n.props?.type==='file' && n.props?.['aria-label']==='导入故事包');
-  await input.props.onChange({target:{files:[{text:async()=>raw}]}});await tick();assert.match(JSON.stringify(remote.data),/private_917/);
+  await input.props.onChange({target:{files:[{text:async()=>raw}]}});await tick();assert.match(e.files.get(bookFile),/private_917/);assert.equal(remote.data,null);
   await click('复制到剧情策划');await click('关闭');await click('📓');await click('填入行动框');
   assert.equal(e.requests.length,0);assert.match(c.render().functions.getInput(),/private_917/);
   c.render().functions.setInput('我先过马路。');await c.render().functions.sendTurn();await tick();
   assert.ok(e.requests.some(r=>r.model==='r'));assert.ok(e.requests.some(r=>r.model==='s'));
   assert.ok(e.requests.some(r=>String(r.system).includes('【创作立场】')));assert.match(JSON.stringify(e.requests),/我先过马路/);
   const exported=await e.call('exportSession',{gameId:'test'});
-  assert.doesNotMatch(JSON.stringify([e.requests,calls,exported,[...e.files],e.api.CONTEXT_BY_GAME.get('test')]),/private_917|next_634|off_833|本机标题/);
+  assert.doesNotMatch(JSON.stringify([e.requests,calls,exported,unrelated(e),remote.data,e.api.CONTEXT_BY_GAME.get('test')]),/private_917|next_634|off_833|本机标题/);
 });
 
 test('已评估后重写正文，再补充讨论保留弧线、评估和待重评标记，不自动评估',async t=>{
@@ -201,7 +206,7 @@ test('旧浏览器数据不读不改，不显示临时入口；只同步主动�
   pc.data.set(key,raw);await pc.toggle();assert.equal(remote.data,null);assert.ok(pc.find('sim-book-import'));
   assert.doesNotMatch(pc.card(),/迁移|本机旧版|旧包|local_only/);assert.ok(!pc.reads.includes(key));
   await pc.file(pack([story('first','2017-04',{done:true}),story('second','2017-05')]));
-  assert.match(pc.card(),/标题-second/);assert.doesNotMatch(JSON.stringify([pc.sync,remote.data]),/local_only/);
+  assert.match(pc.card(),/标题-second/);assert.doesNotMatch(JSON.stringify([pc.sync,remote.data,pc.savedBook()]),/local_only/);
   await pc.click('管理');assert.ok(pc.label('导出备份'));assert.doesNotMatch(pc.card(),/迁移|本机旧版|旧包/);
   await phone.toggle();assert.match(phone.card(),/标题-second/);await phone.click('管理');await phone.click('移除');await phone.click('确认移除');
   await pc.click('刷新');await pc.toggle();await pc.toggle();assert.equal(pc.boxes().length,0);assert.ok(pc.find('sim-book-import'));
@@ -212,15 +217,16 @@ test('旧浏览器数据不读不改，不显示临时入口；只同步主动�
 test('配额或回执异常保留备份；旧宿主不提供本机回退或导入',async t=>{
   const remote=memoryStore();let quota=false;const save=remote.updatePluginData;
   remote.updatePluginData=fn=>{if(quota)throw Error('private_quota');return save(fn)};
+  remote.data={directorNotebooksV1:{[bookKey]:{version:'old',packs:[pack([story('one','2017-04')])]}}};
   const pc=await setup(t,false,remote),{e,s}=pc;
-  await pc.toggle();await pc.file(pack([story('one','2017-04')]));const before=pc.savedBook();quota=true;
+  await pc.toggle();const before=pc.savedBook();quota=true;
   await pc.click('标为完成');assert.match(pc.card(),/保存未确认/);assert.doesNotMatch(pc.card(),/private_quota/);assert.equal(pc.savedBook(),before);assert.ok(pc.label('导出备份'));
   quota=false;let lost=true;
   const phone=device(e,s,remote,async(name,args,run)=>{const r=await run();if(name.endsWith('/director-patch') && lost){lost=false;throw Error('offline')};return r;});
   await phone.toggle();await phone.click('标为完成');assert.match(phone.card(),/已核对/);assert.match(phone.card(),/没有待办/);
   assert.equal(phone.sync.filter(x=>x.name.endsWith('/director-get')).length,2);
   assert.equal(phone.sync.filter(x=>x.name.endsWith('/director-patch')).length,1);
-  const old=device(e,s,remote,async(name,args,run)=>name.endsWith('/ping')?{protocol:16}:run());old.data.set(key,JSON.stringify(pack([story('local_only','2017-04')])));
+  const old=device(e,s,remote,async(name,args,run)=>name.endsWith('/ping')?{...await run(),directorFiles:undefined}:run());old.data.set(key,JSON.stringify(pack([story('local_only','2017-04')])));
   await old.toggle();assert.match(old.card(),/重启服务端/);assert.doesNotMatch(old.card(),/迁移|本机旧版|local_only/);assert.ok(!old.reads.includes(key));assert.ok(!old.find('sim-book-import'));assert.equal(old.sync.length,1);
 });
 
@@ -248,10 +254,10 @@ test('大包上传每片小于 256 KiB；压缩多片回读，标记只发 ID，
 });
 
 test('约 800 KiB 中文手记经小帧 JSON 通道导入、异端无压缩回读和整包开关，不漏字也不发送未定义字段',async t=>{
-  const remote=memoryStore();let saves=0;
-  // 3.5 兼容接口：空库为 null，读、写均传 JSON 值。模拟有限的中转带宽，不依赖实际网络。
+  const remote=memoryStore();let blocked=0;
+  // 模拟 3.5 空库、旧写入服务完全拒绝及带宽限制。
   delete remote.updatePluginData;
-  remote.savePluginData=async ({data})=>{saves++;remote.data=clone(data)};
+  remote.savePluginData=async()=>{blocked++;throw Error('private_payload')};
   const {e,s}=await setup(t,false,remote),sizes=[];
   const frame=async (name,args)=>{
     const wire=JSON.stringify({name,args});sizes.push(Buffer.byteLength(wire));
@@ -262,9 +268,9 @@ test('约 800 KiB 中文手记经小帧 JSON 通道导入、异端无压缩回�
   };
   const pc=device(e,s,remote,frame),phone=device(e,s,remote,frame);
   const rows=Array.from({length:225},(_,i)=>story('s'+i,'2017-04',{sample:'测'.repeat(1100)+'🚲\\"'+i}));
-  await pc.toggle();await pc.file(pack(rows));assert.match(pc.card(),/标题-s0/);assert.equal(saves,1);
+  await pc.toggle();await pc.file(pack(rows));assert.match(pc.card(),/标题-s0/);assert.equal(e.writes.filter(p=>p===bookFile).length,1);
   await phone.toggle();assert.match(phone.card(),/标题-s0/);await phone.click('管理');assert.equal(phone.boxes().length,226);
-  await phone.boxes()[0].props.onChange({target:{checked:false}});assert.equal(saves,2);
+  await phone.boxes()[0].props.onChange({target:{checked:false}});assert.equal(e.writes.filter(p=>p===bookFile).length,2);assert.equal(blocked,0);
   await pc.click('刷新');assert.match(pc.card(),/没有待办/);assert.ok(Math.max(...sizes)<65536);
   assert.deepEqual(JSON.parse(pc.savedBook()).packs[0].stories.map(x=>x.sample),rows.map(x=>x.sample));assert.equal(e.requests.length,0);
 });
@@ -274,19 +280,19 @@ test('中途断开不能到达提交，不假称回执丢失，不重传，也�
   const app=device(e,s,remote,async(name,args,run)=>{if(name.endsWith('/director-put')&&++puts===2)throw Error('private_payload');return run()});
   await app.toggle();await app.file(pack(Array.from({length:6},(_,i)=>story('k'+i,'2017-04',{plot:'字'.repeat(32000)}))));
   assert.match(app.card(),/第 2.*未提交/);assert.doesNotMatch(app.card(),/private_payload|保存未确认/);assert.equal(puts,2);
-  assert.equal(remote.data,null);assert.ok(app.find('sim-book-import'));await app.click('刷新');assert.equal(puts,2);
+  assert.equal(remote.data,null);assert.ok(!e.files.has(bookFile));assert.ok(app.find('sim-book-import'));await app.click('刷新');assert.equal(puts,2);
   assert.match(app.card(),/本局暂无故事包/);
 });
 
 test('末片写入后回执丢失或无版本，只核对一次实际内容；不同结果不误报成功',async t=>{
-  const {e,s,remote}=await setup(t);
   for(const mode of ['missing','empty','changed']){
+    const {e,s,remote}=await setup(t);
     const app=device(e,s,remote,async(name,args,run)=>{
       const r=await run();if(!name.endsWith('/director-put')||!r.version)return r;
-      if(mode==='changed')Object.values(remote.data.directorNotebooksV1)[0].packs[0].stories[0].sample='另一台设备更改';
+      if(mode==='changed'){const book=JSON.parse(app.savedBook());book.packs[0].stories[0].sample='另一台设备更改';e.files.set(bookFile,JSON.stringify(book))}
       if(mode==='empty')return {ok:true};throw Error('private_payload');
     });
-    remote.data=null;await app.toggle();await app.file(pack([story('a','2017-04')]));
+    await app.toggle();await app.file(pack([story('a','2017-04')]));
     assert.equal(app.sync.filter(x=>x.name.endsWith('/director-put')).length,1);
     assert.equal(app.sync.filter(x=>x.name.endsWith('/director-get')).length,2);
     if(mode==='changed'){assert.match(app.card(),/不一致/);assert.doesNotMatch(app.card(),/已核对/);assert.match(app.savedBook(),/另一台设备更改/)}
@@ -317,4 +323,21 @@ test('初次连接迟迟没有响应时能按刷新重连，不让旧握手发�
   assert.match(app.card(),/读取超时/);assert.ok(!app.find('sim-book-import'));
   await app.click('刷新');assert.ok(app.find('sim-book-import'));resume();await tick();
   assert.equal(app.sync.filter(x=>x.name.endsWith('/director-get')).length,1);assert.equal(timers.size,0);
+});
+
+test('独立文件拒写时只核对一次，刷新确认空局才允许手动重选，不自动重发或改写插件数据',async t=>{
+  let blocked=true,attempts=0;
+  const app=await setup(t,false,memoryStore(),name=>{
+    if(name!==bookFile)return;
+    attempts++;if(blocked)return Error('private_file_error');
+  });
+  const input=pack([story('a','2017-04')]);
+  await app.toggle();await app.file(input);
+  assert.match(app.card(),/服务器写入手记文件出错.*空手记/);assert.doesNotMatch(app.card(),/private_file_error/);
+  assert.equal(app.sync.filter(x=>x.name.endsWith('/director-get')).length,2);
+  assert.equal(app.sync.filter(x=>x.name.endsWith('/director-put')).length,1);
+  assert.ok(!app.find('sim-book-import'));assert.equal(app.savedBook(),undefined);
+  blocked=false;await app.click('刷新');assert.equal(attempts,1);assert.match(app.card(),/本局暂无故事包/);
+  assert.ok(app.find('sim-book-import'));await app.file(input);assert.equal(attempts,2);
+  await app.click('刷新');assert.match(app.card(),/标题-a/);assert.equal(attempts,2);assert.equal(app.remote.data,null);
 });

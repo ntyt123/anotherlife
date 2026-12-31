@@ -8912,6 +8912,7 @@ if (微博新条.length) {
     settingsReceipt: 1,
     sensoryPrefsVersion: 2,
     directorSync: 1,
+    directorFiles: 1,
     ggStorySearch: 1,
     rev: REV,
     plugin: name,
@@ -14247,7 +14248,7 @@ reg('importCommit', async ({ gameId }) => {
     } finally { endRun(gameId); }
   });
 
-  registerDirectorNotebook({ ctx, reg });
+  registerDirectorNotebook({ ctx, reg, fs, directory: STORE_DIR });
   registerPlanning({ reg, fs, directory: STORE_DIR,
     // 不走 loadState 的辅助事务恢复、旧档迁移和全局状态更新分支。
     async load(gameId) {
