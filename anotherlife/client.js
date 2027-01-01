@@ -1959,18 +1959,23 @@ return {...createLyricViews(React),css:LYRIC_CSS,useLyrics,mark:lyricMark};
       '.sim-find-n{flex:0 0 auto;font-size:var(--sim-fs-2);color:var(--sim-t3);font-variant-numeric:tabular-nums}',
       '.sim-find-b{flex:0 0 auto;width:22px;height:22px;padding:0;border:1px solid var(--sim-bd);border-radius:5px;background:transparent;color:var(--sim-t2);font-size:var(--sim-fs-2);line-height:1;cursor:pointer}',
       '.sim-find-b:hover{color:var(--sim-t);border-color:var(--sim-ac)}',
-      '.sim-book-nav button:disabled{opacity:.7}.sim-book-float summary:focus-visible{outline:2px solid var(--sim-ac)}',
-      '.sim-book{flex:none}.sim-book button,.sim-book-import{font:inherit;line-height:1.35;font-size:var(--sim-fs-3);border:1px solid transparent;border-radius:7px;background:none;padding:5px 7px;min-width:0;min-height:32px;color:var(--sim-t);cursor:pointer}',
-      '.sim-book .sim-book-launch{display:block;width:42px;height:44px;padding:0;line-height:1;font-size:var(--sim-fs-6);border:1px solid var(--sim-bd);border-radius:10px}.sim-book button:not(:disabled):hover,.sim-book .sim-book-launch[aria-expanded=true],.sim-book-import:hover{border-color:var(--sim-ac)}.sim-book button:disabled{opacity:.5;cursor:default}',
-      '.sim-book-float{position:absolute;z-index:32;left:8px;bottom:calc(100% + 4px);display:flex;flex-direction:column;width:min(372px,calc(100% - 16px));max-height:min(400px,48vh);max-height:min(400px,46dvh,var(--book-height,100vh));min-width:0;background:var(--sim-bg2);color:var(--sim-t);border-radius:13px;border:1px solid var(--sim-bd);box-shadow:0 9px 30px rgba(0,0,0,.18);overflow:auto;overflow-wrap:anywhere;overscroll-behavior:contain}',
-      '.sim-book-head,.sim-book-nav,.sim-book-row,.sim-book-footer{display:flex;min-width:0;flex:none;align-items:center;justify-content:space-between;gap:4px;padding:3px 8px}.sim-book-head{border-bottom:1px solid var(--sim-bd)}.sim-book-head b{flex:1;padding-left:4px;font-size:var(--sim-fs-4)}.sim-book-head button{color:var(--sim-ac);min-width:34px}',
-      '.sim-book-scroll{flex:1 1 auto;min-height:56px;min-width:0;overflow:auto;overscroll-behavior:contain;padding:9px 12px;line-height:1.6;scrollbar-width:thin}.sim-book-scroll strong{display:block;font-size:var(--sim-fs-5);margin:2px 0 5px}.sim-book-plot,.sim-book-sample{white-space:pre-wrap;overflow-wrap:anywhere}.sim-book-sample{border-left:2px solid var(--sim-ac);padding:7px 10px;border-radius:0 6px 6px 0;background:var(--sim-bg)}',
-      '.sim-book-date{color:var(--sim-ac);font-size:var(--sim-fs-2);font-variant-numeric:tabular-nums}.sim-book-sub,.sim-book-info{font-size:var(--sim-fs-2);color:var(--sim-t2)}.sim-book-sub{margin:6px 0 4px}.sim-book-info{flex:none;text-align:center;padding:0 4px 5px}.sim-book-error{color:var(--sim-err);padding:6px 12px;max-height:64px;overflow:auto;flex:none}',
-      '.sim-book-footer{border-top:1px solid var(--sim-bd);gap:6px;padding-top:7px}.sim-book-footer button,.sim-book-import{flex:1;border-color:var(--sim-bd);padding:6px 3px;min-height:37px}.sim-book-footer .sim-book-primary{background:var(--sim-ac);border-color:var(--sim-ac);color:var(--sim-acfg)}.sim-book-nav{padding:0 6px;gap:1px}.sim-book-nav button,.sim-book-row button{font-size:var(--sim-fs-2);padding:4px;color:var(--sim-ac)}',
-      '.sim-book-row{padding:5px 0;flex-wrap:wrap}.sim-book-row label{min-width:0;display:flex;align-items:center;gap:6px;flex:1;min-height:34px;cursor:pointer}.sim-book-row input[type=checkbox]{flex:none;margin:0;width:17px;height:17px;accent-color:var(--sim-ac)}.sim-book-group{padding:5px 0;border-top:1px solid var(--sim-bd)}.sim-book-group summary,.sim-book-scroll>details>summary{color:var(--sim-t2);cursor:pointer;padding:5px 0}.sim-book-scroll>details>summary{color:var(--sim-ac);min-height:32px}.sim-book-import{position:relative;justify-content:center;overflow:hidden}.sim-book-import:focus-within{outline:2px solid var(--sim-ac)}.sim-book-import input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}',
-      '@media(max-width:540px){.sim-book-float{left:3px;width:calc(100% - 6px)}.sim-book-scroll{padding:7px 10px}.sim-book-footer{padding:6px 6px 1px}.sim-book button{font-size:min(13px,var(--sim-fs-3))}.sim-book-nav button{font-size:12px}}',
-      '@media(max-height:460px){.sim-book-float{max-height:54vh;max-height:min(52dvh,var(--book-height,100vh))}.sim-book-head,.sim-book-footer{padding-block:1px}.sim-book-info{display:none}.sim-book button{min-height:28px}.sim-book-scroll{padding-block:4px}}',
-      '@media(max-height:345px){.sim-book-float{max-height:min(56dvh,calc(var(--book-height,100vh) + 35px))}.sim-book-head,.sim-book-footer,.sim-book-nav{padding-block:0}.sim-book button{padding-block:3px}.sim-book-scroll{min-height:48px}}',
+      '.sim-book{flex:none}.sim-book button,.sim-book-import{font:inherit;line-height:1.35;font-size:var(--sim-fs-3);border:1px solid transparent;border-radius:8px;background:none;padding:5px 8px;min-width:0;min-height:34px;color:var(--sim-t);cursor:pointer}',
+      '.sim-book .sim-book-launch{display:block;width:42px;height:44px;padding:0;line-height:1;font-size:var(--sim-fs-6);border:1px solid var(--sim-bd);border-radius:10px}.sim-book button:not(:disabled):hover,.sim-book .sim-book-launch[aria-expanded=true],.sim-book-import:hover{border-color:var(--sim-ac)}.sim-book button:disabled{opacity:.5;cursor:default}.sim-book button:focus-visible,.sim-book-float summary:focus-visible{outline:2px solid var(--sim-ac);outline-offset:-2px}',
+      '.sim-book-float{position:absolute;z-index:32;left:8px;bottom:calc(100% + 4px);display:flex;flex-direction:column;width:min(520px,calc(100% - 16px));max-height:min(640px,74vh);max-height:min(640px,74dvh,var(--book-height,100vh));min-width:0;background:var(--sim-bg2);color:var(--sim-t);border-radius:15px;border:1px solid var(--sim-bd);box-shadow:0 10px 36px rgba(0,0,0,.2);overflow:auto;overflow-wrap:anywhere;overscroll-behavior:contain;scrollbar-width:thin;font-variant-numeric:tabular-nums}',
+      '.sim-book-float{--book-muted:color-mix(in srgb,var(--sim-t2) 65%,var(--sim-t));--book-link:var(--sim-ac)}.skin-neon .sim-book-float{--book-link:color-mix(in srgb,var(--sim-ac) 58%,var(--sim-t))}',
+      '.sim-book-head,.sim-book-nav,.sim-book-row,.sim-book-footer,.sim-book-tools,.sim-book-month{display:flex;min-width:0;flex:none;align-items:center;justify-content:space-between;gap:5px;padding:5px 12px}.sim-book-head{border-bottom:1px solid var(--sim-bd)}.sim-book-head b{flex:1;padding-left:3px;font-size:var(--sim-fs-5)}.sim-book-head button,.sim-book-tools button,.sim-book-nav button{color:var(--book-link);min-width:34px}',
+      '.sim-book-tools{padding-bottom:2px;flex-wrap:wrap}.sim-book-tools>b{padding-left:4px}.sim-book-month{padding:0;gap:7px}.sim-book-month b,.sim-book-tools>b{font-size:var(--sim-fs-4);white-space:nowrap}.sim-book-tools>button:last-child{margin-left:auto}.sim-book-month button{font-size:21px;line-height:1;padding:2px;background:var(--sim-bg);border-color:var(--sim-bd)}',
+      '.sim-book-count{flex:none;padding:0 16px 6px;color:var(--book-muted,var(--sim-t2));font-size:var(--sim-fs-3)}.sim-book-source{font-weight:600;color:var(--book-link);font-size:var(--sim-fs-3)}.sim-book-date{color:var(--book-muted,var(--sim-t2));font-size:var(--sim-fs-3);margin-top:2px}',
+      '.sim-book-scroll{flex:1 1 auto;min-height:70px;min-width:0;overflow:auto;overscroll-behavior:contain;padding:12px 16px;line-height:1.65;scrollbar-width:thin;background:var(--sim-bg);border-block:1px solid var(--sim-bd)}.sim-book-scroll strong{display:block;font-size:var(--sim-fs-6);line-height:1.45;margin:5px 0 9px}.sim-book-empty{padding-block:22px;text-align:center;color:var(--book-muted,var(--sim-t2))}.sim-book-empty strong{color:var(--sim-t)}',
+      '.sim-book-plot,.sim-book-sample{white-space:pre-wrap;overflow-wrap:anywhere;min-width:0;font-size:max(15px,var(--sim-read-fs,var(--sim-fs-5)));line-height:1.85;margin:4px 0 10px}.sim-book-sample{border-left:3px solid var(--sim-ac);padding:9px 12px;border-radius:0 8px 8px 0;background:var(--sim-bg2)}.sim-book-scroll>details{border-top:1px solid var(--sim-bd)}.sim-book-scroll>details>summary{font-size:var(--sim-fs-4);font-weight:600;line-height:1.9}',
+      '.sim-book-sub,.sim-book-info{font-size:var(--sim-fs-2);color:var(--book-muted,var(--sim-t2))}.sim-book-sub{margin:6px 0 4px}.sim-book-float>.sim-book-sub{padding:0 12px}.sim-book-info{flex:none;text-align:center;padding:0 4px 6px}.sim-book-error{color:var(--sim-err);padding:6px 12px;max-height:72px;overflow:auto;flex:none}',
+      '.sim-book-footer{gap:8px;padding-top:9px}.sim-book-footer button,.sim-book-import{flex:1;border-color:var(--sim-bd);padding:7px 3px;min-height:39px}.sim-book-footer .sim-book-primary{background:var(--sim-ac);border-color:var(--sim-ac);color:var(--sim-acfg)}.sim-book-nav{padding:0 12px 3px}.sim-book-nav span{font-weight:600;text-align:center}.sim-book-nav button{padding-inline:10px;background:var(--sim-bg)}.sim-book-row button{color:var(--book-link)}.sim-book-mark button{border-color:var(--sim-bd);padding-inline:14px}.sim-book-mark button:last-child{color:var(--book-muted,var(--sim-t2))}',
+      '.sim-book-row{padding:5px 0;flex-wrap:wrap}.sim-book-row label{min-width:0;display:flex;align-items:center;gap:6px;flex:1;min-height:34px;cursor:pointer}.sim-book-row input[type=checkbox]{flex:none;margin:0;width:17px;height:17px;accent-color:var(--book-link)}.sim-book-group{padding:5px 0;border-top:1px solid var(--sim-bd)}.sim-book-group summary,.sim-book-scroll>details>summary{color:var(--book-muted,var(--sim-t2));cursor:pointer;padding:5px 0}.sim-book-scroll>details>summary{color:var(--book-link);min-height:32px}.sim-book-import{position:relative;justify-content:center;overflow:hidden}.sim-book-import:focus-within{outline:2px solid var(--sim-ac)}.sim-book-import input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}',
+      '@media(max-width:540px){.sim-book-float{left:4px;width:calc(100% - 8px);max-height:min(82dvh,var(--book-height,100vh))}.sim-book-scroll{padding:10px 13px}.sim-book-count{padding-left:13px}.sim-book-head,.sim-book-tools,.sim-book-nav,.sim-book-footer{padding-inline:9px}.sim-book-row button,.sim-book-nav button,.sim-book-footer button{min-height:38px}.sim-book-sample{padding:7px 9px}}',
+      '@media(max-width:390px){.sim-book-tools,.sim-book-head,.sim-book-nav{gap:2px;padding-inline:6px}.sim-book-month{gap:3px}.sim-book-tools button,.sim-book-head button,.sim-book-nav button{padding-inline:4px}.sim-book-tools>button{font-size:12px}.sim-book-month b{font-size:14px}.sim-book-head b{font-size:14px}.sim-book-scroll strong{font-size:17px}}',
+      '.sim-book-sheet{display:contents}.sim-book-controls{flex:none}.sim-book-short{max-height:var(--book-height,75vh)}.sim-book-short .sim-book-sheet{display:block;overflow:auto;min-height:60px;overscroll-behavior:contain;scrollbar-width:thin}.sim-book-short .sim-book-sheet .sim-book-scroll{overflow:visible}.sim-book-short .sim-book-head,.sim-book-short .sim-book-tools,.sim-book-short .sim-book-footer{padding-block:2px}.sim-book-short .sim-book-info{display:none}',
+      '@media(max-width:540px) and (max-height:300px){.sim-book-short .sim-book-head button,.sim-book-short .sim-book-controls button{padding-block:2px;min-height:28px;font-size:12px}.sim-book-short .sim-book-sheet{min-height:48px}}',
+      '@media(min-width:541px){.sim-book-short .sim-book-controls{display:flex;align-items:center;gap:4px;padding:4px}.sim-book-short .sim-book-nav,.sim-book-short .sim-book-footer{flex:1;gap:4px;padding:0}.sim-book-short .sim-book-controls button{font-size:13px;padding-inline:4px}}',
       '.sim-msg.sim-flash{animation:sim-flash 1.9s ease-out}',
       'mark.sim-hit{background:rgba(255,201,60,.55);color:inherit;padding:0 1px;border-radius:2px}',
       '.skin-ink mark.sim-hit{background:rgba(255,201,60,.45)}',
@@ -6753,6 +6758,33 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
         const days = Math.abs(Math.floor((past ? row.end-1 : row.start)/86400000) - Math.floor(now/86400000));
         return past ? (days ? '已过 '+days+' 天' : '今天已过') : (days ? days+' 天后' : '今天稍后');
       }
+      // 月份从游戏时钟取，不读设备时区。月号从 0001-01 起，包含 0099 → 0100 等边界。
+      function noteMonth(now) {
+        if (now == null) return null;
+        const d=new Date(now);
+        return (d.getUTCFullYear()-1)*12+d.getUTCMonth();
+      }
+      function noteAgenda(timeline, month, packs) {
+        const {now,list}=timeline;
+        const year=Math.floor(month/12)+1, m=month%12+1;
+        const key=String(year).padStart(4,'0')+'-'+String(m).padStart(2,'0');
+        const {start,end}=noteTime(key);
+        const today=Math.floor(now/86400000)*86400000;
+        // 两个半开区间有交集即入选。只排本月副本，原包及全部时间线仍保持时间顺序。
+        const rows=list.filter(r=>r.start<end && r.end>start);
+        const priority=r=>{
+          if (now>=r.end) return 4;
+          if (now<r.start) return 5;
+          if (r.end-r.start===60000) return 0;
+          if (r.start>=today && r.end<=today+86400000) return 1;
+          return r.s.date.trim().length===7 && !r.s.until ? 3 : 2;
+        };
+        rows.sort((a,b)=>priority(a)-priority(b));
+        const handled=!rows.length && packs.some(p=>p.enabled && p.stories.some(s=>
+          (!s.enabled || s.done) && noteTime(s.date).start<end && noteTime(s.until || s.date).end>start));
+        return {list:rows,now,nearest:0,month,label:year+'年'+m+'月',handled,
+          count:new Set(rows.map(row=>row.i)).size};
+      }
       function appendNote(previous, text) {
         return previous + (previous && !/[\r\n]$/.test(previous) ? '\n' : '') + text;
       }
@@ -6821,9 +6853,14 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
         React.useLayoutEffect(() => {
           if (!current) return;
           const section = box.current?.querySelector('.sim-book-float');
-          const body = box.current?.closest('.sim-main')?.querySelector('.sim-body');
+          const main=box.current?.closest('.sim-main'), body=main?.querySelector('.sim-body');
           if (!section || !body) return;
-          const fit = () => section.style.setProperty('--book-height', Math.max(80,body.clientHeight-10)+'px');
+          const fit = () => {
+            // 小屏允许手记临时盖住顶栏，但不超出游戏窗口，也不遮住行动输入框。
+            const room=Math.max(80,body.getBoundingClientRect().bottom-main.getBoundingClientRect().top-10);
+            section.style.setProperty('--book-height',room+'px');
+            section.classList.toggle('sim-book-short',room<390);
+          };
           fit();
           if (typeof ResizeObserver==='undefined') return;
           const observer = new ResizeObserver(fit);
@@ -6849,7 +6886,7 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
             const book=await readNotebook(gameId,current?.locked ? null : old);
             if (!alive(next)) return;
             cache.current=book;
-            display({...book,manage:!book.packs.length});
+            display({...book,manage:!book.packs.length,all:current?.all,month:current?.month});
           } catch (err) {
             const packs=cache.current?.gameId===gameId ? cache.current.packs : [];
             if (alive(next)) display({gameId,packs,manage:true,error:err.message+(packs.length ? '仅可导出上次确认的备份。' : ''),locked:true});
@@ -6859,11 +6896,18 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
         React.useEffect(() => {
           if (!current) { if (book) close(); return; }
           const outside = e => { if (!box.current?.contains(e.target)) close(); };
-          const escape = e => { if (e.key === 'Escape') close(); };
+          const keydown = e => {
+            if (e.key==='Escape') return close();
+            if (e.key!=='ArrowLeft' && e.key!=='ArrowRight') return;
+            if (e.defaultPrevented || e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey ||
+                e.target.isContentEditable || e.target.closest?.('input,textarea,select,[contenteditable],[role=textbox]')) return;
+            if (e.target!==document.body && !box.current?.contains(e.target)) return;
+            if (pageBy(e.key==='ArrowLeft' ? -1 : 1)) e.preventDefault();
+          };
           document.addEventListener('pointerdown',outside);
-          document.addEventListener('keydown',escape);
-          return () => { document.removeEventListener('pointerdown',outside); document.removeEventListener('keydown',escape); };
-        },[gameId,!!current]);
+          document.addEventListener('keydown',keydown);
+          return () => { document.removeEventListener('pointerdown',outside); document.removeEventListener('keydown',keydown); };
+        },[gameId,current,clock]);
         React.useEffect(()=>()=>{ live.current = null; },[gameId]);
         async function save(packs, patch={}, delta) {
           if (!active() || current.locked) return;
@@ -6932,11 +6976,11 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
             a.click(); setTimeout(() => URL.revokeObjectURL(url),3000);
           } catch { change({error:'此浏览器无法下载，请用系统浏览器打开。'}); }
         }
-        function update(i,j,patch) {
+        function update(i,j,patch,focus={}) {
           const packs = current.packs.slice(), p = packs[i];
           packs[i] = j == null ? {...p,...patch} : {...p,stories:p.stories.map((s,k) => k===j ? {...s,...patch} : s)};
           const [field,value]=Object.entries(patch)[0];
-          return save(packs,{},{packId:p.id,...(j==null ? {} : {storyId:p.stories[j].id}),field,value});
+          return save(packs,focus,{packId:p.id,...(j==null ? {} : {storyId:p.stories[j].id}),field,value});
         }
         const btn = (label, onClick, disabled=false, cls='') => h('button',{type:'button',className:cls,disabled:disabled || !!current?.wait,onClick},label);
         const toggle = (label, checked, onChange) => h('label',null,h('input',{type:'checkbox',checked,disabled:!!current.wait || current.locked,onChange:e=>onChange(e.target.checked)}),label);
@@ -6961,11 +7005,44 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
         }
         const timeline = React.useMemo(() => current && !current.manage ? noteTimeline(current.packs,clock) : null,
           [current?.packs,current?.manage,clock]);
+        const home=noteMonth(timeline?.now);
+        const month=home==null || current?.all ? null : current.month ?? home;
+        const agenda=React.useMemo(()=>month==null ? timeline : noteAgenda(timeline,month,current.packs),[timeline,month]);
+        const monthly=month!=null, size=agenda?.list.length || 0;
+        const cursor=agenda && current.at===agenda.now && agenda.list[current.index] ? current.index : agenda?.nearest;
+        function pageBy(step) {
+          if (!active() || size<2) return false;
+          const next=cursor+step;
+          if (!monthly && (next<0 || next>=size)) return false;
+          change({index:(next+size)%size,at:agenda.now});
+          return true;
+        }
+        // 短屏把月份工具并入阅读区，翻页仍从顶部开始，底部按钮不随长文滚走。
+        React.useLayoutEffect(()=>{
+          const sheet=box.current?.querySelector('.sim-book-sheet');
+          if (sheet) sheet.scrollTop=0;
+        },[month,cursor,agenda?.list[cursor]?.s,current?.manage]);
         function card(locked, action, plan) {
-          const {list,nearest,now} = timeline;
-          const index = current.index ?? nearest, row = list[index];
-          if (!row) return h('div',{className:'sim-book-scroll'},'没有待办节点。可在「管理」中启用或恢复故事。');
+          const {list,nearest,now} = agenda;
+          const index=cursor, row=list[index];
+          const switchMonth=m=>change({month:m===home ? null : m,all:false,index:null});
+          const shift=(label,arrow,step,disabled)=>h('button',{type:'button',title:label,'aria-label':label,
+            disabled:disabled || !!current.wait,onClick:()=>switchMonth(month+step)},arrow);
+          const toolbar=h('div',{className:'sim-book-tools'},
+            monthly ? h('div',{className:'sim-book-month'},
+              shift('上个月','‹',-1,month===0),h('b',null,agenda.label),shift('下个月','›',1,month===9999*12-1)) :
+              h('b',null,'全部时间线'),
+            monthly && month!==home ? btn('回到本月',()=>switchMonth(home)) : null,
+            monthly ? btn('全部时间线',()=>change({all:true,index:null})) : home!=null ? btn('当月待办',()=>switchMonth(home)) : null);
+          const sheet=body=>h('div',{className:'sim-book-sheet'},toolbar,
+            monthly ? h('div',{className:'sim-book-count',role:'status'},
+              (month===home?'本月':'当月')+'待办 '+size+' 条'+(size?' · '+agenda.count+' 个故事包':'')) : null,body);
+          if (!row) return sheet(h('div',{className:'sim-book-scroll sim-book-empty'},
+            monthly ? h('strong',null,(month===home?'本月':'该月')+(agenda.handled?'剧情已全部处理':'暂无剧情')) : null,
+            timeline.list.length ? '可切换月份，或在「全部时间线」查看其他待办。' : '没有待办剧情。可在「管理」中启用或恢复。'));
+          // 保存确认后仍停在原月；移除当前条，下一条会补到相同下标，月尾循环。
           const {s,i,j} = row;
+          const mark=patch=>update(i,j,patch,monthly ? {index:index+1<size ? index : 0,at:now} : {});
           // 可选防剧透：首屏只有中性标题；未展开的剧情和范文也不挂进页面。
           const reveal = (name,label,node) => {
             const expanded = current[name]===s;
@@ -6976,18 +7053,24 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
           const plot = h('div',{className:'sim-book-plot','aria-label':'剧情'},s.plot);
           const sample = h('div',{className:'sim-book-sample'},s.sample);
           const draft = (fn,value) => { if (active() && !locked) { close(); fn(value); } };
-          return h(React.Fragment,null,
-            h('div',{className:'sim-book-scroll',tabIndex:0,key:i+':'+j},
-              h('div',{className:'sim-book-date'},s.date+(s.until?' 至 '+s.until:''),' · ',noteDistance(row,now)),
+          const date=s.date+(s.until?' 至 '+s.until:'');
+          const status=monthly && month===home && !s.until && s.date.trim().length===7 ? '本月可安排' : noteDistance(row,now);
+          const reader=h('div',{className:'sim-book-scroll',tabIndex:0,key:(month ?? 'all')+':'+i+':'+j},
+              h('div',{className:'sim-book-source'},current.packs[i].name),
+              h('div',{className:'sim-book-date'},date,' · ',status),
               h('strong',null,s.title),s.folded ? reveal('plotOpen','剧情',plot) : plot,
               s.folded ? reveal('sampleOpen','示范文案',sample) : h(React.Fragment,null,h('div',{className:'sim-book-sub'},'示范文案'),sample),
-              h('div',{className:'sim-book-row'},btn('标为完成',()=>update(i,j,{done:true})),btn('跳过此条',()=>update(i,j,{enabled:false})))),
-            h('div',{className:'sim-book-footer'},
-              btn('填入行动框',()=>draft(action,s.sample),locked,'sim-book-primary'),
-              btn('复制到剧情策划',()=>draft(plan,s.plot),locked)),
-            h('div',{className:'sim-book-nav'},btn('上一条',()=>change({index:index-1}),index===0),
-              btn(index===nearest ? '最近 · '+(index+1)+'/'+list.length : '回到最近',()=>change({index:null}),index===nearest),
-              btn('下一条',()=>change({index:index+1}),index===list.length-1)));
+              h('div',{className:'sim-book-row sim-book-mark'},btn('标为完成',()=>mark({done:true})),btn('跳过此条',()=>mark({enabled:false}))));
+          return h(React.Fragment,null,sheet(reader),
+            h('div',{className:'sim-book-controls'},
+              h('div',{className:'sim-book-footer'},
+                btn('填入行动框',()=>draft(action,s.sample),locked,'sim-book-primary'),
+                btn('复制到剧情策划',()=>draft(plan,s.plot),locked)),
+              h('div',{className:'sim-book-nav',title:'可用键盘 ← → 翻阅剧情'},
+                btn('上一条',()=>pageBy(-1),monthly ? size<2 : index===0),
+                h('span',{'aria-live':'polite'},(index+1)+' / '+size),
+                !monthly && index!==nearest ? btn('回到最近',()=>change({index:null})) : null,
+                btn('下一条',()=>pageBy(1),monthly ? size<2 : index===size-1))));
         }
         return function notebook(locked, prepare, action, plan) {
           return h('div',{className:'sim-book',ref:box},
@@ -6996,13 +7079,14 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
             current ? h('section',{className:'sim-book-float',role:'region','aria-label':'导演手记'},
               h('div',{className:'sim-book-head'},h('b',null,'导演手记'),
                 btn('刷新',refresh),
-                !current.locked && current.packs.length ? btn(current.manage?'看最近':'管理',()=>change({manage:!current.manage,index:null,pending:null,remove:null})) : null,
+                !current.locked && current.packs.length ? btn(current.manage?'返回手记':'管理',()=>change({manage:!current.manage,index:null,pending:null,remove:null})) : null,
                 h('button',{type:'button',title:'关闭手记','aria-label':'关闭手记',onClick:close},'✕')),
               current.error ? h('div',{className:'sim-book-error',role:'alert'},current.error) : null,
               current.notice ? h('div',{className:'sim-book-sub',role:'status'},current.notice) : null,
               current.wait && !current.version ? h('div',{className:'sim-book-scroll',role:'status'},current.wait) :
               current.manage ? h('div',{className:'sim-book-scroll'},manage()) : card(locked || !!current.wait,action,plan),
-              h('div',{className:'sim-book-info',role:'status'},current.wait || (current.manage ? '不调用模型 · 不随游戏存档导出' : '仅追加到草稿 · 不自动发送'))) : null);
+              current.wait || current.manage || size ? h('div',{className:'sim-book-info',role:'status'},
+                current.wait || (current.manage ? '不调用模型 · 不随游戏存档导出' : '仅追加到草稿 · 不自动发送')) : null) : null);
         };
       }
 

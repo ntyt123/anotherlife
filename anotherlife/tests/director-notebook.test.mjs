@@ -57,10 +57,12 @@ test('关闭时不读包；只展开本期一条。快进、回退、同日和�
   await file(pack([story('late','2017-04-02 17:15'),story('next','2017-05'),story('early','2016-04'),story('day','2017-04-02'),story('twin','2017-04-02')]));
   assert.match(card(),/正当时.*标题-day/);assert.doesNotMatch(card(),/标题-(late|next|early|twin)/);
   await click('下一条');assert.match(card(),/标题-twin/);await click('下一条');assert.match(card(),/今天稍后.*标题-late/);
-  await click('回到最近');assert.match(card(),/标题-day/);await click('上一条');assert.match(card(),/已过 .*标题-early/);
+  await click('下一条');assert.match(card(),/标题-day/);await click('上一条');assert.match(card(),/标题-late/);
+  await click('全部时间线');assert.match(card(),/标题-day/);await click('下一条');await click('回到最近');
+  assert.match(card(),/标题-day/);await click('上一条');assert.match(card(),/已过 .*标题-early/);
   assert.ok(!data.has(key));const before=savedBook(),sent=sync.length;await toggle();const count=()=>reads.filter(k=>k===key).length, n=count();load('test','2017-04-02 17:15:59');render();assert.equal(count(),n);assert.equal(sync.length,sent);
-  await toggle();assert.match(card(),/标题-late/);await toggle();load('test','2017-04-03 11:00:00');await toggle();assert.match(card(),/28 天后.*标题-next/);
-  await toggle();load('test','2019-01-10');await toggle();assert.match(card(),/已过 .*标题-next/);
+  await toggle();assert.match(card(),/标题-late/);await toggle();load('test','2017-04-03 11:00:00');await toggle();assert.match(card(),/已过 1 天.*标题-day/);await click('全部时间线');assert.match(card(),/28 天后.*标题-next/);
+  await toggle();load('test','2019-01-10');await toggle();assert.match(card(),/本月暂无剧情/);await click('全部时间线');assert.match(card(),/已过 .*标题-next/);
   await toggle();load('test','未知');await toggle();assert.match(card(),/日期未设.*标题-early/);
   assert.equal(savedBook(),before);assert.deepEqual(unrelated(e),files);assert.equal(e.requests.length+calls.length,0);
 });
@@ -68,12 +70,13 @@ test('关闭时不读包；只展开本期一条。快进、回退、同日和�
 test('跨包按日期合排，月份与区间可重叠，独立开关、跳过和完成只靠手动',async t=>{
   const {e,savedBook,toggle,file,card,click,load,boxes,calls}=await setup(t);
   await toggle();await file({format:'anotherlife.director.v1',packs:[pack([story('a','2017-03',{until:'2017-05'}),story('b','2017-06')]),pack([story('a2','2017-04-02')],'2')]});
-  assert.match(card(),/标题-a2/);await click('跳过此条');assert.match(card(),/标题-a/);await click('标为完成');assert.match(card(),/标题-b/);
+  assert.match(card(),/标题-a2/);await click('跳过此条');assert.match(card(),/标题-a/);await click('标为完成');assert.match(card(),/本月剧情已全部处理/);assert.doesNotMatch(card(),/标题-b/);
+  await click('全部时间线');assert.match(card(),/标题-b/);
   await click('管理');assert.deepEqual(boxes().map(n=>n.props.checked),[true,true,true,true,false]);
   await file(pack([story('a','2017-03',{until:'2017-04'}),story('b','2017-05'),story('c','2017-08')]));
   await click('确认更新');assert.match(card(),/标题-b/);assert.equal(JSON.parse(savedBook()).packs[0].stories[0].done,true);
-  await click('管理');await boxes()[0].props.onChange({target:{checked:false}});await click('看最近');assert.match(card(),/没有待办/);
-  await click('管理');await boxes()[0].props.onChange({target:{checked:true}});await click('恢复待办');await click('看最近');assert.match(card(),/标题-a/);
+  await click('管理');await boxes()[0].props.onChange({target:{checked:false}});await click('返回手记');assert.match(card(),/没有待办/);
+  await click('管理');await boxes()[0].props.onChange({target:{checked:true}});await click('恢复待办');await click('返回手记');assert.match(card(),/标题-a/);
   await toggle();load('test','2017-05-01');await toggle();assert.match(card(),/标题-b/);await click('管理');await click('移除');await click('确认移除');
   assert.equal(JSON.parse(savedBook()).packs.length,1);assert.equal(e.requests.length+calls.length,0);
 });
@@ -122,6 +125,7 @@ test('切局后旧按钮和迟到文件不生效，不串行动草稿与策划�
 test('格式错误不覆盖原数据；异窗版本冲突不重写；特殊字符不能生成 HTML',async t=>{
   const {toggle,file,savedBook,card,click,find,all,calls,e}=await setup(t);
   await toggle();await file('\uFEFF'+JSON.stringify(pack([story('__proto__','2016-02-29',{plot:'<img src="a">'})])));
+  assert.match(card(),/本月暂无剧情/);await click('全部时间线');
   assert.equal(text(find('sim-book-plot')),'<img src="a">');assert.ok(!all().some(n=>n.type==='img' && n.props.src==='a'));
   await click('管理');const safe=savedBook();
   for(const item of ['invalid',{},pack([story('bad','2017-02-29')]),pack([story('bad','2017-04-04 24:00')]),pack([story('bad','2017-04',{until:'2016-03'})]),pack([story('dup','2017-04'),story('dup','2018-02')]),pack([story('id','2017-04',{enabled:'false'})])]){
@@ -129,7 +133,7 @@ test('格式错误不覆盖原数据；异窗版本冲突不重写；特殊字�
   }
   // 模拟另一登录端在本设备保存前抢先修改。
   const book=JSON.parse(savedBook());book.version='newer';e.files.set(bookFile,JSON.stringify(book));
-  await click('看最近');await click('标为完成');assert.match(card(),/另一设备/);assert.equal(JSON.parse(savedBook()).version,'newer');
+  await click('返回手记');await click('标为完成');assert.match(card(),/另一设备/);assert.equal(JSON.parse(savedBook()).version,'newer');
   await click('刷新');await click('管理');book.packs=null;e.files.set(bookFile,JSON.stringify(book));
   await toggle();await toggle();assert.match(card(),/无法读取/);assert.equal(calls.length+e.requests.length,0);
 });
@@ -178,6 +182,7 @@ test('防剧透条目按需分别展开，翻页重置，未展开时仍可手�
   const details=()=>all().filter(n=>n.type==='details'&&n.props?.onToggle);
   details()[0].props.onToggle({currentTarget:{open:true}});assert.match(card(),/情节-x/);assert.doesNotMatch(card(),/范文-/);
   details()[1].props.onToggle({currentTarget:{open:true}});assert.match(card(),/范文-x/);
+  await click('全部时间线');assert.doesNotMatch(card(),/情节-|范文-/);
   await click('下一条');assert.match(card(),/标题-y/);assert.doesNotMatch(card(),/情节-|范文-/);
   await click('填入行动框');assert.equal(input(),'范文-y');assert.equal(calls.length+e.requests.length,0);
 });
@@ -206,9 +211,9 @@ test('旧浏览器数据不读不改，不显示临时入口；只同步主动�
   pc.data.set(key,raw);await pc.toggle();assert.equal(remote.data,null);assert.ok(pc.find('sim-book-import'));
   assert.doesNotMatch(pc.card(),/迁移|本机旧版|旧包|local_only/);assert.ok(!pc.reads.includes(key));
   await pc.file(pack([story('first','2017-04',{done:true}),story('second','2017-05')]));
-  assert.match(pc.card(),/标题-second/);assert.doesNotMatch(JSON.stringify([pc.sync,remote.data,pc.savedBook()]),/local_only/);
+  assert.match(pc.card(),/本月剧情已全部处理/);await pc.click('全部时间线');assert.match(pc.card(),/标题-second/);assert.doesNotMatch(JSON.stringify([pc.sync,remote.data,pc.savedBook()]),/local_only/);
   await pc.click('管理');assert.ok(pc.label('导出备份'));assert.doesNotMatch(pc.card(),/迁移|本机旧版|旧包/);
-  await phone.toggle();assert.match(phone.card(),/标题-second/);await phone.click('管理');await phone.click('移除');await phone.click('确认移除');
+  await phone.toggle();assert.match(phone.card(),/本月剧情已全部处理/);await phone.click('全部时间线');assert.match(phone.card(),/标题-second/);await phone.click('管理');await phone.click('移除');await phone.click('确认移除');
   await pc.click('刷新');await pc.toggle();await pc.toggle();assert.equal(pc.boxes().length,0);assert.ok(pc.find('sim-book-import'));
   assert.equal(JSON.parse(pc.savedBook()).packs.length,0);assert.ok(!pc.reads.includes(key));assert.equal(pc.data.get(key),raw);
   assert.equal(pc.sync.filter(x=>x.name.endsWith('/director-put')).length,1);assert.equal(e.requests.length,0);
@@ -340,4 +345,87 @@ test('独立文件拒写时只核对一次，刷新确认空局才允许手动�
   blocked=false;await app.click('刷新');assert.equal(attempts,1);assert.match(app.card(),/本局暂无故事包/);
   assert.ok(app.find('sim-book-import'));await app.file(input);assert.equal(attempts,2);
   await app.click('刷新');assert.match(app.card(),/标题-a/);assert.equal(attempts,2);assert.equal(app.remote.data,null);
+});
+
+const arrow=(app,name)=>app.all().find(n=>n.type==='button'&&n.props['aria-label']===name);
+
+test('当月优先此刻、当天、限时、整月、过期、未来；全部时间线只按日期，翻阅不提交',async t=>{
+  const app=await setup(t),{toggle,file,find,click,card,sync,calls,e,savedBook}=app;
+  await toggle();await file({format:'anotherlife.director.v1',packs:[
+    pack([story('a','2017-04'),story('b','2017-04'),story('yesterday','2017-04-01'),
+      story('later','2017-04-02 16:36'),story('today','2017-04-02'),story('earlier','2017-04-02 16:34'),
+      story('span','2017-03-25',{until:'2017-04-10'}),story('now','2017-04-02 16:35'),
+      story('gone','2017-03-31 23:59'),story('next','2017-05-01'),story('last','2017-04-30 23:59')],'甲'),
+    pack([story('a','2017-04'),story('disabled','2017-04',{enabled:false}),story('done','2017-04',{done:true})],'乙'),
+    {...pack([story('never','2017-04')],'丙'),enabled:false}]});
+  const before=savedBook(),n=sync.length;
+  assert.match(card(),/本月待办 10 条 · 2 个故事包/);
+  for(const [id,src] of [['now'],['today'],['span'],['a'],['b'],['a','乙'],['yesterday'],['earlier'],['later'],['last']]){
+    assert.equal(text(find('sim-book-scroll').kids.find(n=>n?.type==='strong')),'标题-'+id);
+    assert.equal(text(find('sim-book-source')),'本机标题'+(src||'甲'));
+    if(id==='earlier')assert.match(card(),/今天已过/);
+    if(id==='last')assert.match(card(),/28 天后/);
+    await click('下一条');
+  }
+  assert.match(card(),/标题-now.*1 \/ 10/);await click('上一条');assert.match(card(),/标题-last.*10 \/ 10/);
+  await click('全部时间线');assert.match(card(),/标题-now/);await click('下一条');assert.match(card(),/标题-later/);
+  await click('回到最近');await click('当月待办');assert.match(card(),/标题-now/);
+  assert.equal(savedBook(),before);assert.equal(sync.length,n);assert.equal(calls.length+e.requests.length,0);
+});
+
+test('不同包同 ID 定位正确：中间跳过顺移、末条完成回首、清空不越月，可分别恢复',async t=>{
+  const app=await setup(t),{toggle,file,savedBook,card,click,boxes,label,find}=app;
+  await toggle();await file({format:'anotherlife.director.v1',packs:[
+    pack([story('one','2017-04'),story('same','2017-04')],'甲'),
+    pack([story('same','2017-04'),story('last','2017-04'),story('future','2017-05')],'乙')]});
+  await click('下一条');await click('下一条');assert.equal(text(find('sim-book-source')),'本机标题乙');
+  await click('跳过此条');assert.match(card(),/标题-last.*3 \/ 3/);
+  const [a,b]=JSON.parse(savedBook()).packs;assert.equal(a.stories[1].enabled,true);assert.equal(b.stories[0].enabled,false);assert.equal(b.stories[0].done,false);
+  await click('标为完成');assert.match(card(),/标题-one.*1 \/ 2/);
+  await click('标为完成');assert.match(card(),/标题-same/);assert.ok(label('上一条').props.disabled&&label('下一条').props.disabled);
+  await click('标为完成');assert.match(card(),/本月待办 0 条.*本月剧情已全部处理/);assert.doesNotMatch(card(),/future/);assert.ok(!label('填入行动框'));
+  await click('管理');await boxes()[4].props.onChange({target:{checked:true}});await click('恢复待办');await click('返回手记');
+  assert.match(card(),/本月待办 2 条 · 2 个故事包.*标题-one/);
+  await click('下一条');assert.match(card(),/本机标题乙.*标题-same/);
+});
+
+test('跨年、闰月和区间末分钟：可看相邻空月、刷新、回本月，选中外月也能填入对应草稿',async t=>{
+  const app=await setup(t),{click,toggle,load,file,card,savedBook,sync,input}=app;
+  load('test','2020年1月31日 23:57');await toggle();await file(pack([
+    story('year','2019-12-31 23:59',{until:'2020-02-01 00:00'}),story('leap','2020-02-29 23:59'),story('may','2020-05')]));
+  const saved=savedBook(),n=sync.length;
+  await click(arrow(app,'上个月'));assert.match(card(),/2019年12月.*标题-year/);await click('回到本月');
+  await click(arrow(app,'下个月'));assert.match(card(),/2020年2月.*当月待办 2 条/);
+  await click(arrow(app,'下个月'));assert.match(card(),/2020年3月.*该月暂无剧情/);assert.doesNotMatch(card(),/标题-/);
+  await click(arrow(app,'上个月'));assert.equal(sync.length,n);await click('刷新');assert.match(card(),/2020年2月.*标题-year/);
+  await click('下一条');assert.match(card(),/标题-leap/);await click('填入行动框');assert.equal(input(),'范文-leap');assert.equal(savedBook(),saved);
+  await toggle();assert.match(card(),/2020年1月.*本月待办 1 条/);
+});
+
+test('打开期间游戏日期跨月自动归位，未知时间不猜月份；首尾合法年月按键有边界',async t=>{
+  const app=await setup(t),{load,toggle,file,card,click,savedBook,sync}=app;
+  await toggle();await file(pack([story('a','2017-04'),story('b','2017-04'),story('c','2017-05'),story('d','0001-01'),story('z','9999-12')]));
+  const before=savedBook(),n=sync.length;await click('下一条');assert.match(card(),/标题-b/);
+  load('test','2017-05-03');assert.match(card(),/2017年5月.*标题-c/);
+  load('test','2017-04-01');assert.match(card(),/2017年4月.*标题-a/);
+  load('test','未知');assert.match(card(),/日期未设.*标题-d/);assert.ok(!arrow(app,'上个月'));
+  load('test','0001-01-01');assert.ok(arrow(app,'上个月').props.disabled);assert.match(card(),/标题-d/);
+  load('test','9999-12-31');assert.ok(arrow(app,'下个月').props.disabled);assert.match(card(),/标题-z/);
+  assert.equal(savedBook(),before);assert.equal(sync.length,n);
+});
+
+test('异月提交等回执再翻页，旧按钮不重提，跨月条目只需处理一次',async t=>{
+  const {e,s,remote}=await setup(t);let release;
+  const app=device(e,s,remote,async(name,args,run)=>{
+    if(name.endsWith('/director-patch'))await new Promise(resolve=>{release=resolve});
+    return run();
+  });
+  await app.toggle();await app.file(pack([story('flex','2017-04'),story('range','2017-04',{until:'2017-05'}),story('later','2017-05-21')]));
+  assert.match(app.card(),/标题-range/);await app.click(arrow(app,'下个月'));
+  const old=app.label('标为完成'),saving=app.click(old);await tick();
+  assert.match(app.card(),/2017年5月.*标题-range.*正在同步/);assert.ok(app.label('下一条').props.disabled);
+  assert.ok(arrow(app,'上个月').props.disabled);assert.ok(app.label('全部时间线').props.disabled);
+  await old.props.onClick();release();await saving;assert.match(app.card(),/2017年5月.*标题-later/);
+  await old.props.onClick();await app.click('回到本月');assert.match(app.card(),/本月待办 1 条.*本月可安排.*标题-flex/);
+  assert.equal(app.sync.filter(x=>x.name.endsWith('/director-patch')).length,1);assert.equal(e.requests.length,0);
 });
