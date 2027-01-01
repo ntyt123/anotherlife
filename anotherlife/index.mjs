@@ -66,6 +66,7 @@ import {buildDataQualityReport, storageBreakdown} from './lib/data-quality.mjs';
 import { ROUTE_NAMES, stripNoteTags, optionLineText, isOptionLine, collectOptionLines, splitTrailingOptions, splitStory, stripStoryPlaceholder } from './lib/story-parser.mjs';
 import { registerPlanning } from './lib/planning.mjs';
 import { registerDirectorNotebook } from './lib/director-notebook.mjs';
+import { registerNoteDocuments } from './lib/note-documents.mjs';
 import { messageVersion, checkMessage, paired, deleteMessages } from './lib/message-actions.mjs';
 import { contextTranscript, isExcludedFromContext, omissions, usableSummaries, coverage, invalidateMemory, storyHistory, startOf, endOf } from './lib/context-exclusion.mjs';
 import { oracleDialogue, oracleMemorySystem, oracleExcerpt, recentOracleMessages, plainOracleSystem, plainOracleBackground, recentBodies } from './lib/oracle-context.mjs';
@@ -99,7 +100,7 @@ const REV = (() => {
   try {
     const version = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version;
     const hash = createHash('sha256');
-    for (const name of ['index.mjs', 'lib/state-view.mjs', 'lib/prompt-defaults.mjs', 'lib/writing-contract.mjs', 'lib/expense-evidence.mjs', 'lib/letter-boundary.mjs', 'lib/item-updates.mjs', 'lib/scene-presence.mjs', 'lib/data-quality.mjs', 'lib/lyrics.mjs', 'lib/planning.mjs', 'lib/director-notebook.mjs', 'lib/message-actions.mjs', 'lib/oracle-context.mjs', 'lib/save-care.mjs', 'lib/story-profiles.mjs', 'lib/intimacy-story.mjs', 'lib/relationship-fields.mjs', 'lib/feeling-evidence.mjs', 'lib/shared-history.mjs', 'lib/runtime-core.mjs', 'lib/story-parser.mjs', 'lib/weibo-core.mjs', 'lib/state-transactions.mjs', 'lib/data-integrity.mjs', 'lib/phone-core.mjs', 'lib/initial-data.mjs', 'lib/feed-core.mjs', 'lib/wardrobe-repair.mjs', 'lib/writing-style-core.mjs', 'lib/writing-style-host.mjs', 'lib/scent-text-sync.mjs']) hash.update(readFileSync(new URL('./' + name, import.meta.url), 'utf8').replace(/\r\n/g, '\n'));
+    for (const name of ['index.mjs', 'lib/state-view.mjs', 'lib/prompt-defaults.mjs', 'lib/writing-contract.mjs', 'lib/expense-evidence.mjs', 'lib/letter-boundary.mjs', 'lib/item-updates.mjs', 'lib/scene-presence.mjs', 'lib/data-quality.mjs', 'lib/lyrics.mjs', 'lib/planning.mjs', 'lib/director-notebook.mjs', 'lib/note-documents.mjs', 'lib/message-actions.mjs', 'lib/oracle-context.mjs', 'lib/save-care.mjs', 'lib/story-profiles.mjs', 'lib/intimacy-story.mjs', 'lib/relationship-fields.mjs', 'lib/feeling-evidence.mjs', 'lib/shared-history.mjs', 'lib/runtime-core.mjs', 'lib/story-parser.mjs', 'lib/weibo-core.mjs', 'lib/state-transactions.mjs', 'lib/data-integrity.mjs', 'lib/phone-core.mjs', 'lib/initial-data.mjs', 'lib/feed-core.mjs', 'lib/wardrobe-repair.mjs', 'lib/writing-style-core.mjs', 'lib/writing-style-host.mjs', 'lib/scent-text-sync.mjs']) hash.update(readFileSync(new URL('./' + name, import.meta.url), 'utf8').replace(/\r\n/g, '\n'));
     return 'host-v71-' + version + '-' + hash.digest('hex').slice(0, 12);
   } catch { return 'host-v71-source-unavailable'; }
 })();
@@ -8822,7 +8823,8 @@ if (微博新条.length) {
    */
   function reg(handleName, fn) {
     const api = P + toApi(handleName);
-    // 手记不读写主档，有自己的插件数据提交队列；上传和打勾不与长时间的游戏任务互相等待。
+    // 手记和本局文档各有独立提交队列，不读写主档或等待生成任务。
+    const documents=handleName.startsWith('docShelf');
     const director = handleName==='directorPut' || handleName==='directorPatch' || handleName==='directorGet';
     try {
       ctx.tavern.handle(api, async (input) => {
@@ -8834,7 +8836,7 @@ if (微博新条.length) {
           if (active) active.stop = true;
         }
         const execute = () => requestContext.run({ gameId: String(args.gameId || '') }, () => fn(args));
-        const run = () => director || readonlyHandles.has(handleName) ? execute() : serial('game:' + String(args.gameId || ''), execute);
+        const run = () => director || documents || readonlyHandles.has(handleName) ? execute() : serial('game:' + String(args.gameId || ''), execute);
         const perfStarted = Date.now();
         let result, perfOutcome = 'ok';
         try { result = sharedHandles.has(handleName) ? await serial('shared', run) : await run(); }
@@ -8842,7 +8844,7 @@ if (微博新条.length) {
         finally { if (PERFORMANCE_STAGES[handleName]) recordPerformance(args.gameId, PERFORMANCE_STAGES[handleName], Date.now() - perfStarted, perfOutcome); }
         if (['getHotsearch', 'refreshHotsearch', 'moreWeibo', 'getMyWeibo'].includes(handleName)) normalizeWeiboCache(result);
         if (windowed) result=views.pack(result,args,partialStates);
-        return replies.pack(result, args.gameId, { compress: args.replyEncoding === 'gzip-base64', inline:windowed, smallFrames:handleName==='directorGet' });
+        return replies.pack(result, args.gameId, { compress: args.replyEncoding === 'gzip-base64', inline:windowed, smallFrames:handleName==='directorGet' || handleName==='docShelfRead' });
       });
       registered.push(api);
     } catch (e) {
@@ -8915,6 +8917,7 @@ if (微博新条.length) {
     sensoryPrefsVersion: 2,
     directorSync: 1,
     directorFiles: 1,
+    documentShelf: 1,
     ggStorySearch: 1,
     rev: REV,
     plugin: name,
@@ -12424,9 +12427,10 @@ reg('rebuildSummaries', async ({ gameId }) => {
     if(results.some(x=>!x.duplicate))await writeNotes(gameId,sortNoteItems(data.items),data.books);
     return {results};
   });
-  reg('notesList', async ({ gameId }) => {
+  reg('notesList', async ({ gameId, previewOnly }) => {
       const data = await readNoteData(gameId);
-      if (data.migrated) await writeJson(notesFile(gameId), { schema: 2, books: data.books, items: data.items, at: Date.now() });
+      // 侧栏只浏览时在内存归册，不为打开本局文档创建空附件或改写旧笔记。旧调用仍按原约定迁移。
+      if (data.migrated && previewOnly!==true) await writeJson(notesFile(gameId), { schema: 2, books: data.books, items: data.items, at: Date.now() });
       const items = sortNoteItems(data.items);
       // 手动顺序优先；旧笔记默认按最近修改排列。
       const sorted = items;
@@ -14270,6 +14274,7 @@ reg('importCommit', async ({ gameId }) => {
   });
 
   registerDirectorNotebook({ ctx, reg, fs, directory: STORE_DIR });
+  registerNoteDocuments({ ctx, reg, fs, directory: STORE_DIR });
   registerPlanning({ reg, fs, directory: STORE_DIR,
     // 不走 loadState 的辅助事务恢复、旧档迁移和全局状态更新分支。
     async load(gameId) {
