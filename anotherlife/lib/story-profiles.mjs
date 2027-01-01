@@ -17,7 +17,9 @@ export function nonempty(value) {
 const same = (a,b) => a === b || (typeof a === 'string' && typeof b === 'string' && a.trim() === b.trim());
 const panel = ['actorId','重要','追踪粉丝','最近出场','cpState','cpEpoch','intimacyHistory'];
 // 只处理已知人物栏位，不在姓名、台词、物品标签或玩家自定义文本中搜索替换。
-const privateNotes = ['标签','商业标签','tags','当前想法','current_thoughts','当前想法备注','当前想法补充'];
+// 现场也不等于当事人。先于目录、固定注入、开局和兜底裁剪；底线、健康和普通性格照旧。
+const privateNotes = ['标签','商业标签','tags','当前想法','current_thoughts','当前想法备注','当前想法补充',
+  '亲密偏好','性癖','敏感点','敏感度','经验','fetishes','sensitive_points','sensitivity','experience'];
 export function storyActorFields(raw) {
   if (!record(raw)) return raw;
   const out = {...raw};
@@ -132,8 +134,8 @@ const sections = [
 // 不猜话题，不动年龄、底线、健康、伤病、妊娠、关系、行程及自定义设定。
 const inPerson = [
   '穿着','穿着旧字段待核实','身体状态','body_state','外貌','体态特征','身高','体重','三围','罩杯','身体','体内','气味','气味强度',
-  '性癖','敏感点','敏感度','经验','是否处女','生理周期','月经状态','自察','物品','私密物品','背包',
-  'outfit','appearance','height','weight','measurements','cup','body','fetishes','sensitive_points','experience',
+  '是否处女','生理周期','月经状态','自察','物品','私密物品','背包',
+  'outfit','appearance','height','weight','measurements','cup','body',
   'is_virgin','menstrual_cycle','menstrual_status','items',
 ];
 const artistDetails = [

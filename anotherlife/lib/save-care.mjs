@@ -85,9 +85,15 @@ function health(p,add) {
   }
   return out;
 }
-// 只在模型投影上剔除穿着同步依据；不修改输入、合并源或回退记录。
+// 手填偏好只由亲密正文读取。这里处理 withoutMetrics 已复制的人物行，不碰源档、回退或旧私密结算字段。
+function stripPreference(out) {
+  if (!out || typeof out!=='object' || Array.isArray(out)) return out;
+  delete out.亲密偏好;
+  for (const key of relationshipLists) if (Array.isArray(out[key])) out[key].forEach(stripPreference);
+  return out;
+}
 function promptActor(actor) {
-  const out=withoutMetrics(actor);
+  const out=stripPreference(withoutMetrics(actor));
   if (!out?.穿着 || typeof out.穿着!=='object' || Array.isArray(out.穿着)) return out;
   out.穿着={...out.穿着};
   for (const [part,value] of Object.entries(out.穿着)) {
@@ -103,7 +109,7 @@ export function promptState(s) {
     if (protagonist.当前地点 !== s.world.当前地点) protagonist.主角位置记录待核实 = protagonist.当前地点;
     delete protagonist.当前地点;
   }
-  return {...s,protagonist:promptActor(protagonist),npcs:(s.npcs||[]).map(promptActor),relationships:(s.relationships||[]).map(withoutMetrics)};
+  return {...s,protagonist:promptActor(protagonist),npcs:(s.npcs||[]).map(promptActor),relationships:(s.relationships||[]).map(r=>stripPreference(withoutMetrics(r)))};
 }
 export function settlementRoster(s,body='') {
   const turns = contextTranscript(s).filter(t=>t.role==='assistant').slice(-10);

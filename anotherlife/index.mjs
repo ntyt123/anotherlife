@@ -99,7 +99,7 @@ const REV = (() => {
   try {
     const version = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version;
     const hash = createHash('sha256');
-    for (const name of ['index.mjs', 'lib/state-view.mjs', 'lib/prompt-defaults.mjs', 'lib/writing-contract.mjs', 'lib/expense-evidence.mjs', 'lib/letter-boundary.mjs', 'lib/item-updates.mjs', 'lib/scene-presence.mjs', 'lib/data-quality.mjs', 'lib/lyrics.mjs', 'lib/planning.mjs', 'lib/director-notebook.mjs', 'lib/message-actions.mjs', 'lib/oracle-context.mjs', 'lib/save-care.mjs', 'lib/story-profiles.mjs', 'lib/relationship-fields.mjs', 'lib/feeling-evidence.mjs', 'lib/shared-history.mjs', 'lib/runtime-core.mjs', 'lib/story-parser.mjs', 'lib/weibo-core.mjs', 'lib/state-transactions.mjs', 'lib/data-integrity.mjs', 'lib/phone-core.mjs', 'lib/initial-data.mjs', 'lib/feed-core.mjs', 'lib/wardrobe-repair.mjs', 'lib/writing-style-core.mjs', 'lib/writing-style-host.mjs', 'lib/scent-text-sync.mjs']) hash.update(readFileSync(new URL('./' + name, import.meta.url), 'utf8').replace(/\r\n/g, '\n'));
+    for (const name of ['index.mjs', 'lib/state-view.mjs', 'lib/prompt-defaults.mjs', 'lib/writing-contract.mjs', 'lib/expense-evidence.mjs', 'lib/letter-boundary.mjs', 'lib/item-updates.mjs', 'lib/scene-presence.mjs', 'lib/data-quality.mjs', 'lib/lyrics.mjs', 'lib/planning.mjs', 'lib/director-notebook.mjs', 'lib/message-actions.mjs', 'lib/oracle-context.mjs', 'lib/save-care.mjs', 'lib/story-profiles.mjs', 'lib/intimacy-story.mjs', 'lib/relationship-fields.mjs', 'lib/feeling-evidence.mjs', 'lib/shared-history.mjs', 'lib/runtime-core.mjs', 'lib/story-parser.mjs', 'lib/weibo-core.mjs', 'lib/state-transactions.mjs', 'lib/data-integrity.mjs', 'lib/phone-core.mjs', 'lib/initial-data.mjs', 'lib/feed-core.mjs', 'lib/wardrobe-repair.mjs', 'lib/writing-style-core.mjs', 'lib/writing-style-host.mjs', 'lib/scent-text-sync.mjs']) hash.update(readFileSync(new URL('./' + name, import.meta.url), 'utf8').replace(/\r\n/g, '\n'));
     return 'host-v71-' + version + '-' + hash.digest('hex').slice(0, 12);
   } catch { return 'host-v71-source-unavailable'; }
 })();
@@ -344,9 +344,6 @@ const WEAR_KEYS = ['头部', '上衣', '内衣', '内裤', '下衣', '袜子', '
 
   const BIO_KW = [
     ['是否处女', ['性', '做爱', '亲密', '第一次', '床上', '吻', '身体', '脱', '交往', '恋爱', '情事']],
-    ['经验', ['性', '做爱', '情事', '第一次', '初次', '生涩', '熟练', '经验', '床上', '口交', '足交', '肛交', '亲吻', '抚摸', '要来']],
-    ['性癖', ['性', '做爱', '情事', '癖', '喜欢被', '床上', '玩法', '羞辱', '调教']],
-    ['敏感点', ['性', '做爱', '情事', '敏感', '碰', '摸', '吻', '身体', '发抖']],
     ['身体状态', ['身体', '酸', '累', '痕迹', '伤', '疼', '腰', '痕迹', '吻痕']],
     ['月经状态', ['月经', '例假', '生理期', '经期', '痛经', '卫生巾', '肚子疼']],
     ['生理周期', ['月经', '例假', '生理期', '经期', '排卵', '周期', '怀孕', '受孕', '安全期']],
@@ -6339,7 +6336,7 @@ let aiPickFail = '';
       const out = {};
       Object.keys(v).forEach((k) => {
         // 仅对结算输入投影，不能按下划线统删自定义资料或裁掉有效的 0 / false。
-        if (k === '_scentTextSync' || k === '_上一双') return;
+        if (k === '_scentTextSync' || k === '_上一双' || k === '亲密偏好') return;
         const kept = k === '穿着小时' && Number.isFinite(v[k]) ? Number(v[k].toFixed(3)) : pruneEmpty(v[k]);
         if (kept === undefined) {
           // 定长表里的部位：空了也得给个「有这个部位、物品还没填」的样子。
@@ -7161,10 +7158,13 @@ async function settleSystemPrompt(s, gameId, body, phoneBridge) {
     if (!sj || typeof sj !== 'object') return [];
     const compatibility=normalizeSettlementUpdate(s,sj,diagnostics);
     sj = cleanGeneratedValue(compatibility.update);
+    // 只保护手填文本，不改变旧经验、底线等按剧情结算的规则。
+    if (sj.protagonist && typeof sj.protagonist==='object') delete sj.protagonist.亲密偏好;
     for (const key of ['chars','relationships']) if (Array.isArray(sj[key])) {
       sj[key] = sj[key].flatMap(raw => {
         if (!raw || typeof raw !== 'object') return [raw];
         const row = withoutMetrics(raw);
+        delete row.亲密偏好;
         // 旧式只报名字和分数的请求不能创建空人物/关系。
         if (Object.keys(row).length < Object.keys(raw).length && Object.keys(row).every(k=>['姓名','名字','对象','actorId'].includes(k))) return [];
         return [row];
@@ -7185,6 +7185,8 @@ async function settleSystemPrompt(s, gameId, body, phoneBridge) {
     }
     const heroAdult = sj.protagonist && typeof sj.protagonist === 'object' ? restrictProfile(s.protagonist, sj.protagonist) : isAdult(s.protagonist, sceneDate);
     diffs = diffs.filter(d => {
+      if (d.path[0]==='protagonist' && (d.path[1]==='亲密偏好' || d.path.length===1)) return false;
+      if (d.path[0]==='npcs' && d.path[2]==='亲密偏好') return false;
       if (d.path[0] === 'npcs' && d.path[2] === '最近出场') return false;
       if (d.path[0] === 'protagonist' && privateFields.has(d.path[1])) return heroAdult;
       if (d.path[0] === 'npcs' && privateFields.has(d.path[2])) {
@@ -9065,6 +9067,22 @@ if (微博新条.length) {
     return wrap(readSection(await loadStateRecord(gameId,current),a));
   });
 
+  // 窗口读档只有人物目录；按本次看到的版本与身份写单个字段，绝不拿目录替换完整人物。
+  reg('saveIntimacyPreference', async ({gameId,revision,index,actorId,name,value})=>{
+    if (typeof value!=='string' || !(index==='hero' || Number.isSafeInteger(index) && index>=0)) throw Error('亲密偏好格式错误');
+    const s=await loadState(gameId);
+    checkRevision(s,revision);
+    const actor=index==='hero' ? s.protagonist : s.npcs[index];
+    if (s.recoveryInfo) throw Error('请先确认恢复的存档，再修改偏好');
+    if (s.phase!=='play' || !actor || (actor.actorId||'')!==actorId || (actor.姓名||actor.名字||'')!==name)
+      throw Error('人物已变化，请重新打开资料');
+    if (!isAdult(actor,sceneTimeOf(s.world))) throw Error('当前场景无法确认人物已成年');
+    if (value.trim()) actor.亲密偏好=value.trim();
+    else delete actor.亲密偏好;
+    await saveState(s);
+    return withKeyStatus(s);
+  });
+
   reg('saveActors', async ({gameId,revision,changes})=>{
     const s=await loadState(gameId);
     saveActorRows(s,revision,assertSafeValue(changes));
@@ -9758,9 +9776,7 @@ reg('saveOracleAgent', async (args) => {
     return buildStoryContext(s, input || '', {skills:s.simulation?.enabled ? s.simulation.skills : undefined});
   });
 
-  // 完整系统提示词预览：不调模型，只把这一轮真正要发出去的 sys 拼出来。
-  // 用来核对长期偏好、状态表、参考资料这些有没有真的进去。
-  // 完整系统提示词预览：不调正文模型，只把这一轮要发的 sys 拼出来。
+  // 预览沿用正文选材（可能调用检索模型），不调用正文生成。
   // 通用功能 —— 不针对某个模块做「有没有生效」的判断，只看这份文本里各段在不在。
   reg('previewSystemPrompt', async ({ gameId, input }) => {
     let s = null;
@@ -9786,6 +9802,7 @@ reg('saveOracleAgent', async (args) => {
       { k: '长期偏好', on: has('【用户已确认的长期偏好】') },
       { k: '写作指导', on: has('【写作指导 · ') },
       { k: '感官偏好', on: has('【读者镜头偏好·仅正文】') },
+      { k: '当事人亲密资料', on: has('【本场当事人的亲密偏好】') },
       { k: '情感与暧昧描写', on: has('【情感表现与关系分寸·仅正文】') },
       { k: '破限词', on: has('【附加要求 · 玩家提供') },
       { k: '衣柜参考', on: has('【衣着与鞋袜参考') },
@@ -10277,6 +10294,7 @@ reg('saveOracleAgent', async (args) => {
         await turnLog('[人物名册解析] '+JSON.stringify({gameId:s?.gameId||String(gameId),...decoded.diagnostic}));
         if (!decoded.value) throw new Error(decoded.error);
         raw = {角色:decoded.value.角色.map(withoutMetrics)};
+        for (const row of raw.角色) delete row.亲密偏好;
       }
       if (which === 'world') return creationWorldResult(sanitizeInitialLocations(raw), String(text||'')+' '+String(characterText||''), s?.simulation);
       cleanCharacterProfiles(raw);
@@ -10286,6 +10304,7 @@ reg('saveOracleAgent', async (args) => {
       assertGeneratedAppearances(raw);
       if (which !== 'character') return sanitizeInitialLocations(raw);
       const parsed=withoutMetrics(cleanGeneratedValue(raw)),initialData={};
+      delete parsed.亲密偏好;
       for(const [key,target]of Object.entries({实体资产:'realAssets',虚拟资产:'virtualAssets'}))if(Array.isArray(parsed[key])){initialData[target]=parsed[key];delete parsed[key];}
       if(parsed.技能物品||parsed.skills_items){initialData.skillsItems=parsed.技能物品||parsed.skills_items;delete parsed.技能物品;delete parsed.skills_items;}
       const base = sanitizeInitialLocations((s && s.protagonist) || {});
@@ -13281,6 +13300,7 @@ reg('rebuildSummaries', async ({ gameId }) => {
   /** 按点号路径取值，支持 a.b[0].c 这种写法 */
   function getByDotPath(obj, path) {
     const parts = String(path || '').replace(/\[(\d+)\]/g, '.$1').split('.').filter(Boolean);
+    if (parts.includes('亲密偏好')) return undefined;
     let cur = obj;
     for (const k of parts) {
       if (cur == null) return undefined;
@@ -13398,9 +13418,10 @@ reg('rebuildSummaries', async ({ gameId }) => {
       if (name === 'get_state') {
         const path = String(a.path || '').trim();
         if (!path) return '（path 是空的）';
+        // 路径可能直接指向开局副本或其父层；不经神谕工具转发手填偏好。
         const v = getByDotPath(promptState(s), path);
         if (v === undefined) return '（没有这个路径：' + path + '）';
-        const txt = typeof v === 'string' ? v : JSON.stringify(v, null, 2);
+        const txt = typeof v === 'string' ? v : JSON.stringify(v, (k,x)=>k==='亲密偏好'?undefined:x, 2);
         return txt.length > 3000 ? txt.slice(0, 3000) + '\n（已截断）' : txt;
       }
       if (name === 'read_note') {

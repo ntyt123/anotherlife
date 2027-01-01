@@ -2,10 +2,11 @@ import { adultDate, isAdult } from './adulthood.mjs';
 import { isExcludedFromContext } from './context-exclusion.mjs';
 import { intimacyDateOf } from './intimacy-core.mjs';
 import { registry } from './scene-presence.mjs';
+import { nonempty } from './story-profiles.mjs';
 import { turnDates } from './shared-history.mjs';
 
 // 正文取材，不是事件预测。沿用同一次选人；旧回复、模糊指代或选人失败时只用通用分寸。
-export const INTIMACY_PICK = '可选 intimate：仅限玩家本轮要写或接续的成人亲密场景。例："intimate":{"actors":["hero","npc.2"],"cue":"本轮输入的连续短句"}。只列同一场的实际当事人（主角 hero，其他须在 ids 且 tiers 为现场），不列旁人。续场核对近文与本轮原意。仅当输入明确指定某项行为，可在 intimate 内用 act 给对应的简短类型名。普通亲昵、转场、收尾、拒绝继续、讨论或指代不明均省略。';
+export const INTIMACY_PICK = '可选 intimate：仅限玩家本轮要写或接续的成人亲密场景。例："intimate":{"actors":["hero","npc.2"],"cue":"本轮输入的连续短句"}。只列同一场的实际当事人（主角 hero，其他须在 ids 且 tiers 为现场），不列旁人。续场核对近文与本轮原意。仅当输入明确指定某项行为，可在 intimate 内用 act 给对应的简短类型名。普通亲昵、调侃吃醋、工作表演、转场、收尾、拒绝继续、讨论或指代不明均省略。';
 
 export const INTIMACY_STORY = [
   '从这个人平常怎么待眼前这个人写起。把眼下想不想、愿意到哪、谁先开口、身体是否舒服、彼此熟不熟和对某件事会不会分开。愿意尝试可以很主动；熟手也会犹豫或叫停。好奇、喜欢、想逗对方开心，本身就可以是动机。',
@@ -22,7 +23,7 @@ const dateKey = value => {
 };
 
 // 不把自由文本、快照、对象名、ID、计数或地点带入正文。只核对已点到的具体类型。
-const types = new Set(['性交','口交','手部性接触','足交','乳交','肛交']);
+const actParts = new Map([['性交','穴'],['口交','口'],['手部性接触','手'],['足交','足'],['乳交','乳'],['肛交','肛']]);
 function pairedHistory(state, person, act, prior) {
   const events = list(state.protagonist?.intimacyHistory?.events);
   if (!events.length) return '';
@@ -59,7 +60,7 @@ function pairedHistory(state, person, act, prior) {
         !actors.every(n=>isAdult(n,e.time,now) && isAdult(n,e.lastTime,now))) continue;
     if (!list(p.acts).some(x=>text(x?.type))) continue;
     seen.add(e.id);
-    if (types.has(act) && p.acts.some(x=>x?.type===act)) matched = true;
+    if (actParts.has(act) && p.acts.some(x=>x?.type===act)) matched = true;
   }
   if (!seen.size) return '';
   return '仅这两人：此前有过' + (seen.size>1?'多场':'') + '共同的亲密经历。' +
@@ -87,6 +88,24 @@ function boundaryDates(person, prior) {
   return refs.length ? person.name+'·底线：'+refs.join('，')+'。' : '';
 }
 
+// 仅在已核实的当事人上取白名单字段；不复制整个人物、历史账本或把一次经历当作偏好。
+function preferenceRows(persons,act) {
+  const rows = [], part = actParts.get(act);
+  for (const {actor,name} of persons) {
+    const fields = {亲密偏好:text(actor.亲密偏好), 性癖:nonempty(actor.性癖) ?? actor.fetishes,
+      敏感点:nonempty(actor.敏感点) ?? actor.sensitive_points, 敏感度:nonempty(actor.敏感度) ?? actor.sensitivity};
+    // 只按已点明的项目取标准档位，不读旧自由文本、冲突档位或推断某一方的分工。
+    if (part) {
+      const levels = new Set(list(actor.经验).map(v=>text(v).match(/^([口手足乳穴肛])\s*[：:]\s*(未涉足|生涩|熟悉|接受|熟练|炉火纯青)$/u))
+        .filter(m=>m?.[1]===part).map(m=>m[2]));
+      if (levels.size===1) fields.相关经验档位=part+'：'+[...levels][0];
+    }
+    const data = nonempty(fields);
+    if (data) rows.push(JSON.stringify({姓名:name,...data}));
+  }
+  return rows.length ? ['【本场当事人的亲密偏好】只在这段相处中参考，可不写。不是动作清单、镜头要求或推进指令。经验档位不代表分工或同意。对方不一定知情或接受，以各自当下意愿、界限与感受为准。',...rows].join('\n') : '';
+}
+
 export function intimacyStory(state, input, picked, choice, guide=INTIMACY_STORY) {
   const cue = text(choice?.cue), keys = list(choice?.actors);
   if (!cue || cue.length>120 || !text(input).includes(cue) || keys.length<2 || keys.length>6 || new Set(keys).size!==keys.length) return '';
@@ -106,9 +125,13 @@ export function intimacyStory(state, input, picked, choice, guide=INTIMACY_STORY
   const prior = state.config?.storyTools ? list(state.transcript).filter(t=>
     t?.role==='assistant' && Number.isSafeInteger(t.seq) && t.seq<state.story?.current_message_index) : [];
   const pair = keys.length===2 && keys.includes('hero') && persons.find(p=>p.key!=='hero');
+  // NPC 的底线在现场资料中；主角的可能未被单独选中。不要只带偏好却漏掉限制。
+  const boundary = keys.includes('hero') && !picked.some(e=>e.id==='p.底线') && nonempty(state.protagonist.底线);
   return ['【亲密相处·仅正文】只供场景当时明确成年的当事人参考。选材不决定实际出场、意愿和结果。',guide,
     here.size>1 && '本段仅供：'+persons.map(p=>p.name).join('、')+'。',
+    boundary && '主角·底线：'+JSON.stringify(boundary),
+    preferenceRows(persons,text(choice.act)),
     pair && prior.length && pairedHistory(state,pair,text(choice.act),prior),
-    ...persons.filter(p=>p.key!=='hero' || picked.some(e=>e.id==='p.底线')).map(p=>boundaryDates(p,prior)),
+    ...persons.map(p=>boundaryDates(p,prior)),
   ].filter(Boolean).join('\n');
 }

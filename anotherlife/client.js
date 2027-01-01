@@ -1497,6 +1497,11 @@ return {...createLyricViews(React),css:LYRIC_CSS,useLyrics,mark:lyricMark};
       '.sim-know .tag .sens{display:inline-block;width:5px;height:5px;border-radius:50%;background:#d97a41;margin-left:5px;vertical-align:middle}',
       // 内容长的（角色弹窗那种）用单列，两列会被长标签撑错位
       '.sim-know-list{display:flex;flex-direction:column;gap:9px}',
+      '.sim-intimacy-pref{min-width:0;max-width:100%;margin-top:10px;padding:10px 0 2px;border-top:1px solid var(--sim-bd);overflow-wrap:anywhere;color:var(--sim-t)}',
+      '.sim-intimacy-pref .pref-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:space-between;font-size:var(--sim-fs-3)}',
+      '.sim-intimacy-pref .pref-text{margin-top:6px;white-space:pre-wrap;line-height:1.75;font-size:var(--sim-fs-3);overflow-wrap:anywhere}',
+      '.sim-intimacy-pref textarea{display:block;width:100%;max-width:100%;min-width:0;box-sizing:border-box;height:clamp(128px,26vh,270px);resize:vertical;background:var(--sim-bg);color:var(--sim-t);font:inherit;line-height:1.7;border:1px solid var(--sim-bd);border-radius:8px;padding:9px;margin:8px 0;overflow-wrap:anywhere}',
+      '.sim-intimacy-pref textarea:focus{outline:2px solid var(--sim-ac);outline-offset:1px}.sim-intimacy-pref .sim-hint{line-height:1.6;white-space:normal}',
       '.sim-know .k{flex:0 0 auto;font-size:var(--sim-fs-4);color:var(--sim-t2);min-width:74px}',
       // ── 手机浮窗 ──
       '.sim-ph-btn{position:fixed;right:26px;bottom:26px;z-index:9000;width:52px;height:52px;border-radius:16px;border:1px solid var(--sim-bd);background:var(--sim-bg2);color:var(--sim-t);font-size:22px;display:flex;align-items:center;justify-content:center;cursor:pointer;box-shadow:0 6px 20px rgba(0,0,0,.18)}',
@@ -2987,6 +2992,7 @@ async function receiveStateReply(response, {read, release, loading = false, onPr
             if (host.stateReader!==1) { delete payload.reader;delete payload.viewBase;delete payload.readRevision; }
             if (director && (host.directorSync!==1 || host.directorFiles!==1 || !String(host.registeredNames||'').split(',').includes(NS+toApi(name)))) throw Error('请完整重启服务端 DSH 后再同步手记');
             if (name === 'saveStorySearch' && (host.ggStorySearch !== 1 || host.settingsReceipt !== 1 || !String(host.registeredNames || '').split(',').includes(NS+'save-story-search'))) throw Error('请完整重启服务端 DSH 后再设置正文联网');
+            if (name === 'saveIntimacyPreference' && !String(host.registeredNames || '').split(',').includes(NS+toApi(name))) throw Error('请完整重启服务端 DSH 后再保存亲密偏好');
             if (name === 'editStorySlice' && !String(host.registeredNames || '').split(',').includes(NS+'edit-story-slice')) throw Error('请完整重启服务端 DSH 后再使用局部编辑');
             if (name === 'saveSensoryPrefs' && (host.sensoryPrefsVersion !== 2 || host.settingsReceipt !== 1 || !String(host.registeredNames || '').split(',').includes(NS+'save-sensory-prefs'))) throw Error('请完整重启服务端 DSH 后再修改感官偏好');
             if (host.settingsReceipt === 1 && ['saveConfig','saveReasoning','saveOracleAgent','setSkin','saveSensoryPrefs','saveStorySearch'].includes(name)) payload.settingsReceipt = 1;
@@ -7088,6 +7094,32 @@ function createWritingStyleViews(React, { downloadFile } = {}) {
               current.wait || current.manage || size ? h('div',{className:'sim-book-info',role:'status'},
                 current.wait || (current.manage ? '不调用模型 · 不随游戏存档导出' : '仅追加到草稿 · 不自动发送')) : null) : null);
         };
+      }
+
+      // 独立子组件：输入不会逐字重绘长档。key 隔离不同局、人物和版本；取消不落档。
+      function IntimacyPreference({ value, locked, save }) {
+        const [draft,setDraft]=React.useState(null), [expanded,expand]=React.useState(false);
+        const [error,setError]=React.useState(''), pending=React.useRef(false);
+        const editing=draft!==null, chars=Array.from(value), long=chars.length>96 || value.split('\n').length>4;
+        const commit=async()=>{
+          if (locked || pending.current) return;
+          pending.current=true;setError('');
+          try { await save(draft.trim()); setDraft(null); }
+          catch (e) { setError(e?.message || '保存未确认，请刷新核对'); }
+          finally { pending.current=false; }
+        };
+        const button=(label,action,disabled=false,primary=false)=>h('button',{type:'button',className:'sim-btn mini'+(primary?' primary':''),disabled,onClick:action},label);
+        return h('section',{className:'sim-intimacy-pref','aria-label':'亲密偏好'},
+          h('div',{className:'pref-row'},h('b',null,'亲密偏好'),editing ? null : button(value?'编辑偏好':'填写偏好',()=>setDraft(value),locked)),
+          h('div',{className:'sim-hint'},'仅本局 · 手动填写。只在判定为成人亲密场景且本人参与时提供给正文。'),
+          editing ? h(React.Fragment,null,
+            h('textarea',{'aria-label':'编辑亲密偏好',placeholder:'写这个人私下的习惯和偏好，留空保存可清除。',value:draft,disabled:locked,onChange:e=>setDraft(e.target.value)}),
+            error ? h('div',{role:'alert',style:{color:'var(--sim-err)'}},error) : null,
+            h('div',{className:'pref-row'},button('取消',()=>{setError('');setDraft(null);},locked),
+              button(draft.trim()?'保存偏好':'清除偏好',commit,locked || draft.trim()===value,true))) :
+          value ? h(React.Fragment,null,
+            h('div',{className:'pref-text'},!long || expanded ? value : chars.slice(0,96).join('').split('\n').slice(0,4).join('\n')+'…'),
+            long ? button(expanded?'收起偏好':'展开全文',()=>expand(!expanded)) : null) : null);
       }
 
       const transport=call;
@@ -13696,7 +13728,7 @@ const applyBirth = (text) => setProtagMany({ 生日: text });
             const all = ['货币名', '金钱', '穿着', '物品', '技能', '关系数值', '身体', '疾病与伤病'];
             // 「人物关系」是模型自己加的摘要字段（角色页已经有正式的关系表了），
             // 放进排除名单，免得它被兜底追加到「基本信息」里
-            all.push('人物关系');
+            all.push('人物关系','亲密偏好');
             // 模型爱拿「界面上的显示名」当字段名写进来（实测存档里就有这几个），
             // 一并排除，免得它们被兜底追加到「基本信息」里。
             ['月收入', '月支出', '债务与欠账', '凭证与资格', '事业与投资'].forEach((k) => all.push(k));
@@ -13942,6 +13974,21 @@ const applyBirth = (text) => setProtagMany({ 生日: text });
             );
           })();
 
+          function preferenceEditor(actor,index) {
+            if (phase!=='play' || !actor || actor._directory || !isAdult(actor,String(state.world?.叙事时间||'').trim() || state.world?.当前日期时间)) return null;
+            const revision=state._revision, actorId=actor.actorId||'', name=actor.姓名||actor.名字||'';
+            const value=typeof actor.亲密偏好==='string' ? actor.亲密偏好.trim() : '';
+            return h(IntimacyPreference,{key:JSON.stringify([gameId,revision,index,actorId,name]),value,locked:busy || !!secretsBusy,
+              save:async text=>{
+                const reply=await run(call('saveIntimacyPreference',{revision,index,actorId,name,value:text},gameId).then(next=>{
+                  if (next?.gameId!==gameId || !Number.isSafeInteger(next?._revision) || next._revision<=revision || !next.config || !next.world || !next.protagonist)
+                    throw Error('偏好保存未确认，请刷新核对');
+                  return next;
+                }));
+                if (activeGameRef.current===reply.gameId) setJsonKey(n=>n+1);
+              }});
+          }
+
           const protEditor = h(
             'div',
             { className: 'sim-prot' },
@@ -13991,7 +14038,8 @@ const applyBirth = (text) => setProtagMany({ 生日: text });
                   NSFW_KEYS.filter((k) => k !== '私密物品' && k !== '自察').map((k) => knowField(k, draft.protagonist[k])),
                   privField('私密物品', draft.protagonist.私密物品, '名称', [['藏处', '藏处'], ['来历', '来历']]),
                   privField('自察', draft.protagonist.自察, ['由头', '部位'], [['时刻', '时刻'], ['念头', '念头'], ['感觉', '感觉']])
-                )
+                ),
+                preferenceEditor(state.protagonist,'hero')
               ),
               IntimacyPanel({ state, gameId }),
               // 代表作品／主要奖项 不在这里显示：它们属于演艺资料，由「星途模拟」页签整批展示
@@ -15961,7 +16009,7 @@ function toggleFans(npc) {
                 })
                 .catch((e) => setRealInfo({ err: msg(e) }));
             };
-            const privateDate = state?.world?.叙事时间 || state?.world?.当前日期时间 || '';
+            const privateDate = String(state?.world?.叙事时间 || '').trim() || state?.world?.当前日期时间 || '';
             const privateAction = kind === 'npc' && npc && isAdult(npc, privateDate) ? h('button', {
               className: 'sim-ibtn', 'aria-label': '补录私密设定', title: '让 AI 按这个人的人设补录私密设定', disabled: busy || !!secretsBusy,
               onClick: function () {
@@ -15973,10 +16021,11 @@ function toggleFans(npc) {
               },
             }, secretsBusy ? '…' : '⟳') : null;
             const privateHasExtra = ['底线', '经验'].some(k => { const v = npc && npc[k]; return Array.isArray(v) ? v.length > 0 : !!String(v == null ? '' : v).trim() && String(v).trim() !== '未知'; }) || !!(npc && ((Array.isArray(npc.私密物品) && npc.私密物品.length) || (Array.isArray(npc.自察) && npc.自察.length)));
+            const preference=kind==='npc' && !editing ? preferenceEditor(npc,npcIndex) : null;
             const privateExtra = h('div', { className: 'sim-know-list', style: { marginTop: 12 } },
               ['底线', '经验'].map(k => knowField(k, npc && npc[k])), privField('私密物品', npc && npc.私密物品, '名称', [['藏处', '藏处'], ['来历', '来历']]), privField('自察', npc && npc.自察, ['由头', '部位'], [['时刻', '时刻'], ['念头', '念头'], ['感觉', '感觉']]));
             const privateProfile = buildPrivateProfile(npc, rel, privateDate, gameId, dps?._revision);
-            const privateHasContent = privateProfile.adult && (privateProfile.current || privateProfile.kinks.length || privateProfile.sensitive.length || privateProfile.traces.length || privateProfile.publicSide || privateProfile.privateSide || privateHasExtra);
+            const privateHasContent = privateProfile.adult && (privateProfile.current || privateProfile.kinks.length || privateProfile.sensitive.length || privateProfile.traces.length || privateProfile.publicSide || privateProfile.privateSide || privateHasExtra || !!npc?.亲密偏好);
             const actorFoldStyle = h('style', null, '.sim-actor-fold{margin:10px 0;border:1px solid rgba(102,137,165,.18);border-radius:11px;overflow:hidden;background:rgba(102,137,165,.035)}.sim-actor-fold>summary{display:flex;align-items:center;gap:8px;padding:9px 11px;cursor:pointer;list-style:none;color:#5d7e99;font-weight:700}.sim-actor-fold>summary::-webkit-details-marker{display:none}.sim-actor-fold>summary::before{content:"▸";font-size:11px;opacity:.55}.sim-actor-fold[open]>summary::before{transform:rotate(90deg)}.sim-actor-fold>summary:hover{background:rgba(102,137,165,.06)}.sim-actor-fold-count{margin-left:auto;font-size:11px;font-weight:500;opacity:.65}.sim-actor-fold-action{margin-left:auto;display:inline-flex}.sim-actor-fold-count+.sim-actor-fold-action{margin-left:0}.sim-actor-fold-body{padding:0 10px 10px}.sim-actor-fold-body>.sim-panel{margin-top:0}.sim-actor-fold-body>.sim-panel>.sim-panel-h{display:none}.sim-actor-fold-body>.sim-private-panel{margin-top:0;border:0;background:transparent;padding:4px 0 0}.sim-actor-subgroup{margin:7px 0}.sim-actor-subgroup>label{display:block;margin-bottom:4px;font-size:11px;color:var(--sim-t2)}');
             const actorFirstScreenStyle = h('style', null, '.sim-actor-modal .sim-modal-b>*{flex:0 0 auto}.sim-modal.sim-actor-modal>.sim-actor-modal-h{background:#f3f6f8;color:#33434f;border-bottom:1px solid rgba(102,137,165,.16)}.sim-actor-modal-h .nm{color:#33434f}.sim-actor-modal-h .sim-mchip{background:#e4ecf1;color:#557389;border:1px solid rgba(102,137,165,.12)}.sim-actor-modal-h .sim-actor-actions>button{background:#fff;color:#5c7181;border:1px solid rgba(102,137,165,.2);box-shadow:none}.sim-actor-modal-h .sim-actor-actions>button:hover{background:#eaf0f4}.sim-actor-modal-h .sim-actor-actions>button:disabled{opacity:.45}.sim-actor-modal .sim-modal-b>.sim-panel>.sim-panel-h{background:rgba(102,137,165,.055);color:#587a96;border:1px solid rgba(102,137,165,.16);border-radius:10px;padding:8px 11px;font-weight:700}.sim-actor-modal .sim-modal-b>.sim-panel{border-color:rgba(102,137,165,.14)}');
             const actorFold = (id, title, body, { count = null, action = null, when = true } = {}) => {
@@ -16244,12 +16293,12 @@ function toggleFans(npc) {
                   ),
                   // 演艺资料单独成块：那些值都很长，塞进两列网格会被裁掉（截图里就是这样）
                   actorFold('star', '🎬 演艺资料', editing ? null : starPanel(npc), { count: NPC_STAR_KEYS.filter(k => hasVal(npc?.[k])).length }),
-                  !privateHasContent && privateAction ? h('div', { className: 'sim-hint' }, '补录私密设定 ', privateAction) :
-                  actorFold('private', '🔥 私密档案', h(PrivateProfilePanel, {
+                  !privateHasContent && privateAction ? h('div', null, h('div', { className: 'sim-hint' }, '补录私密设定 ', privateAction), preference) :
+                  actorFold('private', '🔥 私密档案', h(React.Fragment, null, preference, h(PrivateProfilePanel, {
                     actor: npc, rel, date: privateDate, gameId, revision: dps?._revision, action: privateAction, hideHeading: true, hasExtra: privateHasExtra, extra: privateExtra,
                     traceTarget: part => /脚|足/.test(part) ? '袜子' : /胸|乳/.test(part) ? '内衣' : /腿根|下腹|私|阴|耻|臀|小穴/.test(part) ? '内裤' : '',
                     onTrace: slot => { selectIntimateWear(gameId, npc, slot); openActorSection('wear'); }
-                  }), { when: !!privateHasContent, action: privateAction }),
+                  })), { when: !!privateHasContent, action: privateAction }),
                   actorFold('fans', '📣 粉丝与舆论', actorFanBody),
                   actorFold('works', '📚 代表作品', tagRow(npc && npc.代表作品) ? h('div', { className: 'sim-panel' }, tagRow(npc && npc.代表作品)) : null, { count: Array.isArray(npc?.代表作品) ? npc.代表作品.length : null }),
                   (function () {
